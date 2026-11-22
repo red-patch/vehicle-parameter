@@ -651,63 +651,68 @@ const ConfigManagerView: React.FC = () => {
                                         {fieldGroups.map((group) => (
                                             <div
                                                 key={group.id}
-                                                className={`rounded-md px-3 py-2 border flex items-center justify-between gap-3 ${selectedFieldGroupId === group.id ? 'border-brand bg-brand-weak' : 'border-default hover:border-line'}`}
+                                                className={`rounded-md px-3 py-2 border flex flex-col gap-1.5 cursor-pointer transition-colors ${selectedFieldGroupId === group.id ? 'border-brand bg-brand-weak' : 'border-default hover:border-line-hover'}`}
                                                 onClick={() => setSelectedFieldGroupId(group.id)}
                                             >
-                                                <div className="min-w-0">
-                                                    <div className="font-semibold text-1 truncate">
+                                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                                    <div className="font-semibold text-body text-1 truncate" title={group.name}>
                                                         {group.name}
-                                                        {requiredBaselineGroupId === group.id && (
-                                                            <span className="ml-2 align-middle text-aux text-brand">必填基准</span>
-                                                        )}
                                                     </div>
-                                                    <div className="text-aux text-3">
-                                                        字段数 <span className="tabular-nums">{group.fields.length}</span>
+                                                    {requiredBaselineGroupId === group.id && (
+                                                        <span className="shrink-0 text-caption font-medium text-brand">必填基准</span>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="text-caption text-3 whitespace-nowrap">
+                                                        字段 <span className="tabular-nums">{group.fields.length}</span>
                                                         {' · '}必填 <span className="tabular-nums">{group.required?.length ?? 0}</span>
                                                     </div>
-                                                </div>
-                                                <div className="flex items-center gap-1">
-                                                    {/* 必填基准：版本对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
-                                                    <Button
-                                                        type="link"
-                                                        size="small"
-                                                        title="以本组勾选的「必填」作为全应用的必填判定基准；再点一次取消"
-                                                        onClick={(event) => {
-                                                            event.stopPropagation();
-                                                            setRequiredBaselineGroupId(requiredBaselineGroupId === group.id ? null : group.id);
-                                                        }}
-                                                    >
-                                                        {requiredBaselineGroupId === group.id ? '取消基准' : '设为必填基准'}
-                                                    </Button>
-                                                    <Button
-                                                        type="link"
-                                                        size="small"
-                                                        onClick={(event) => {
-                                                            event.stopPropagation();
-                                                            setSelectedFieldGroupId(group.id);
-                                                            setFieldGroupModal({ open: true, mode: 'rename', value: group.name });
-                                                        }}
-                                                    >
-                                                        重命名
-                                                    </Button>
-                                                    <Button
-                                                        type="link"
-                                                        danger
-                                                        size="small"
-                                                        disabled={fieldGroups.length <= 1}
-                                                        onClick={(event) => {
-                                                            event.stopPropagation();
-                                                            // 删掉的正是基准组：一并清空，否则全应用会拿一个不存在的基准去判必填
-                                                            if (requiredBaselineGroupId === group.id) setRequiredBaselineGroupId(null);
-                                                            setFieldGroups((prev) => {
-                                                                const next = prev.filter((item) => item.id !== group.id);
-                                                                setSelectedFieldGroupId(next[0]?.id || '');
-                                                                return next;
-                                                            });
-                                                        }}
-                                                    >
-                                                        删除
-                                                    </Button>
+                                                    <div className="flex items-center gap-2 shrink-0">
+                                                        {/* 必填基准：版本对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
+                                                        <Button
+                                                            type="link"
+                                                            size="small"
+                                                            className="!px-0 !h-auto text-caption"
+                                                            title="以本组勾选的「必填」作为全应用的必填判定基准；再点一次取消"
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                setRequiredBaselineGroupId(requiredBaselineGroupId === group.id ? null : group.id);
+                                                            }}
+                                                        >
+                                                            {requiredBaselineGroupId === group.id ? '取消基准' : '设为必填基准'}
+                                                        </Button>
+                                                        <Button
+                                                            type="link"
+                                                            size="small"
+                                                            className="!px-0 !h-auto text-caption"
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                setSelectedFieldGroupId(group.id);
+                                                                setFieldGroupModal({ open: true, mode: 'rename', value: group.name });
+                                                            }}
+                                                        >
+                                                            重命名
+                                                        </Button>
+                                                        <Button
+                                                            type="link"
+                                                            danger
+                                                            size="small"
+                                                            className="!px-0 !h-auto text-caption"
+                                                            disabled={fieldGroups.length <= 1}
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                // 删掉的正是基准组：一并清空，否则全应用会拿一个不存在的基准去判必填
+                                                                if (requiredBaselineGroupId === group.id) setRequiredBaselineGroupId(null);
+                                                                setFieldGroups((prev) => {
+                                                                    const next = prev.filter((item) => item.id !== group.id);
+                                                                    setSelectedFieldGroupId(next[0]?.id || '');
+                                                                    return next;
+                                                                });
+                                                            }}
+                                                        >
+                                                            删除
+                                                        </Button>
+                                                    </div>
                                                 </div>
                                             </div>
                                         ))}

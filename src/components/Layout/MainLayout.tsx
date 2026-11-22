@@ -276,22 +276,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                         </Tooltip>
                     ) : (
                         <>
-                            <div data-tauri-drag-region className="min-w-0 flex items-center gap-2">
-                                <span
-                                    data-tauri-drag-region
-                                    className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-brand-weak text-brand font-semibold text-caption shrink-0"
-                                >
-                                    V
-                                </span>
-                                <span
-                                    data-testid="app-title"
-                                    data-tauri-drag-region
-                                    className="truncate max-w-[120px] font-semibold text-body text-1"
-                                    title={APP_NAME}
-                                >
-                                    {APP_NAME}
-                                </span>
-                            </div>
+                            <span
+                                data-testid="app-title"
+                                data-tauri-drag-region
+                                className="truncate font-semibold text-body text-1 tracking-tight"
+                                title={APP_NAME}
+                            >
+                                {APP_NAME}
+                            </span>
                             <Tooltip placement="right" title={toggleLabel}>
                                 <button
                                     type="button"

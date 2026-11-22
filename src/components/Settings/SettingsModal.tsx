@@ -77,7 +77,8 @@ const SettingsModal: React.FC = () => {
                     </div>
                     <div className="px-2 pt-3 mt-3 border-t border-default text-caption text-3 flex flex-col gap-1">
                         <div className="truncate font-medium text-2" title={APP_NAME}>{APP_NAME}</div>
-                        <div className="font-mono tabular-nums">v{version} · © {new Date().getFullYear()} 计皓琛</div>
+                        <div className="font-mono tabular-nums whitespace-nowrap">v{version}</div>
+                        <div className="whitespace-nowrap">© {new Date().getFullYear()} 计皓琛</div>
                     </div>
                 </nav>
                 <div className="flex-1 min-w-0 overflow-y-auto px-5 py-4 max-h-[70vh]">
