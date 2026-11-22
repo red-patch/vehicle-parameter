@@ -817,7 +817,7 @@ button:active:not(:disabled) {
   -webkit-backdrop-filter: saturate(180%) blur(16px);
   border-top: 1px solid var(--m-border);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .m-tab-btn {
@@ -1028,6 +1028,121 @@ button:active:not(:disabled) {
   border-color: var(--m-brand-border);
   color: var(--m-brand);
   font-weight: 600;
+}
+
+.m-seg-full {
+  display: grid;
+  width: 100%;
+}
+
+/* 桌面工作集直达横幅 */
+.m-workspace-bar {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--m-brand-weak);
+  border: 1px solid var(--m-brand-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* 全链路性能诊断可视化组件 */
+.m-perf-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--m-surface-inset);
+  overflow: hidden;
+}
+
+.m-perf-progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--m-brand);
+  transition: width 200ms ease;
+}
+
+.m-perf-bars {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  align-items: end;
+  padding: 6px 4px 2px;
+}
+
+.m-perf-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.m-perf-bar-val {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--m-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-perf-bar-track {
+  width: 24px;
+  height: 58px;
+  border-radius: 6px;
+  background: var(--m-surface-inset);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.m-perf-bar-fill {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  background: var(--m-brand);
+}
+
+.m-perf-grade-excellent {
+  background: var(--m-success-weak);
+  border-color: rgba(22, 163, 74, 0.35);
+}
+
+.m-perf-grade-good {
+  background: var(--m-brand-weak);
+  border-color: var(--m-brand-border);
+}
+
+.m-perf-grade-fair {
+  background: var(--m-warning-weak);
+  border-color: var(--m-warning-border);
+}
+
+.m-perf-grade-slow {
+  background: var(--m-danger-weak);
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+/* 跨车指标排行徽章 */
+.m-rank-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--m-surface-inset);
+  color: var(--m-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.m-rank-top {
+  background: var(--m-brand);
+  color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {

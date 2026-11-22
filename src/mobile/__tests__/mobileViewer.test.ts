@@ -22,6 +22,7 @@ vi.hoisted(() => {
 import {
     buildCompareMatrix,
     generateCompareTextSummary,
+    generateSingleVehicleCardHtml,
     generateStandaloneCompareHtml,
 } from '../compareReport';
 import {
@@ -79,6 +80,16 @@ describe('移动端对比报告与矩阵', () => {
         expect(summary).toContain('电池容量');
         expect(summary).toContain('86.55');
         expect(summary).toContain('100.07');
+
+        const cardHtml = generateSingleVehicleCardHtml('车型 <A>', entries[0].detail, {
+            id: 'bid',
+            name: '投标核心字段',
+            fields: ['电池容量'],
+        });
+        expect(cardHtml).toContain('车型 &lt;A&gt;');
+        expect(cardHtml).toContain('投标核心字段');
+        expect(cardHtml).toContain('86.55');
+        expect(cardHtml).not.toContain('整备质量');
     });
 });
 

@@ -7,12 +7,13 @@ import {
     shareOrDownloadHtmlReport,
     type CompareVehicleEntry,
 } from '../compareReport';
-import type { MobileAssetSummary, OfflineSnapshot } from '../types';
+import type { MobileAssetSummary, MobileFieldGroup, OfflineSnapshot } from '../types';
 import { IconCheck, IconClose, IconCopy, IconSearch, IconShare } from './Icons';
 
 interface CompareViewProps {
     compareList: string[];
     assetsByFile: Map<string, MobileAssetSummary>;
+    fieldGroups: MobileFieldGroup[];
     offlineSnapshots: Record<string, OfflineSnapshot>;
     onRemoveFromCompare: (fileName: string) => void;
     onClearCompare: () => void;
@@ -24,6 +25,7 @@ interface CompareViewProps {
 const CompareView: React.FC<CompareViewProps> = ({
     compareList,
     assetsByFile,
+    fieldGroups,
     offlineSnapshots,
     onRemoveFromCompare,
     onClearCompare,
@@ -44,6 +46,7 @@ const CompareView: React.FC<CompareViewProps> = ({
     });
     const [onlyDiff, setOnlyDiff] = useState(false);
     const [hideEmpty, setHideEmpty] = useState(true);
+    const [selectedGroupId, setSelectedGroupId] = useState('');
     const [query, setQuery] = useState('');
 
     useEffect(() => {
@@ -114,9 +117,16 @@ const CompareView: React.FC<CompareViewProps> = ({
 
     const allRows = useMemo(() => buildCompareMatrix(entries), [entries]);
 
+    const activeFieldGroup = useMemo(
+        () => fieldGroups.find((g) => g.id === selectedGroupId) ?? null,
+        [fieldGroups, selectedGroupId],
+    );
+
     const visibleRows = useMemo(() => {
         const q = query.trim().toLowerCase();
+        const allowFields = activeFieldGroup ? new Set(activeFieldGroup.fields) : null;
         return allRows.filter((r) => {
+            if (allowFields && !allowFields.has(r.name)) return false;
             if (hideEmpty && r.allEmpty) return false;
             if (onlyDiff && !r.hasDiff) return false;
             if (!q) return true;
@@ -126,7 +136,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                 r.values.some((v) => v.toLowerCase().includes(q))
             );
         });
-    }, [allRows, hideEmpty, onlyDiff, query]);
+    }, [allRows, activeFieldGroup, hideEmpty, onlyDiff, query]);
 
     const diffCount = useMemo(
         () => allRows.filter((r) => !r.allEmpty && r.hasDiff).length,
@@ -238,6 +248,16 @@ const CompareView: React.FC<CompareViewProps> = ({
                                     {hideEmpty && <IconCheck size={13} />}
                                     <span>隐藏全空</span>
                                 </button>
+                                {fieldGroups.map((g) => (
+                                    <button
+                                        key={g.id}
+                                        type="button"
+                                        className={`m-chip ${selectedGroupId === g.id ? 'm-chip-active' : ''}`}
+                                        onClick={() => setSelectedGroupId((prev) => (prev === g.id ? '' : g.id))}
+                                    >
+                                        <span>{g.name}</span>
+                                    </button>
+                                ))}
                             </div>
                         </div>
 

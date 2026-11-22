@@ -115,6 +115,7 @@ pub fn run() {
       mobile::create_mobile_pairing_code,
       mobile::revoke_mobile_device,
       mobile::revoke_all_mobile_devices,
+      mobile::sync_mobile_desktop_context,
       mobile_relay::set_mobile_relay,
       mobile_relay::regenerate_mobile_relay_token,
       regulations::read_regulation_sidecar,

@@ -3,6 +3,8 @@ import {
     fetchAssetMeta,
     fetchAssets,
     fetchAssetTags,
+    fetchFieldGroups,
+    fetchWorkspace,
     getAuthStatus,
     MobileApiError,
 } from './api';
@@ -28,16 +30,19 @@ import type {
     MobileAssetMetaMap,
     MobileAssetSummary,
     MobileDeviceSession,
+    MobileFieldGroup,
     OfflineSnapshot,
 } from './types';
 import PairingView from './components/PairingView';
 import AssetListView from './components/AssetListView';
 import AssetDetailView from './components/AssetDetailView';
 import CompareView from './components/CompareView';
+import KnowledgeHubView from './components/KnowledgeHubView';
+import PerfDiagnosticsView from './components/PerfDiagnosticsView';
 import SettingsView from './components/SettingsView';
-import { IconAssets, IconCompare, IconSettings } from './components/Icons';
+import { IconAssets, IconCompare, IconLibrary, IconSettings } from './components/Icons';
 
-type TabKey = 'assets' | 'compare' | 'settings';
+type TabKey = 'assets' | 'compare' | 'library' | 'settings';
 type AuthPhase = 'checking' | 'unpaired' | 'ready' | 'offline' | 'paused';
 
 function readInitialPairCode(): string | null {
@@ -55,10 +60,13 @@ const App: React.FC = () => {
 
     const [tab, setTab] = useState<TabKey>('assets');
     const [activeFile, setActiveFile] = useState<string | null>(null);
+    const [showPerfDiagnostics, setShowPerfDiagnostics] = useState(false);
 
     const [assets, setAssets] = useState<MobileAssetSummary[]>([]);
     const [meta, setMeta] = useState<MobileAssetMetaMap>({});
     const [tags, setTags] = useState<Record<string, string[]>>({});
+    const [fieldGroups, setFieldGroups] = useState<MobileFieldGroup[]>([]);
+    const [workspaceProducts, setWorkspaceProducts] = useState<string[]>([]);
     const [loadingAssets, setLoadingAssets] = useState(false);
 
     const [starred, setStarred] = useState<string[]>(() => loadStarred());
@@ -96,6 +104,7 @@ const App: React.FC = () => {
         setSnapshots({});
         setDevice(null);
         setActiveFile(null);
+        setShowPerfDiagnostics(false);
         setAuthReason('当前设备凭证已失效或已在桌面端撤销，请重新扫码配对');
         setPhase('unpaired');
     }, []);
@@ -105,14 +114,18 @@ const App: React.FC = () => {
         try {
             const auth = await getAuthStatus();
             setDevice(auth.device);
-            const [assetList, metaMap, tagsPayload] = await Promise.all([
+            const [assetList, metaMap, tagsPayload, groups, workspace] = await Promise.all([
                 fetchAssets(),
                 fetchAssetMeta(),
                 fetchAssetTags(),
+                fetchFieldGroups(),
+                fetchWorkspace(),
             ]);
             setAssets(assetList);
             setMeta(metaMap);
             setTags(tagsPayload.tags ?? {});
+            setFieldGroups(groups);
+            setWorkspaceProducts(workspace.products ?? []);
             setPhase('ready');
         } catch (err) {
             if (err instanceof MobileApiError) {
@@ -145,6 +158,26 @@ const App: React.FC = () => {
         () => new Map(assets.map((a) => [a.fileName, a])),
         [assets],
     );
+
+    // 将桌面当前工作集车型名映射到资产库文件名，供一键对比直达
+    const workspaceFiles = useMemo(() => {
+        if (workspaceProducts.length === 0 || assets.length === 0) return [];
+        const byProduct = new Map<string, string>();
+        for (const a of assets) {
+            if (!byProduct.has(a.productName)) {
+                byProduct.set(a.productName, a.fileName);
+            }
+        }
+        const matched: string[] = [];
+        for (const name of workspaceProducts) {
+            const file = byProduct.get(name) ?? (assetsByFile.has(name) ? name : undefined);
+            if (file && !matched.includes(file)) {
+                matched.push(file);
+            }
+            if (matched.length >= MAX_COMPARE_VEHICLES) break;
+        }
+        return matched;
+    }, [workspaceProducts, assets, assetsByFile]);
 
     const toggleStar = useCallback((fileName: string) => {
         setStarred((prev) => {
@@ -180,6 +213,16 @@ const App: React.FC = () => {
         setCompareList([]);
         saveCompareQueue([]);
     }, []);
+
+    const applyWorkspaceCompare = useCallback(() => {
+        if (workspaceFiles.length < 2) return;
+        setCompareList(workspaceFiles);
+        saveCompareQueue(workspaceFiles);
+        setActiveFile(null);
+        setShowPerfDiagnostics(false);
+        setTab('compare');
+        notify(`已载入桌面工作集（${workspaceFiles.length} 台车）`);
+    }, [workspaceFiles, notify]);
 
     const handleSaveSnapshot = useCallback(
         (fileName: string, productName: string, detail: MobileAssetDetail) => {
@@ -246,19 +289,21 @@ const App: React.FC = () => {
                 className={`m-tab-btn ${activeTabKey === 'assets' ? 'm-tab-btn-active' : ''}`}
                 onClick={() => {
                     setActiveFile(null);
+                    setShowPerfDiagnostics(false);
                     setTab('assets');
                 }}
             >
                 <span className="m-tab-icon">
                     <IconAssets size={20} />
                 </span>
-                <span>车型资产</span>
+                <span>车型</span>
             </button>
             <button
                 type="button"
                 className={`m-tab-btn ${activeTabKey === 'compare' ? 'm-tab-btn-active' : ''}`}
                 onClick={() => {
                     setActiveFile(null);
+                    setShowPerfDiagnostics(false);
                     setTab('compare');
                 }}
             >
@@ -270,9 +315,24 @@ const App: React.FC = () => {
             </button>
             <button
                 type="button"
+                className={`m-tab-btn ${activeTabKey === 'library' ? 'm-tab-btn-active' : ''}`}
+                onClick={() => {
+                    setActiveFile(null);
+                    setShowPerfDiagnostics(false);
+                    setTab('library');
+                }}
+            >
+                <span className="m-tab-icon">
+                    <IconLibrary size={20} />
+                </span>
+                <span>资料库</span>
+            </button>
+            <button
+                type="button"
                 className={`m-tab-btn ${activeTabKey === 'settings' ? 'm-tab-btn-active' : ''}`}
                 onClick={() => {
                     setActiveFile(null);
+                    setShowPerfDiagnostics(false);
                     setTab('settings');
                 }}
             >
@@ -286,7 +346,7 @@ const App: React.FC = () => {
 
     const snapshotList = Object.values(snapshots).sort((a, b) => b.savedAtMs - a.savedAtMs);
 
-    if ((phase === 'offline' || phase === 'paused') && !activeFile && tab === 'assets') {
+    if ((phase === 'offline' || phase === 'paused') && !activeFile && !showPerfDiagnostics && tab === 'assets') {
         return (
             <div className="m-app">
                 <header className="m-header">
@@ -347,14 +407,22 @@ const App: React.FC = () => {
         );
     }
 
-    const showCompareDock = !activeFile && tab === 'assets' && compareList.length >= 2;
+    const showCompareDock = !activeFile && !showPerfDiagnostics && tab === 'assets' && compareList.length >= 2;
 
     return (
         <div className={`m-app ${showCompareDock ? 'm-app-has-dock' : ''}`}>
-            {activeFile ? (
+            {showPerfDiagnostics ? (
+                <PerfDiagnosticsView
+                    assets={assets}
+                    onBack={() => setShowPerfDiagnostics(false)}
+                    onAuthRevoked={handleAuthRevoked}
+                    onNotify={notify}
+                />
+            ) : activeFile ? (
                 <AssetDetailView
                     fileName={activeFile}
                     summary={assetsByFile.get(activeFile)}
+                    fieldGroups={fieldGroups}
                     isStarred={starredSet.has(activeFile)}
                     inCompare={compareList.includes(activeFile)}
                     offlineEnabled={offlineEnabled}
@@ -374,6 +442,7 @@ const App: React.FC = () => {
                     tags={tags}
                     starred={starredSet}
                     compareList={compareList}
+                    workspaceFiles={workspaceFiles}
                     offlineSnapshots={snapshots}
                     loading={loadingAssets}
                     onRefresh={() => void loadAllData()}
@@ -382,15 +451,27 @@ const App: React.FC = () => {
                     onToggleCompare={toggleCompare}
                     onClearCompare={clearCompare}
                     onGoCompare={() => setTab('compare')}
+                    onApplyWorkspaceCompare={applyWorkspaceCompare}
                 />
             ) : tab === 'compare' ? (
                 <CompareView
                     compareList={compareList}
                     assetsByFile={assetsByFile}
+                    fieldGroups={fieldGroups}
                     offlineSnapshots={snapshots}
                     onRemoveFromCompare={toggleCompare}
                     onClearCompare={clearCompare}
                     onGoAssets={() => setTab('assets')}
+                    onAuthRevoked={handleAuthRevoked}
+                    onNotify={notify}
+                />
+            ) : tab === 'library' ? (
+                <KnowledgeHubView
+                    assets={assets}
+                    meta={meta}
+                    compareList={compareList}
+                    onOpenAsset={(asset) => setActiveFile(asset.fileName)}
+                    onToggleCompare={toggleCompare}
                     onAuthRevoked={handleAuthRevoked}
                     onNotify={notify}
                 />
@@ -407,10 +488,11 @@ const App: React.FC = () => {
                     onRemoveSnapshot={handleRemoveSnapshot}
                     onPurgeAllSnapshots={handlePurgeAllSnapshots}
                     onReconnect={() => void loadAllData()}
+                    onOpenPerfDiagnostics={() => setShowPerfDiagnostics(true)}
                 />
             )}
 
-            {renderTabBar(activeFile ? null : tab)}
+            {renderTabBar(activeFile || showPerfDiagnostics ? null : tab)}
 
             {toast && <div className="m-toast">{toast}</div>}
         </div>

@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchAssetDetail, MobileApiError } from '../api';
-import { formatParamValue } from '../compareReport';
-import { formatSnapshotClock } from '../storage';
-import type { MobileAssetDetail, MobileAssetParam, MobileAssetSummary, OfflineSnapshot } from '../types';
 import {
+    formatParamValue,
+    generateSingleVehicleCardHtml,
+    shareOrDownloadHtmlReport,
+} from '../compareReport';
+import { formatSnapshotClock } from '../storage';
+import type {
+    MobileAssetDetail,
+    MobileAssetParam,
+    MobileAssetSummary,
+    MobileFieldGroup,
+    OfflineSnapshot,
+} from '../types';
+import {
+    IconCard,
     IconCheck,
     IconChevronDown,
     IconChevronLeft,
@@ -17,6 +28,7 @@ import {
 interface AssetDetailViewProps {
     fileName: string;
     summary?: MobileAssetSummary;
+    fieldGroups: MobileFieldGroup[];
     isStarred: boolean;
     inCompare: boolean;
     offlineEnabled: boolean;
@@ -49,6 +61,7 @@ function pickQuickMetric(params: MobileAssetParam[], keywords: string[]): string
 const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     fileName,
     summary,
+    fieldGroups,
     isStarred,
     inCompare,
     offlineEnabled,
@@ -76,6 +89,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     }));
     const [query, setQuery] = useState('');
     const [hideEmpty, setHideEmpty] = useState(true);
+    const [selectedGroupId, setSelectedGroupId] = useState<string>('');
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
     useEffect(() => {
@@ -148,15 +162,22 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
         ];
     }, [detail, summary]);
 
+    const activeFieldGroup = useMemo(
+        () => fieldGroups.find((g) => g.id === selectedGroupId) ?? null,
+        [fieldGroups, selectedGroupId],
+    );
+
     const grouped = useMemo(() => {
         const params = detail?.parameters ?? [];
         const q = query.trim().toLowerCase();
+        const allowFields = activeFieldGroup ? new Set(activeFieldGroup.fields) : null;
         const groups = new Map<string, MobileAssetParam[]>();
 
         for (const p of params) {
             const val = formatParamValue(p.value);
             if (hideEmpty && !val) continue;
             const name = (p.name || '').trim();
+            if (allowFields && !allowFields.has(name)) continue;
             const group = (p.group || '基本参数').trim() || '基本参数';
             if (
                 q &&
@@ -171,7 +192,14 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
             else groups.set(group, [p]);
         }
         return [...groups.entries()];
-    }, [detail, query, hideEmpty]);
+    }, [detail, query, hideEmpty, activeFieldGroup]);
+
+    const handleShareCard = async () => {
+        if (!detail) return;
+        const html = generateSingleVehicleCardHtml(productName, detail, activeFieldGroup);
+        const mode = await shareOrDownloadHtmlReport(html, `${productName}_参数名片`);
+        onNotify(mode === 'shared' ? '已调起系统分享（参数名片）' : '已下载单车参数名片 HTML');
+    };
 
     const copyValue = async (name: string, value: string) => {
         if (!value) return;
@@ -285,19 +313,55 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                         gap: 8,
                     }}
                 >
-                    <button
-                        type="button"
-                        className={`m-chip ${hideEmpty ? 'm-chip-active' : ''}`}
-                        onClick={() => setHideEmpty((v) => !v)}
-                    >
-                        {hideEmpty && <IconCheck size={13} />}
-                        <span>{hideEmpty ? '已隐藏空值' : '含空值项'}</span>
-                    </button>
+                    <div className="m-actions-row">
+                        <button
+                            type="button"
+                            className={`m-chip ${hideEmpty ? 'm-chip-active' : ''}`}
+                            onClick={() => setHideEmpty((v) => !v)}
+                        >
+                            {hideEmpty && <IconCheck size={13} />}
+                            <span>{hideEmpty ? '已隐藏空值' : '含空值项'}</span>
+                        </button>
+                        {detail && (
+                            <button
+                                type="button"
+                                className="m-chip"
+                                onClick={() => void handleShareCard()}
+                            >
+                                <IconCard size={13} />
+                                <span>参数名片</span>
+                            </button>
+                        )}
+                    </div>
                     <span className="m-hint-inline">
                         <IconCopy size={13} />
-                        <span>轻点任意参数行复制</span>
+                        <span>轻点行复制</span>
                     </span>
                 </div>
+
+                {fieldGroups.length > 0 && (
+                    <div className="m-chips-wrap">
+                        <div className="m-chips">
+                            <button
+                                type="button"
+                                className={`m-chip ${selectedGroupId === '' ? 'm-chip-active' : ''}`}
+                                onClick={() => setSelectedGroupId('')}
+                            >
+                                全部参数
+                            </button>
+                            {fieldGroups.map((g) => (
+                                <button
+                                    key={g.id}
+                                    type="button"
+                                    className={`m-chip ${selectedGroupId === g.id ? 'm-chip-active' : ''}`}
+                                    onClick={() => setSelectedGroupId((prev) => (prev === g.id ? '' : g.id))}
+                                >
+                                    <span>{g.name} ({g.fields.length})</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
             </header>
 
             {fromOffline && snapshot && (

@@ -5,7 +5,7 @@ import {
     type MobileThemePref,
 } from '../storage';
 import type { MobileDeviceSession, OfflineSnapshot } from '../types';
-import { IconRefresh } from './Icons';
+import { IconGauge, IconRefresh } from './Icons';
 
 interface SettingsViewProps {
     device: MobileDeviceSession | null;
@@ -19,6 +19,7 @@ interface SettingsViewProps {
     onRemoveSnapshot: (fileName: string) => void;
     onPurgeAllSnapshots: () => void;
     onReconnect: () => void;
+    onOpenPerfDiagnostics: () => void;
 }
 
 const SettingsView: React.FC<SettingsViewProps> = ({
@@ -33,6 +34,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     onRemoveSnapshot,
     onPurgeAllSnapshots,
     onReconnect,
+    onOpenPerfDiagnostics,
 }) => {
     const snapList = Object.values(snapshots).sort((a, b) => b.savedAtMs - a.savedAtMs);
 
@@ -59,6 +61,22 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                         <button type="button" className="m-btn m-btn-sm" onClick={onReconnect}>
                             <IconRefresh size={14} />
                             <span>重连检查</span>
+                        </button>
+                    </div>
+                    <div className="m-setting-row">
+                        <div>
+                            <div style={{ fontWeight: 600 }}>全链路性能诊断</div>
+                            <div className="m-subtitle" style={{ marginTop: 2 }}>
+                                实测中继 RTT 延迟、gzip 压缩比与 5 车并发对比耗时
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            className="m-btn m-btn-sm m-btn-soft"
+                            onClick={onOpenPerfDiagnostics}
+                        >
+                            <IconGauge size={15} />
+                            <span>开始诊断</span>
                         </button>
                     </div>
                     {device && (

@@ -17,6 +17,7 @@ interface AssetListViewProps {
     tags: Record<string, string[]>;
     starred: Set<string>;
     compareList: string[];
+    workspaceFiles: string[];
     offlineSnapshots: Record<string, OfflineSnapshot>;
     loading: boolean;
     onRefresh: () => void;
@@ -25,6 +26,7 @@ interface AssetListViewProps {
     onToggleCompare: (fileName: string) => void;
     onClearCompare: () => void;
     onGoCompare: () => void;
+    onApplyWorkspaceCompare: () => void;
 }
 
 const PAGE_STEP = 40;
@@ -40,6 +42,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     tags,
     starred,
     compareList,
+    workspaceFiles,
     offlineSnapshots,
     loading,
     onRefresh,
@@ -48,6 +51,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     onToggleCompare,
     onClearCompare,
     onGoCompare,
+    onApplyWorkspaceCompare,
 }) => {
     const [query, setQuery] = useState('');
     const [onlyStarred, setOnlyStarred] = useState(false);
@@ -209,6 +213,24 @@ const AssetListView: React.FC<AssetListViewProps> = ({
             </header>
 
             <main className="m-content">
+                {workspaceFiles.length >= 2 && (
+                    <div className="m-workspace-bar" role="region" aria-label="桌面端当前工作集">
+                        <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600 }}>
+                                桌面当前工作集（{workspaceFiles.length} 台车）
+                            </div>
+                            <div className="m-subtitle">与电脑端已选车型同步，免重复查找</div>
+                        </div>
+                        <button
+                            type="button"
+                            className="m-btn m-btn-sm m-btn-primary"
+                            onClick={onApplyWorkspaceCompare}
+                        >
+                            一键对比 →
+                        </button>
+                    </div>
+                )}
+
                 {loading && assets.length === 0 ? (
                     <div className="m-empty">正在加载车型资产目录…</div>
                 ) : displayed.length === 0 ? (

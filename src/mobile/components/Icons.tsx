@@ -97,3 +97,33 @@ export const IconSort: React.FC<IconProps> = ({ size = 15, className }) => (
         <path d="M4 7h11M4 12h8M4 17h5M17 6v12m0 0-3-3m3 3 3-3" />
     </svg>
 );
+
+export const IconLibrary: React.FC<IconProps> = ({ size = 20, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        <path d="M8 7h8M8 11h6" />
+    </svg>
+);
+
+export const IconGauge: React.FC<IconProps> = ({ size = 18, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M12 14l4-4" />
+        <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+        <circle cx="12" cy="14" r="1.5" fill="currentColor" />
+    </svg>
+);
+
+export const IconDocument: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <path d="M14 2v6h6M8 13h8M8 17h5" />
+    </svg>
+);
+
+export const IconCard: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <path d="M3 9.5h18M7.5 14h4M7.5 17h9" />
+    </svg>
+);

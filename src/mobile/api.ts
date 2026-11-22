@@ -1,9 +1,16 @@
 import type {
+    MobileAnnouncementDetail,
+    MobileAnnouncementInfo,
     MobileAssetDetail,
     MobileAssetMetaMap,
     MobileAssetSummary,
     MobileDeviceSession,
+    MobileFieldGroup,
+    MobileRegulationRecord,
+    MobileRegulationsPayload,
     MobileTagsPayload,
+    MobileWorkspacePayload,
+    PerfPingPayload,
 } from './types';
 
 export type MobileErrorKind = 'auth' | 'paused' | 'offline' | 'rate_limit' | 'other';
@@ -110,6 +117,133 @@ export async function fetchAssetTags(): Promise<MobileTagsPayload> {
         }
         return { tags: {}, tagGroups: {} };
     }
+}
+
+export async function fetchFieldGroups(): Promise<MobileFieldGroup[]> {
+    try {
+        const raw = await requestJson<{
+            groups?: Array<{ id?: string; name?: string; fields?: string[]; required?: string[] }>;
+            systemRequired?: string[];
+            qualityCheck?: string[];
+        }>('./api/field-groups');
+
+        if (Array.isArray(raw.groups) && raw.groups.length > 0) {
+            return raw.groups
+                .filter((g) => g && g.id && g.name && Array.isArray(g.fields) && g.fields.length > 0)
+                .map((g) => ({
+                    id: String(g.id),
+                    name: String(g.name),
+                    fields: g.fields!.map((f) => String(f).trim()).filter(Boolean),
+                    required: Array.isArray(g.required) ? g.required.map(String) : undefined,
+                }));
+        }
+        const fallback: MobileFieldGroup[] = [];
+        if (Array.isArray(raw.systemRequired) && raw.systemRequired.length > 0) {
+            fallback.push({ id: 'system-required', name: '系统必填字段', fields: raw.systemRequired });
+        }
+        if (Array.isArray(raw.qualityCheck) && raw.qualityCheck.length > 0) {
+            fallback.push({ id: 'quality-check', name: '质量验车字段', fields: raw.qualityCheck });
+        }
+        return fallback;
+    } catch {
+        return [];
+    }
+}
+
+export async function fetchWorkspace(): Promise<MobileWorkspacePayload> {
+    try {
+        return await requestJson('./api/workspace');
+    } catch {
+        return { products: [], updatedAtMs: 0 };
+    }
+}
+
+export async function fetchAnnouncements(): Promise<MobileAnnouncementInfo[]> {
+    return requestJson('./api/announcements');
+}
+
+export async function fetchAnnouncementDetail(jsonFile: string): Promise<MobileAnnouncementDetail> {
+    return requestJson(`./api/announcements/record/${encodeURIComponent(jsonFile)}`);
+}
+
+export function announcementPdfUrl(pdfFile: string): string {
+    return `./api/announcements/pdf/${encodeURIComponent(pdfFile)}`;
+}
+
+export async function fetchRegulations(): Promise<MobileRegulationsPayload> {
+    const raw = await requestJson<{
+        configured?: boolean;
+        sidecar?: { records?: MobileRegulationRecord[] };
+    }>('./api/regulations');
+    return {
+        configured: Boolean(raw.configured),
+        records: Array.isArray(raw.sidecar?.records) ? raw.sidecar!.records! : [],
+    };
+}
+
+export async function pingPerf(): Promise<PerfPingPayload> {
+    return requestJson(`./api/perf/ping?t=${Date.now()}`, { cache: 'no-store' });
+}
+
+export interface MeasuredFetchResult<T> {
+    data: T;
+    status: number;
+    networkMs: number;
+    parseMs: number;
+    totalMs: number;
+    rawBytes: number;
+    transferBytes: number | null;
+    contentEncoding: string | null;
+    etag: string | null;
+}
+
+/** 带端到端耗时、JSON 解析耗时与 gzip 传输字节观测的只读请求测量器 */
+export async function measureFetchJson<T>(
+    relativePath: string,
+    options?: { bypassCache?: boolean },
+): Promise<MeasuredFetchResult<T>> {
+    const url = options?.bypassCache
+        ? `${relativePath}${relativePath.includes('?') ? '&' : '?'}_perf=${Date.now()}`
+        : relativePath;
+
+    const absUrl = typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
+    const t0 = performance.now();
+    const res = await fetch(url, {
+        credentials: 'same-origin',
+        cache: options?.bypassCache ? 'no-store' : 'default',
+    });
+    if (!res.ok) {
+        const msg = await parseErrorMessage(res);
+        throw new MobileApiError(res.status === 401 ? 'auth' : 'other', res.status, msg || `HTTP ${res.status}`);
+    }
+    const text = await res.text();
+    const t1 = performance.now();
+    const data = JSON.parse(text) as T;
+    const t2 = performance.now();
+
+    const rawBytes = new TextEncoder().encode(text).byteLength;
+    let transferBytes: number | null = null;
+    if (typeof performance !== 'undefined' && typeof performance.getEntriesByName === 'function') {
+        const entries = performance.getEntriesByName(absUrl, 'resource') as PerformanceResourceTiming[];
+        const latest = entries[entries.length - 1];
+        if (latest && typeof latest.encodedBodySize === 'number' && latest.encodedBodySize > 0) {
+            transferBytes = latest.encodedBodySize;
+        } else if (latest && typeof latest.transferSize === 'number' && latest.transferSize > 0) {
+            transferBytes = latest.transferSize;
+        }
+    }
+
+    return {
+        data,
+        status: res.status,
+        networkMs: Math.max(0, t1 - t0),
+        parseMs: Math.max(0, t2 - t1),
+        totalMs: Math.max(0, t2 - t0),
+        rawBytes,
+        transferBytes,
+        contentEncoding: res.headers.get('content-encoding'),
+        etag: res.headers.get('etag'),
+    };
 }
 
 /** 根据浏览器 UA 生成可读的默认设备名 */

@@ -41,6 +41,8 @@ const ASSET_META_FILE: &str = "_asset_meta.json";
 const ASSET_TAGS_FILE: &str = "_asset_tags.json";
 /// 自定义标签组
 const TAG_GROUPS_FILE: &str = "custom_asset_tag_groups.json";
+/// 核心字段配置组（桌面端「字段与词表」维护，手机端只读过滤用）
+const CUSTOM_FIELDS_FILE: &str = "custom_fields.json";
 
 const COOKIE_NAME: &str = "vp_device";
 /// 中继代理在转发到 127.0.0.1 时注入的可信前缀头（用于收窄 Cookie Path）
@@ -163,6 +165,9 @@ pub struct MobileConfig {
     pub auto_start: bool,
     #[serde(default)]
     pub paused: bool,
+    /// 法规标准库根目录（由桌面端同步，供手机端只读查询 `_regulations.json`）
+    #[serde(default)]
+    pub regulation_root: Option<String>,
 }
 
 impl Default for MobileConfig {
@@ -172,6 +177,7 @@ impl Default for MobileConfig {
             public_url: None,
             auto_start: false,
             paused: false,
+            regulation_root: None,
         }
     }
 }
@@ -199,6 +205,8 @@ pub struct State {
     pair_attempts: Mutex<Vec<i64>>,
     /// `GET /api/assets` 内存索引缓存（按目录指纹失效）
     assets_cache: Mutex<Option<AssetsIndexCache>>,
+    /// 桌面端当前「工作集」车型只读快照（产品名/键列表 + 更新时间戳）
+    workspace_products: Mutex<(Vec<String>, i64)>,
 }
 
 impl State {
@@ -216,6 +224,7 @@ impl State {
             pairing: Mutex::new(None),
             pair_attempts: Mutex::new(Vec::new()),
             assets_cache: Mutex::new(None),
+            workspace_products: Mutex::new((Vec::new(), 0)),
         }
     }
 
@@ -285,6 +294,26 @@ fn is_safe_asset_file_name(name: &str) -> bool {
         && !name.contains('\\')
         && !name.contains("..")
         && !name.is_empty()
+}
+
+/// 公告 JSON 记录文件名白名单（位于 `{资产库}/公告PDF/` 下）
+fn is_safe_announcement_json(name: &str) -> bool {
+    !name.is_empty()
+        && name.ends_with(".json")
+        && !name.starts_with('_')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+}
+
+/// 公告 PDF 文件名白名单（位于 `{资产库}/公告PDF/` 下）
+fn is_safe_announcement_pdf(name: &str) -> bool {
+    !name.is_empty()
+        && name.to_ascii_lowercase().ends_with(".pdf")
+        && !name.starts_with('.')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
 }
 
 /// 从请求头取指定名称的值（大小写不敏感）
@@ -694,6 +723,76 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
         );
     }
 
+    if seg.as_slice() == ["api", "perf", "ping"] {
+        let cache_warm = state
+            .assets_cache
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+        return json_response(
+            200,
+            serde_json::json!({
+                "ok": true,
+                "serverTimeMs": now_ms(),
+                "cacheWarm": cache_warm,
+            })
+            .to_string(),
+        );
+    }
+
+    if seg.as_slice() == ["api", "workspace"] {
+        let (products, updated_at_ms) = state
+            .workspace_products
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| (Vec::new(), 0));
+        return json_response(
+            200,
+            serde_json::json!({
+                "products": products,
+                "updatedAtMs": updated_at_ms,
+            })
+            .to_string(),
+        );
+    }
+
+    if seg.as_slice() == ["api", "regulations"] {
+        let reg_root = state
+            .config
+            .lock()
+            .ok()
+            .and_then(|c| c.regulation_root.clone());
+        let body = match reg_root {
+            Some(root) if !root.trim().is_empty() => {
+                let sidecar_path = Path::new(root.trim()).join(crate::regulations::SIDECAR_NAME);
+                match std::fs::read_to_string(&sidecar_path) {
+                    Ok(text) => serde_json::json!({
+                        "configured": true,
+                        "sidecar": parse_sidecar(&text),
+                    })
+                    .to_string(),
+                    Err(_) => serde_json::json!({
+                        "configured": true,
+                        "sidecar": { "records": [] },
+                    })
+                    .to_string(),
+                }
+            }
+            _ => serde_json::json!({
+                "configured": false,
+                "sidecar": { "records": [] },
+            })
+            .to_string(),
+        };
+        return build_cached_response(
+            req.headers(),
+            is_head,
+            "application/json; charset=utf-8",
+            "private, no-cache",
+            body.as_bytes(),
+        );
+    }
+
     let Some(dir) = state.library_path() else {
         return err_json(503, "资产库路径未设置");
     };
@@ -722,6 +821,72 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
                     &bytes,
                 ),
                 Err(_) => err_json(404, "资产不存在"),
+            }
+        }
+        ["api", "field-groups"] => {
+            let body = read_sidecar(&dir, CUSTOM_FIELDS_FILE);
+            build_cached_response(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                body.as_bytes(),
+            )
+        }
+        ["api", "announcements"] => {
+            match crate::announcements::scan_announcements_blocking(
+                dir.to_string_lossy().to_string(),
+            ) {
+                Ok(infos) => {
+                    let body = serde_json::to_string(&infos).unwrap_or_else(|_| "[]".to_string());
+                    build_cached_response(
+                        req.headers(),
+                        is_head,
+                        "application/json; charset=utf-8",
+                        "private, no-cache",
+                        body.as_bytes(),
+                    )
+                }
+                Err(e) => err_json(500, &e),
+            }
+        }
+        ["api", "announcements", "record", file] => {
+            if !is_safe_announcement_json(file) {
+                return err_json(400, "非法公告文件名");
+            }
+            match std::fs::read(dir.join("公告PDF").join(file)) {
+                Ok(bytes) => build_cached_response(
+                    req.headers(),
+                    is_head,
+                    "application/json; charset=utf-8",
+                    "private, no-cache",
+                    &bytes,
+                ),
+                Err(_) => err_json(404, "公告记录不存在"),
+            }
+        }
+        ["api", "announcements", "pdf", file] => {
+            if !is_safe_announcement_pdf(file) {
+                return err_json(400, "非法 PDF 文件名");
+            }
+            match std::fs::read(dir.join("公告PDF").join(file)) {
+                Ok(bytes) => {
+                    let etag = compute_etag(&bytes);
+                    if etag_matches(req.headers(), &etag) {
+                        return Response::from_data(Vec::new())
+                            .with_status_code(304)
+                            .with_header(header("ETag", &etag))
+                            .with_header(header("Cache-Control", "private, no-cache"));
+                    }
+                    let payload = if is_head { Vec::new() } else { bytes };
+                    Response::from_data(payload)
+                        .with_status_code(200)
+                        .with_header(header("Content-Type", "application/pdf"))
+                        .with_header(header("Content-Disposition", "inline"))
+                        .with_header(header("Cache-Control", "private, no-cache"))
+                        .with_header(header("ETag", &etag))
+                }
+                Err(_) => err_json(404, "公告 PDF 不存在"),
             }
         }
         ["api", "facets"] => {
@@ -1193,6 +1358,37 @@ pub async fn revoke_mobile_device(device_id: String) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 同步桌面端只读上下文（法规库根目录 + 当前工作集车型列表），供手机端只读查阅
+#[tauri::command]
+pub async fn sync_mobile_desktop_context(
+    regulation_root: Option<String>,
+    workspace_products: Option<Vec<String>>,
+) -> Result<(), String> {
+    let state = global_state();
+    let mut cfg_changed = false;
+    if let Some(raw_root) = regulation_root {
+        let cleaned = {
+            let t = raw_root.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        };
+        if let Ok(mut cfg) = state.config.lock() {
+            if cfg.regulation_root != cleaned {
+                cfg.regulation_root = cleaned;
+                cfg_changed = true;
+            }
+        }
+    }
+    if cfg_changed {
+        let _ = persist_current_config(&state);
+    }
+    if let Some(products) = workspace_products {
+        if let Ok(mut ws) = state.workspace_products.lock() {
+            *ws = (products, now_ms());
+        }
+    }
+    Ok(())
+}
+
 /// 作废全部已配对设备（§8.1 的补救手段：换码而不必逐设备处理）
 #[tauri::command]
 pub async fn revoke_all_mobile_devices() -> Result<usize, String> {
@@ -1407,6 +1603,7 @@ mod tests {
             public_url: Some("https://vp.example.com".into()),
             auto_start: true,
             paused: false,
+            regulation_root: Some("/tmp/regs".into()),
         };
         save_config(&dir, &cfg).unwrap();
         let loaded_cfg = load_config(&dir);
@@ -1690,6 +1887,154 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(&empty_dir).ok();
+    }
+
+    #[test]
+    fn v21_readonly_knowledge_and_perf_endpoints() {
+        let dir = temp_dir("v21");
+        let reg_dir = temp_dir("v21-regs");
+        write_asset(&dir, "车A.json", "车 A");
+
+        // 准备核心字段组
+        std::fs::write(
+            dir.join(CUSTOM_FIELDS_FILE),
+            serde_json::json!({
+                "groups": [
+                    {"id": "bid", "name": "投标核对字段", "fields": ["车辆型号", "整车生产企业"]}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // 准备公告记录与 PDF
+        let ann_dir = dir.join("公告PDF");
+        std::fs::create_dir_all(&ann_dir).unwrap();
+        std::fs::write(
+            ann_dir.join("ZQC10001_第388批.json"),
+            serde_json::json!({
+                "announceNo": "ZQC10001",
+                "batch": "第388批",
+                "vehicleName": "车 A",
+                "pdfFile": "ZQC10001_第388批.pdf",
+                "parameters": [{"name": "总质量", "value": "3495"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(ann_dir.join("ZQC10001_第388批.pdf"), b"%PDF-1.4\n%mock\n").unwrap();
+
+        // 准备法规库 sidecar
+        std::fs::write(
+            reg_dir.join(crate::regulations::SIDECAR_NAME),
+            serde_json::json!({
+                "version": "1.0",
+                "records": [
+                    {
+                        "standardNo": "GB 1589",
+                        "year": "2016",
+                        "title": "汽车、挂车及汽车列车外廓尺寸、轴荷及质量限值",
+                        "level": "强制性国标",
+                        "status": "现行"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let state = Arc::new(State::new(Some(dir.clone())));
+        state.config.lock().unwrap().regulation_root =
+            Some(reg_dir.to_string_lossy().to_string());
+        *state.workspace_products.lock().unwrap() = (vec!["车 A".to_string()], now_ms());
+
+        let port = start_server(state.clone(), 0).unwrap();
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "V2100001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (code, head, _) = post(port, "/api/pair", r#"{"code":"V2100001"}"#);
+        assert_eq!(code, 200);
+        let token = token_from_set_cookie(&head).unwrap();
+
+        // 未认证一律 401
+        for p in [
+            "/api/perf/ping",
+            "/api/workspace",
+            "/api/field-groups",
+            "/api/announcements",
+            "/api/regulations",
+        ] {
+            let (c, _, _) = get(port, p, None);
+            assert_eq!(c, 401, "{p} 未认证必须 401");
+        }
+
+        // perf/ping
+        let (c, _, b) = get(port, "/api/perf/ping", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("\"ok\":true"));
+
+        // workspace
+        let (c, _, b) = get(port, "/api/workspace", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("车 A"));
+
+        // field-groups
+        let (c, _, b) = get(port, "/api/field-groups", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("投标核对字段"));
+
+        // announcements + record + pdf
+        let (c, _, b) = get(port, "/api/announcements", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("ZQC10001"));
+
+        let enc_json = percent_encoding::utf8_percent_encode(
+            "ZQC10001_第388批.json",
+            percent_encoding::NON_ALPHANUMERIC,
+        )
+        .to_string();
+        let (c, _, b) = get(port, &format!("/api/announcements/record/{enc_json}"), Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("3495"));
+
+        let enc_pdf = percent_encoding::utf8_percent_encode(
+            "ZQC10001_第388批.pdf",
+            percent_encoding::NON_ALPHANUMERIC,
+        )
+        .to_string();
+        let (c, head_pdf, body_pdf) =
+            get(port, &format!("/api/announcements/pdf/{enc_pdf}"), Some(&token));
+        assert_eq!(c, 200);
+        assert!(head_pdf.to_ascii_lowercase().contains("application/pdf"));
+        assert!(body_pdf.starts_with("%PDF-1.4"));
+
+        // 公告路径穿越必须被拒
+        for bad in [
+            "/api/announcements/record/..%2FcarA.json",
+            "/api/announcements/pdf/..%2Fsecret.pdf",
+            "/api/announcements/pdf/not_pdf.txt",
+        ] {
+            let (c, _, _) = get(port, bad, Some(&token));
+            assert!(c == 400 || c == 404, "{bad} 必须被拒，实际 {c}");
+        }
+
+        // regulations
+        let (c, _, b) = get(port, "/api/regulations", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("GB 1589"));
+
+        // 新端点同样严格只读 405
+        let cookie = format!("Cookie: {COOKIE_NAME}={token}\r\n");
+        let (c, _, _) = raw_http(
+            port,
+            &format!(
+                "POST /api/regulations HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\
+                 Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(c, 405, "法规端点必须只读 405");
+
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&reg_dir).ok();
     }
 
     #[test]

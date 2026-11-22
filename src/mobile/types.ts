@@ -58,3 +58,66 @@ export interface OfflineSnapshot {
     savedAtMs: number;
     detail: MobileAssetDetail;
 }
+
+/** 桌面端「核心字段配置组」（来自 `custom_fields.json`，手机只读过滤用） */
+export interface MobileFieldGroup {
+    id: string;
+    name: string;
+    fields: string[];
+    required?: string[];
+}
+
+/** 桌面端当前「工作集」只读镜像 */
+export interface MobileWorkspacePayload {
+    products: string[];
+    updatedAtMs: number;
+}
+
+/** 公告中心归档元信息（对齐 `announcements::AnnouncementInfo`） */
+export interface MobileAnnouncementInfo {
+    jsonFile: string;
+    announceNo: string;
+    batch: string | null;
+    vehicleName: string | null;
+    importedAt: string | null;
+    sourceUrl: string | null;
+    hasPdf: boolean;
+    pdfFile: string | null;
+    paramCount: number;
+    orphan: boolean;
+}
+
+export interface MobileAnnouncementDetail {
+    announceNo?: string;
+    batch?: string;
+    vehicleName?: string;
+    importedAt?: string;
+    pdfFile?: string;
+    parameters?: Array<{ name?: string; value?: unknown; group?: string }>;
+}
+
+/** 法规标准库记录（对齐 `regulations::RegulationRecord`） */
+export interface MobileRegulationRecord {
+    standardNo: string;
+    year: string | null;
+    title: string;
+    level: string;
+    domains: string[];
+    publishedAt: string | null;
+    effectiveAt: string | null;
+    status: string;
+    replaces: string[];
+    fileName: string | null;
+    note: string;
+}
+
+export interface MobileRegulationsPayload {
+    configured: boolean;
+    records: MobileRegulationRecord[];
+}
+
+export interface PerfPingPayload {
+    ok: boolean;
+    serverTimeMs: number;
+    cacheWarm: boolean;
+}

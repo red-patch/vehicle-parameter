@@ -1,4 +1,4 @@
-import type { MobileAssetDetail } from './types';
+import type { MobileAssetDetail, MobileFieldGroup } from './types';
 
 export interface CompareVehicleEntry {
     fileName: string;
@@ -183,4 +183,92 @@ export async function shareOrDownloadHtmlReport(html: string, title: string): Pr
     document.body.removeChild(a);
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     return 'downloaded';
+}
+
+const DEFAULT_CARD_KEYWORDS = [
+    '车辆型号',
+    '整车生产企业',
+    '公告批次',
+    '外廓尺寸',
+    '货厢内部尺寸',
+    '货厢容积',
+    '轴距',
+    '总质量',
+    '整备质量',
+    '额定载质量',
+    '动力电池包厂商',
+    '动力电池包电量',
+    '续航',
+    '峰值功率',
+    '峰值扭矩',
+    '快充',
+    '最高车速',
+];
+
+/** 生成单车「一页纸参数名片」独立 HTML（支持按核心字段组或默认精选卖点，适合微信分享客户） */
+export function generateSingleVehicleCardHtml(
+    productName: string,
+    detail: MobileAssetDetail,
+    fieldGroup?: MobileFieldGroup | null,
+): string {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+    const nonEmpty = (detail.parameters || []).filter((p) => formatParamValue(p.value) !== '');
+    let picked = nonEmpty;
+    if (fieldGroup && fieldGroup.fields.length > 0) {
+        const allow = new Set(fieldGroup.fields);
+        picked = nonEmpty.filter((p) => allow.has((p.name || '').trim()));
+    } else {
+        const curated = nonEmpty.filter((p) =>
+            DEFAULT_CARD_KEYWORDS.some((kw) => (p.name || '').includes(kw)),
+        );
+        picked = curated.length >= 6 ? curated : nonEmpty.slice(0, 20);
+    }
+
+    const rowsHtml = picked
+        .map(
+            (p) =>
+                `<tr><th>${escapeHtml((p.name || '').trim())}</th><td>${escapeHtml(formatParamValue(p.value))}</td></tr>`,
+        )
+        .join('\n');
+
+    const subtitle = fieldGroup
+        ? `核心字段视图：${fieldGroup.name}（共 ${picked.length} 项）`
+        : `核心卖点参数速览（共 ${picked.length} 项）`;
+
+    return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(productName)} · 车型参数名片</title>
+<style>
+  body{margin:0;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f4f6fa;color:#0f172a}
+  .card{max-width:560px;margin:0 auto;background:#fff;border:1px solid #e4e8f0;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px -10px rgba(15,23,42,.12)}
+  .hero{padding:20px;background:linear-gradient(135deg,#2f54eb,#1d39c4);color:#fff}
+  .badge{display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.18);font-size:11px;margin-bottom:8px}
+  h1{margin:0 0 6px;font-size:18px;line-height:1.35}
+  .sub{font-size:12px;opacity:.88}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:11px 16px;border-bottom:1px solid #eef2f7;font-size:13.5px;vertical-align:top}
+  th{text-align:left;color:#64748b;font-weight:500;width:44%}
+  td{text-align:right;color:#0f172a;font-weight:600;word-break:break-word}
+  tr:last-child th,tr:last-child td{border-bottom:0}
+  .ft{padding:12px 16px;background:#f8fafc;color:#64748b;font-size:11px;text-align:center}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="hero">
+    <div class="badge">整车产品工作台 VPW · 参数名片</div>
+    <h1>${escapeHtml(productName)}</h1>
+    <div class="sub">${escapeHtml(subtitle)}</div>
+  </div>
+  <table><tbody>${rowsHtml}</tbody></table>
+  <div class="ft">生成于 ${escapeHtml(stamp)} · 数据来源：本地整车参数资产库</div>
+</div>
+</body>
+</html>`;
 }

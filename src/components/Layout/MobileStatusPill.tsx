@@ -8,6 +8,9 @@ import {
     type PairingCodeInfo,
 } from '../../hooks/useMobileStatus';
 import { useSettingsStore } from '../../store/settingsStore';
+import { useVehicleStore } from '../../store/vehicleStore';
+import { useRegulationStore } from '../../store/regulationStore';
+import { getVehicleProductName } from '../../utils/vehicleInstance';
 import { formatErrorMessage } from '../../utils/errorMessage';
 import StatusDot, { type StatusTone } from '../common/StatusDot';
 
@@ -23,12 +26,30 @@ interface MobileStatusPillProps {
  */
 const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath }) => {
     const openSettings = useSettingsStore((s) => s.open);
+    const regulationRoot = useRegulationStore((s) => s.rootPath);
+    const selectedProductNames = useVehicleStore((s) => s.selectedProductNames);
     const { status, refresh } = useMobileStatus(assetLibraryPath, { autoStartOnMount: true });
     const [open, setOpen] = useState(false);
     const [toggling, setToggling] = useState(false);
     const [pairing, setPairing] = useState<PairingCodeInfo | null>(null);
     const [pairBusy, setPairBusy] = useState(false);
     const [remainingSec, setRemainingSec] = useState(0);
+
+    // 静默把桌面当前工作集与法规库路径同步给只读手机服务端，供移动端只读查阅
+    useEffect(() => {
+        if (!isTauriEnv()) return;
+        const products = (selectedProductNames ?? []).map((k) => getVehicleProductName(k)).filter(Boolean);
+        void import('@tauri-apps/api/core')
+            .then(({ invoke }) =>
+                invoke('sync_mobile_desktop_context', {
+                    regulationRoot: regulationRoot || '',
+                    workspaceProducts: products,
+                }),
+            )
+            .catch(() => {
+                // 非关键同步，静默忽略
+            });
+    }, [regulationRoot, selectedProductNames, status?.running]);
 
     useEffect(() => {
         if (!pairing) {
