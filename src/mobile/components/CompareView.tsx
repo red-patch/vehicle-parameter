@@ -8,6 +8,7 @@ import {
     type CompareVehicleEntry,
 } from '../compareReport';
 import type { MobileAssetSummary, OfflineSnapshot } from '../types';
+import { IconCheck, IconClose, IconCopy, IconSearch, IconShare } from './Icons';
 
 interface CompareViewProps {
     compareList: string[];
@@ -137,7 +138,7 @@ const CompareView: React.FC<CompareViewProps> = ({
         const html = generateStandaloneCompareHtml(entries, allRows, onlyDiff);
         const title = `车型对比_${entries.map((e) => e.productName.slice(0, 10)).join('_VS_')}`;
         const mode = await shareOrDownloadHtmlReport(html, title);
-        onNotify(mode === 'shared' ? '已调起系统分享（独立 HTML 报告）' : '已下载独立 HTML 对比报告');
+        onNotify(mode === 'shared' ? '已调起系统分享（HTML 报告）' : '已下载独立 HTML 对比报告');
     };
 
     const handleCopySummary = async () => {
@@ -147,7 +148,7 @@ const CompareView: React.FC<CompareViewProps> = ({
             await navigator.clipboard.writeText(text);
             onNotify('已复制差异摘要，可直接粘贴发送');
         } catch {
-            onNotify('复制失败，请检查浏览器剪贴板权限');
+            onNotify('复制失败，请检查剪贴板权限');
         }
     };
 
@@ -170,34 +171,39 @@ const CompareView: React.FC<CompareViewProps> = ({
                 </div>
 
                 {compareList.length > 0 && (
-                    <div className="m-chips" style={{ paddingTop: 2 }}>
-                        {compareList.map((fileName) => {
-                            const label =
-                                assetsByFile.get(fileName)?.productName ||
-                                offlineSnapshots[fileName]?.productName ||
-                                fileName.replace(/\.json$/i, '');
-                            return (
-                                <button
-                                    key={fileName}
-                                    type="button"
-                                    className="m-chip m-chip-active"
-                                    onClick={() => onRemoveFromCompare(fileName)}
-                                >
-                                    <span style={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {label}
-                                    </span>
-                                    <span>×</span>
-                                </button>
-                            );
-                        })}
+                    <div className="m-chips-wrap" style={{ marginTop: 4 }}>
+                        <div className="m-chips">
+                            {compareList.map((fileName) => {
+                                const item = assetsByFile.get(fileName);
+                                const label =
+                                    item?.productName ||
+                                    offlineSnapshots[fileName]?.productName ||
+                                    fileName.replace(/\.json$/i, '');
+                                return (
+                                    <button
+                                        key={fileName}
+                                        type="button"
+                                        className="m-chip m-chip-active"
+                                        title={label}
+                                        onClick={() => onRemoveFromCompare(fileName)}
+                                    >
+                                        <span className="m-chip-label">{label}</span>
+                                        <IconClose size={12} />
+                                    </button>
+                                );
+                            })}
+                        </div>
                     </div>
                 )}
 
                 {entries.length >= 2 && (
                     <>
                         <div className="m-search-box" style={{ marginTop: 8 }}>
+                            <span className="m-search-icon">
+                                <IconSearch size={16} />
+                            </span>
                             <input
-                                className="m-input"
+                                className="m-input m-search-input"
                                 placeholder="筛选对比参数名或数值…"
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
@@ -209,38 +215,48 @@ const CompareView: React.FC<CompareViewProps> = ({
                                     aria-label="清空"
                                     onClick={() => setQuery('')}
                                 >
-                                    ×
+                                    <IconClose size={12} />
                                 </button>
                             )}
                         </div>
-                        <div className="m-chips">
+
+                        <div className="m-chips-wrap">
+                            <div className="m-chips">
+                                <button
+                                    type="button"
+                                    className={`m-chip ${onlyDiff ? 'm-chip-active' : ''}`}
+                                    onClick={() => setOnlyDiff((v) => !v)}
+                                >
+                                    {onlyDiff && <IconCheck size={13} />}
+                                    <span>仅看差异 ({diffCount})</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`m-chip ${hideEmpty ? 'm-chip-active' : ''}`}
+                                    onClick={() => setHideEmpty((v) => !v)}
+                                >
+                                    {hideEmpty && <IconCheck size={13} />}
+                                    <span>隐藏全空</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="m-compare-actions">
                             <button
                                 type="button"
-                                className={`m-chip ${onlyDiff ? 'm-chip-active' : ''}`}
-                                onClick={() => setOnlyDiff((v) => !v)}
-                            >
-                                仅看差异 ({diffCount})
-                            </button>
-                            <button
-                                type="button"
-                                className={`m-chip ${hideEmpty ? 'm-chip-active' : ''}`}
-                                onClick={() => setHideEmpty((v) => !v)}
-                            >
-                                隐藏全空
-                            </button>
-                            <button
-                                type="button"
-                                className="m-chip"
+                                className="m-btn m-btn-soft"
                                 onClick={() => void handleShareHtml()}
                             >
-                                导出 HTML 报告
+                                <IconShare size={15} />
+                                <span>分享 HTML 报告</span>
                             </button>
                             <button
                                 type="button"
-                                className="m-chip"
+                                className="m-btn"
                                 onClick={() => void handleCopySummary()}
                             >
-                                复制差异摘要
+                                <IconCopy size={14} />
+                                <span>复制差异摘要</span>
                             </button>
                         </div>
                     </>
@@ -256,7 +272,7 @@ const CompareView: React.FC<CompareViewProps> = ({
             <main className="m-content">
                 {compareList.length < 2 ? (
                     <div className="m-empty">
-                        <p style={{ margin: '0 0 12px' }}>
+                        <p style={{ margin: '0 0 14px' }}>
                             请先在「车型资产」中勾选 2–5 台车型加入对比。
                         </p>
                         <button type="button" className="m-btn m-btn-primary" onClick={onGoAssets}>
@@ -290,7 +306,9 @@ const CompareView: React.FC<CompareViewProps> = ({
                                             <React.Fragment key={row.key}>
                                                 {showGroup && (
                                                     <tr className="m-compare-group">
-                                                        <td colSpan={entries.length + 1}>{row.group}</td>
+                                                        <td colSpan={entries.length + 1}>
+                                                            <span className="m-compare-group-label">{row.group}</span>
+                                                        </td>
                                                     </tr>
                                                 )}
                                                 <tr className={row.hasDiff ? 'm-compare-diff' : ''}>

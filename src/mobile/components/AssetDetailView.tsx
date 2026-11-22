@@ -3,6 +3,16 @@ import { fetchAssetDetail, MobileApiError } from '../api';
 import { formatParamValue } from '../compareReport';
 import { formatSnapshotClock } from '../storage';
 import type { MobileAssetDetail, MobileAssetParam, MobileAssetSummary, OfflineSnapshot } from '../types';
+import {
+    IconCheck,
+    IconChevronDown,
+    IconChevronLeft,
+    IconClose,
+    IconCopy,
+    IconPlus,
+    IconSearch,
+    IconStar,
+} from './Icons';
 
 interface AssetDetailViewProps {
     fileName: string;
@@ -18,6 +28,22 @@ interface AssetDetailViewProps {
     onRemoveSnapshot: (fileName: string) => void;
     onAuthRevoked: () => void;
     onNotify: (msg: string) => void;
+}
+
+function pickQuickMetric(params: MobileAssetParam[], keywords: string[]): string {
+    for (const kw of keywords) {
+        const hit = params.find((p) => (p.name || '').includes(kw) && formatParamValue(p.value));
+        if (hit) {
+            const val = formatParamValue(hit.value);
+            // 若参数值本身不含单位，自动从参数名括号中提取单位（如「（km）」「（m³）」）
+            const unitMatch = (hit.name || '').match(/[（(]([^）)]{1,8})[）)]/);
+            if (unitMatch && !val.includes(unitMatch[1])) {
+                return `${val} ${unitMatch[1]}`;
+            }
+            return val;
+        }
+    }
+    return '—';
 }
 
 const AssetDetailView: React.FC<AssetDetailViewProps> = ({
@@ -106,7 +132,21 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
 
     const { detail, fromOffline, loading, error } = loadState;
 
-    const productName = detail?.productName || summary?.productName || snapshot?.productName || fileName.replace(/\.json$/i, '');
+    const productName =
+        detail?.productName ||
+        summary?.productName ||
+        snapshot?.productName ||
+        fileName.replace(/\.json$/i, '');
+
+    const quickMetrics = useMemo(() => {
+        const params = detail?.parameters ?? [];
+        return [
+            { label: '车辆型号', value: summary?.vehicleModel || pickQuickMetric(params, ['车辆型号']) },
+            { label: '电池电量', value: summary?.capacityRaw || pickQuickMetric(params, ['电池包电量', '电量']) },
+            { label: '工况续航 / 容积', value: pickQuickMetric(params, ['续航', '货厢容积']) },
+            { label: '整车生产企业', value: summary?.manufacturerRaw || pickQuickMetric(params, ['整车生产企业', '生产企业']) },
+        ];
+    }, [detail, summary]);
 
     const grouped = useMemo(() => {
         const params = detail?.parameters ?? [];
@@ -118,7 +158,12 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
             if (hideEmpty && !val) continue;
             const name = (p.name || '').trim();
             const group = (p.group || '基本参数').trim() || '基本参数';
-            if (q && !name.toLowerCase().includes(q) && !val.toLowerCase().includes(q) && !group.toLowerCase().includes(q)) {
+            if (
+                q &&
+                !name.toLowerCase().includes(q) &&
+                !val.toLowerCase().includes(q) &&
+                !group.toLowerCase().includes(q)
+            ) {
                 continue;
             }
             const list = groups.get(group);
@@ -141,29 +186,32 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     return (
         <div>
             <header className="m-header">
-                <div className="m-header-row" style={{ marginBottom: 8 }}>
+                <div className="m-header-row" style={{ marginBottom: 10 }}>
                     <button type="button" className="m-btn m-btn-sm" onClick={onBack}>
-                        ← 返回
+                        <IconChevronLeft size={16} />
+                        <span>返回</span>
                     </button>
                     <div className="m-actions-row">
                         <button
                             type="button"
-                            className={`m-icon-btn ${isStarred ? 'm-icon-btn-active' : ''}`}
+                            className={`m-icon-btn ${isStarred ? 'm-icon-btn-star' : ''}`}
                             onClick={() => onToggleStar(fileName)}
                         >
-                            {isStarred ? '★ 已收藏' : '☆ 收藏'}
+                            <IconStar size={16} filled={isStarred} />
+                            <span>{isStarred ? '已收藏' : '收藏'}</span>
                         </button>
                         <button
                             type="button"
                             className={`m-btn m-btn-sm ${inCompare ? 'm-btn-primary' : ''}`}
                             onClick={() => onToggleCompare(fileName)}
                         >
-                            {inCompare ? '✓ 已选对比' : '+ 对比'}
+                            {inCompare ? <IconCheck size={14} /> : <IconPlus size={14} />}
+                            <span>{inCompare ? '已选对比' : '对比'}</span>
                         </button>
                     </div>
                 </div>
 
-                <h1 className="m-title" style={{ whiteSpace: 'normal', fontSize: 16 }}>
+                <h1 className="m-title" style={{ whiteSpace: 'normal', fontSize: 16, lineHeight: 1.4 }}>
                     {productName}
                 </h1>
                 <div className="m-subtitle" style={{ marginTop: 4 }}>
@@ -172,10 +220,18 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                 </div>
 
                 {offlineEnabled && detail && !fromOffline && (
-                    <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <div
+                        style={{
+                            marginTop: 10,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                        }}
+                    >
                         <span className="m-subtitle">
                             {snapshot
-                                ? `已存离线快照 · ${formatSnapshotClock(snapshot.savedAtMs)}`
+                                ? `已存离线 · ${formatSnapshotClock(snapshot.savedAtMs)}`
                                 : '可为此重点车保留只读离线快照'}
                         </span>
                         {snapshot ? (
@@ -189,7 +245,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                         ) : (
                             <button
                                 type="button"
-                                className="m-btn m-btn-sm"
+                                className="m-btn m-btn-sm m-btn-soft"
                                 onClick={() => onSaveSnapshot(fileName, productName, detail)}
                             >
                                 离线保留
@@ -198,9 +254,12 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                     </div>
                 )}
 
-                <div className="m-search-box" style={{ marginTop: 8 }}>
+                <div className="m-search-box" style={{ marginTop: 10 }}>
+                    <span className="m-search-icon">
+                        <IconSearch size={16} />
+                    </span>
                     <input
-                        className="m-input"
+                        className="m-input m-search-input"
                         placeholder="搜索参数名或参数值…"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
@@ -212,20 +271,32 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                             aria-label="清空搜索"
                             onClick={() => setQuery('')}
                         >
-                            ×
+                            <IconClose size={12} />
                         </button>
                     )}
                 </div>
 
-                <div className="m-chips">
+                <div
+                    style={{
+                        marginTop: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                    }}
+                >
                     <button
                         type="button"
                         className={`m-chip ${hideEmpty ? 'm-chip-active' : ''}`}
                         onClick={() => setHideEmpty((v) => !v)}
                     >
-                        {hideEmpty ? '✓ 已隐藏空值' : '显示全部含空值'}
+                        {hideEmpty && <IconCheck size={13} />}
+                        <span>{hideEmpty ? '已隐藏空值' : '含空值项'}</span>
                     </button>
-                    <span className="m-chip">点击任意参数值可复制</span>
+                    <span className="m-hint-inline">
+                        <IconCopy size={13} />
+                        <span>轻点任意参数行复制</span>
+                    </span>
                 </div>
             </header>
 
@@ -236,6 +307,19 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
             )}
 
             <main className="m-content">
+                {detail && !query && (
+                    <section className="m-kpi-grid" aria-label="核心指标速览">
+                        {quickMetrics.map((m) => (
+                            <div key={m.label} className="m-kpi-item">
+                                <div className="m-kpi-label">{m.label}</div>
+                                <div className="m-kpi-val" title={m.value}>
+                                    {m.value}
+                                </div>
+                            </div>
+                        ))}
+                    </section>
+                )}
+
                 {loading && !detail ? (
                     <div className="m-empty">正在拉取车型参数详情…</div>
                 ) : error ? (
@@ -259,24 +343,38 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                                     }
                                 >
                                     <span>{group}</span>
-                                    <span className="m-subtitle">
-                                        {items.length} 项 {isCollapsed ? '▸' : '▾'}
+                                    <span className="m-actions-row">
+                                        <span className="m-subtitle">{items.length} 项</span>
+                                        <span
+                                            className={`m-group-chevron ${isCollapsed ? 'm-group-chevron-closed' : ''}`}
+                                        >
+                                            <IconChevronDown size={15} />
+                                        </span>
                                     </span>
                                 </button>
                                 {!isCollapsed &&
                                     items.map((p, idx) => {
                                         const val = formatParamValue(p.value);
                                         return (
-                                            <div key={p.id || `${group}-${p.name}-${idx}`} className="m-param-row">
-                                                <div className="m-param-name">{p.name}</div>
-                                                <button
-                                                    type="button"
-                                                    className={`m-param-val ${val ? '' : 'm-param-empty'}`}
-                                                    onClick={() => void copyValue(p.name, val)}
-                                                >
-                                                    {val || '—'}
-                                                </button>
-                                            </div>
+                                            <button
+                                                key={p.id || `${group}-${p.name}-${idx}`}
+                                                type="button"
+                                                className="m-param-row"
+                                                disabled={!val}
+                                                onClick={() => void copyValue(p.name, val)}
+                                            >
+                                                <span className="m-param-name">{p.name}</span>
+                                                <span className="m-param-val-wrap">
+                                                    <span className={`m-param-val ${val ? '' : 'm-param-empty'}`}>
+                                                        {val || '—'}
+                                                    </span>
+                                                    {val && (
+                                                        <span className="m-param-copy-hint">
+                                                            <IconCopy size={13} />
+                                                        </span>
+                                                    )}
+                                                </span>
+                                            </button>
                                         );
                                     })}
                             </section>

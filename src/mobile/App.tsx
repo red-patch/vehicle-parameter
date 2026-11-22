@@ -35,6 +35,7 @@ import AssetListView from './components/AssetListView';
 import AssetDetailView from './components/AssetDetailView';
 import CompareView from './components/CompareView';
 import SettingsView from './components/SettingsView';
+import { IconAssets, IconCompare, IconSettings } from './components/Icons';
 
 type TabKey = 'assets' | 'compare' | 'settings';
 type AuthPhase = 'checking' | 'unpaired' | 'ready' | 'offline' | 'paused';
@@ -91,7 +92,6 @@ const App: React.FC = () => {
     }, [themePref]);
 
     const handleAuthRevoked = useCallback(() => {
-        // 桌面撤销本设备：立即清空本地只读快照，回到配对页
         purgeAllOfflineSnapshots();
         setSnapshots({});
         setDevice(null);
@@ -146,17 +146,14 @@ const App: React.FC = () => {
         [assets],
     );
 
-    const toggleStar = useCallback(
-        (fileName: string) => {
-            setStarred((prev) => {
-                const exists = prev.includes(fileName);
-                const next = exists ? prev.filter((x) => x !== fileName) : [...prev, fileName];
-                saveStarred(next);
-                return next;
-            });
-        },
-        [],
-    );
+    const toggleStar = useCallback((fileName: string) => {
+        setStarred((prev) => {
+            const exists = prev.includes(fileName);
+            const next = exists ? prev.filter((x) => x !== fileName) : [...prev, fileName];
+            saveStarred(next);
+            return next;
+        });
+    }, []);
 
     const toggleCompare = useCallback(
         (fileName: string) => {
@@ -178,6 +175,11 @@ const App: React.FC = () => {
         },
         [notify],
     );
+
+    const clearCompare = useCallback(() => {
+        setCompareList([]);
+        saveCompareQueue([]);
+    }, []);
 
     const handleSaveSnapshot = useCallback(
         (fileName: string, productName: string, detail: MobileAssetDetail) => {
@@ -202,7 +204,7 @@ const App: React.FC = () => {
             saveOfflineEnabled(enabled);
             setOfflineEnabled(enabled);
             setSnapshots(enabled ? loadOfflineSnapshots() : {});
-            notify(enabled ? '已开启收藏车型离线只读快照' : '已关闭并清空本地离线快照');
+            notify(enabled ? '已开启离线快照' : '已关闭并清空离线快照');
         },
         [notify],
     );
@@ -210,7 +212,7 @@ const App: React.FC = () => {
     const handlePurgeAllSnapshots = useCallback(() => {
         purgeAllOfflineSnapshots();
         setSnapshots({});
-        notify('已清空全部本地离线快照');
+        notify('已清空本地离线快照');
     }, [notify]);
 
     if (phase === 'checking') {
@@ -237,9 +239,53 @@ const App: React.FC = () => {
         );
     }
 
+    const renderTabBar = (activeTabKey: TabKey | null) => (
+        <nav className="m-tabbar" aria-label="移动端主导航">
+            <button
+                type="button"
+                className={`m-tab-btn ${activeTabKey === 'assets' ? 'm-tab-btn-active' : ''}`}
+                onClick={() => {
+                    setActiveFile(null);
+                    setTab('assets');
+                }}
+            >
+                <span className="m-tab-icon">
+                    <IconAssets size={20} />
+                </span>
+                <span>车型资产</span>
+            </button>
+            <button
+                type="button"
+                className={`m-tab-btn ${activeTabKey === 'compare' ? 'm-tab-btn-active' : ''}`}
+                onClick={() => {
+                    setActiveFile(null);
+                    setTab('compare');
+                }}
+            >
+                <span className="m-tab-icon">
+                    <IconCompare size={20} />
+                </span>
+                <span>对比</span>
+                {compareList.length > 0 && <span className="m-badge">{compareList.length}</span>}
+            </button>
+            <button
+                type="button"
+                className={`m-tab-btn ${activeTabKey === 'settings' ? 'm-tab-btn-active' : ''}`}
+                onClick={() => {
+                    setActiveFile(null);
+                    setTab('settings');
+                }}
+            >
+                <span className="m-tab-icon">
+                    <IconSettings size={20} />
+                </span>
+                <span>我的</span>
+            </button>
+        </nav>
+    );
+
     const snapshotList = Object.values(snapshots).sort((a, b) => b.savedAtMs - a.savedAtMs);
 
-    // 离线 / 暂停态：渲染优雅中文引导 + 已显式保存的收藏快照入口（ADR-0004）
     if ((phase === 'offline' || phase === 'paused') && !activeFile && tab === 'assets') {
         return (
             <div className="m-app">
@@ -250,7 +296,7 @@ const App: React.FC = () => {
                     </div>
                 </header>
                 <main className="m-content" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <section className="m-card" style={{ textAlign: 'center', padding: '24px 16px' }}>
+                    <section className="m-card" style={{ textAlign: 'center', padding: '26px 16px' }}>
                         <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>
                             {phase === 'paused' ? '手机访问已暂停' : '电脑端暂未在线'}
                         </div>
@@ -295,40 +341,16 @@ const App: React.FC = () => {
                         </section>
                     )}
                 </main>
-                <nav className="m-tabbar" aria-label="移动端主导航">
-                    <button
-                        type="button"
-                        className="m-tab-btn m-tab-btn-active"
-                        onClick={() => setTab('assets')}
-                    >
-                        <span className="m-tab-icon">◫</span>
-                        <span>车型资产</span>
-                    </button>
-                    <button
-                        type="button"
-                        className="m-tab-btn"
-                        onClick={() => setTab('compare')}
-                    >
-                        <span className="m-tab-icon">⇄</span>
-                        <span>对比</span>
-                        {compareList.length > 0 && <span className="m-badge">{compareList.length}</span>}
-                    </button>
-                    <button
-                        type="button"
-                        className="m-tab-btn"
-                        onClick={() => setTab('settings')}
-                    >
-                        <span className="m-tab-icon">⚙</span>
-                        <span>我的</span>
-                    </button>
-                </nav>
+                {renderTabBar('assets')}
                 {toast && <div className="m-toast">{toast}</div>}
             </div>
         );
     }
 
+    const showCompareDock = !activeFile && tab === 'assets' && compareList.length >= 2;
+
     return (
-        <div className="m-app">
+        <div className={`m-app ${showCompareDock ? 'm-app-has-dock' : ''}`}>
             {activeFile ? (
                 <AssetDetailView
                     fileName={activeFile}
@@ -358,6 +380,8 @@ const App: React.FC = () => {
                     onOpenDetail={(asset) => setActiveFile(asset.fileName)}
                     onToggleStar={toggleStar}
                     onToggleCompare={toggleCompare}
+                    onClearCompare={clearCompare}
+                    onGoCompare={() => setTab('compare')}
                 />
             ) : tab === 'compare' ? (
                 <CompareView
@@ -365,10 +389,7 @@ const App: React.FC = () => {
                     assetsByFile={assetsByFile}
                     offlineSnapshots={snapshots}
                     onRemoveFromCompare={toggleCompare}
-                    onClearCompare={() => {
-                        setCompareList([]);
-                        saveCompareQueue([]);
-                    }}
+                    onClearCompare={clearCompare}
                     onGoAssets={() => setTab('assets')}
                     onAuthRevoked={handleAuthRevoked}
                     onNotify={notify}
@@ -389,42 +410,7 @@ const App: React.FC = () => {
                 />
             )}
 
-            <nav className="m-tabbar" aria-label="移动端主导航">
-                <button
-                    type="button"
-                    className={`m-tab-btn ${!activeFile && tab === 'assets' ? 'm-tab-btn-active' : ''}`}
-                    onClick={() => {
-                        setActiveFile(null);
-                        setTab('assets');
-                    }}
-                >
-                    <span className="m-tab-icon">◫</span>
-                    <span>车型资产</span>
-                </button>
-                <button
-                    type="button"
-                    className={`m-tab-btn ${!activeFile && tab === 'compare' ? 'm-tab-btn-active' : ''}`}
-                    onClick={() => {
-                        setActiveFile(null);
-                        setTab('compare');
-                    }}
-                >
-                    <span className="m-tab-icon">⇄</span>
-                    <span>对比</span>
-                    {compareList.length > 0 && <span className="m-badge">{compareList.length}</span>}
-                </button>
-                <button
-                    type="button"
-                    className={`m-tab-btn ${!activeFile && tab === 'settings' ? 'm-tab-btn-active' : ''}`}
-                    onClick={() => {
-                        setActiveFile(null);
-                        setTab('settings');
-                    }}
-                >
-                    <span className="m-tab-icon">⚙</span>
-                    <span>我的</span>
-                </button>
-            </nav>
+            {renderTabBar(activeFile ? null : tab)}
 
             {toast && <div className="m-toast">{toast}</div>}
         </div>

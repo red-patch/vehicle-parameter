@@ -9,6 +9,7 @@
     "dev": "vite",
     "dev:mock": "vite --mode mock",
     "dev:mobile": "vite --config vite.mobile.config.ts --port 5174",
+    "dev:mobile:mock": "vite --config vite.mobile.config.ts --mode mock --port 5174",
     "build:mobile": "vite build --config vite.mobile.config.ts",
     "build": "tsc -b && vite build && npm run build:mobile",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",

@@ -5,6 +5,7 @@ import {
     type MobileThemePref,
 } from '../storage';
 import type { MobileDeviceSession, OfflineSnapshot } from '../types';
+import { IconRefresh } from './Icons';
 
 interface SettingsViewProps {
     device: MobileDeviceSession | null;
@@ -47,7 +48,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="m-setting-row">
                         <div>
                             <div style={{ fontWeight: 600 }}>桌面连接状态</div>
-                            <div className="m-subtitle">
+                            <div className="m-subtitle" style={{ marginTop: 2 }}>
                                 {connectionState === 'online'
                                     ? '已连接电脑端实时只读服务'
                                     : connectionState === 'paused'
@@ -56,14 +57,15 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                             </div>
                         </div>
                         <button type="button" className="m-btn m-btn-sm" onClick={onReconnect}>
-                            重连检查
+                            <IconRefresh size={14} />
+                            <span>重连检查</span>
                         </button>
                     </div>
                     {device && (
                         <div className="m-setting-row">
                             <div>
                                 <div style={{ fontWeight: 600 }}>已配对设备</div>
-                                <div className="m-subtitle">
+                                <div className="m-subtitle" style={{ marginTop: 2 }}>
                                     {device.name} · 令牌 ID {device.id}
                                 </div>
                             </div>
@@ -75,13 +77,17 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="m-setting-row">
                         <div>
                             <div style={{ fontWeight: 600 }}>界面外观</div>
-                            <div className="m-subtitle">跟随系统或手动固定亮/暗色</div>
+                            <div className="m-subtitle" style={{ marginTop: 2 }}>
+                                跟随系统或固定亮/暗色
+                            </div>
                         </div>
-                        <div className="m-seg">
+                        <div className="m-seg" role="radiogroup" aria-label="界面外观">
                             {(['system', 'light', 'dark'] as const).map((opt) => (
                                 <button
                                     key={opt}
                                     type="button"
+                                    role="radio"
+                                    aria-checked={themePref === opt}
                                     className={`m-seg-btn ${themePref === opt ? 'm-seg-btn-active' : ''}`}
                                     onClick={() => onChangeTheme(opt)}
                                 >
@@ -96,17 +102,20 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="m-setting-row">
                         <div>
                             <div style={{ fontWeight: 600 }}>收藏车型离线只读快照</div>
-                            <div className="m-subtitle">
-                                默认关闭。开启后可在详情页为最多 {MAX_OFFLINE_SNAPSHOTS} 台重点车保留本机只读快照，电脑合盖也能应急查阅；桌面端撤销本设备后自动清空。
+                            <div className="m-subtitle" style={{ marginTop: 3 }}>
+                                默认关闭。开启后可在详情页为最多 {MAX_OFFLINE_SNAPSHOTS} 台重点车保留只读快照，电脑合盖也能应急查阅；桌面撤销本设备后自动清空。
                             </div>
                         </div>
                         <button
                             type="button"
                             role="switch"
                             aria-checked={offlineEnabled}
-                            className={`m-switch ${offlineEnabled ? 'm-switch-on' : ''}`}
+                            aria-label="切换收藏车型离线只读快照"
+                            className="m-switch-hit"
                             onClick={() => onToggleOfflineEnabled(!offlineEnabled)}
-                        />
+                        >
+                            <span className={`m-switch ${offlineEnabled ? 'm-switch-on' : ''}`} />
+                        </button>
                     </div>
 
                     {offlineEnabled && (
@@ -130,7 +139,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                     暂无离线快照。进入任意车型详情页点「离线保留」即可保存。
                                 </div>
                             ) : (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                                     {snapList.map((snap) => (
                                         <div
                                             key={snap.fileName}
@@ -140,7 +149,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                             <button
                                                 type="button"
                                                 className="m-asset-name"
-                                                style={{ fontSize: 13 }}
+                                                style={{ fontSize: 13.5 }}
                                                 onClick={() => onOpenSnapshot(snap)}
                                             >
                                                 <div>{snap.productName}</div>

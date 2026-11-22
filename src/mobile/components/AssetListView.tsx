@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { MAX_COMPARE_VEHICLES } from '../storage';
 import type { MobileAssetMetaMap, MobileAssetSummary, OfflineSnapshot } from '../types';
+import {
+    IconCheck,
+    IconClose,
+    IconPlus,
+    IconRefresh,
+    IconSearch,
+    IconSort,
+    IconStar,
+} from './Icons';
 
 interface AssetListViewProps {
     assets: MobileAssetSummary[];
@@ -14,6 +23,8 @@ interface AssetListViewProps {
     onOpenDetail: (asset: MobileAssetSummary) => void;
     onToggleStar: (fileName: string) => void;
     onToggleCompare: (fileName: string) => void;
+    onClearCompare: () => void;
+    onGoCompare: () => void;
 }
 
 const PAGE_STEP = 40;
@@ -35,6 +46,8 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     onOpenDetail,
     onToggleStar,
     onToggleCompare,
+    onClearCompare,
+    onGoCompare,
 }) => {
     const [query, setQuery] = useState('');
     const [onlyStarred, setOnlyStarred] = useState(false);
@@ -101,7 +114,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     return (
         <div>
             <header className="m-header">
-                <div className="m-header-row" style={{ marginBottom: 8 }}>
+                <div className="m-header-row" style={{ marginBottom: 10 }}>
                     <div style={{ minWidth: 0 }}>
                         <h1 className="m-title">车型资产</h1>
                         <div className="m-subtitle">
@@ -115,17 +128,27 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                             className="m-btn m-btn-sm"
                             onClick={() => setSortBy((prev) => (prev === 'updated' ? 'name' : 'updated'))}
                         >
-                            {sortBy === 'updated' ? '按更新' : '按名称'}
+                            <IconSort size={14} />
+                            <span>{sortBy === 'updated' ? '最新' : '名称'}</span>
                         </button>
-                        <button type="button" className="m-btn m-btn-sm" disabled={loading} onClick={onRefresh}>
-                            {loading ? '刷新中' : '刷新'}
+                        <button
+                            type="button"
+                            className="m-icon-btn"
+                            aria-label="刷新资产列表"
+                            disabled={loading}
+                            onClick={onRefresh}
+                        >
+                            <IconRefresh size={16} />
                         </button>
                     </div>
                 </div>
 
                 <div className="m-search-box">
+                    <span className="m-search-icon">
+                        <IconSearch size={16} />
+                    </span>
                     <input
-                        className="m-input"
+                        className="m-input m-search-input"
                         placeholder="搜索车型名、型号、公告号、主机厂或标签…"
                         value={query}
                         onChange={(e) => {
@@ -140,45 +163,48 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                             aria-label="清空搜索"
                             onClick={() => setQuery('')}
                         >
-                            ×
+                            <IconClose size={12} />
                         </button>
                     )}
                 </div>
 
-                <div className="m-chips">
-                    <button
-                        type="button"
-                        className={`m-chip ${onlyStarred ? 'm-chip-active' : ''}`}
-                        onClick={() => {
-                            setOnlyStarred((v) => !v);
-                            setVisibleCount(PAGE_STEP);
-                        }}
-                    >
-                        ★ 仅看收藏 ({starred.size})
-                    </button>
-                    <button
-                        type="button"
-                        className={`m-chip ${includeSuperseded ? 'm-chip-active' : ''}`}
-                        onClick={() => {
-                            setIncludeSuperseded((v) => !v);
-                            setVisibleCount(PAGE_STEP);
-                        }}
-                    >
-                        含历史版本
-                    </button>
-                    {topManufacturers.map((mfr) => (
+                <div className="m-chips-wrap">
+                    <div className="m-chips">
                         <button
-                            key={mfr}
                             type="button"
-                            className={`m-chip ${mfrFilter === mfr ? 'm-chip-active' : ''}`}
+                            className={`m-chip ${onlyStarred ? 'm-chip-active' : ''}`}
                             onClick={() => {
-                                setMfrFilter((prev) => (prev === mfr ? '' : mfr));
+                                setOnlyStarred((v) => !v);
                                 setVisibleCount(PAGE_STEP);
                             }}
                         >
-                            {mfr}
+                            <IconStar size={14} filled={onlyStarred} />
+                            <span>收藏 ({starred.size})</span>
                         </button>
-                    ))}
+                        <button
+                            type="button"
+                            className={`m-chip ${includeSuperseded ? 'm-chip-active' : ''}`}
+                            onClick={() => {
+                                setIncludeSuperseded((v) => !v);
+                                setVisibleCount(PAGE_STEP);
+                            }}
+                        >
+                            含历史版本
+                        </button>
+                        {topManufacturers.map((mfr) => (
+                            <button
+                                key={mfr}
+                                type="button"
+                                className={`m-chip ${mfrFilter === mfr ? 'm-chip-active' : ''}`}
+                                onClick={() => {
+                                    setMfrFilter((prev) => (prev === mfr ? '' : mfr));
+                                    setVisibleCount(PAGE_STEP);
+                                }}
+                            >
+                                <span className="m-chip-label">{mfr}</span>
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </header>
 
@@ -189,10 +215,10 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                     <div className="m-empty">
                         没有符合当前条件的车型。
                         {(query || onlyStarred || mfrFilter) && (
-                            <div style={{ marginTop: 10 }}>
+                            <div style={{ marginTop: 12 }}>
                                 <button
                                     type="button"
-                                    className="m-btn m-btn-sm"
+                                    className="m-btn m-btn-soft"
                                     onClick={() => {
                                         setQuery('');
                                         setOnlyStarred(false);
@@ -210,12 +236,16 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                             const isStar = starred.has(item.fileName);
                             const inCompare = compareSet.has(item.fileName);
                             const hasSnap = Boolean(offlineSnapshots[item.fileName]);
+                            const itemTags = tags[item.fileName] ?? [];
                             const pct = item.totalParams > 0
                                 ? Math.round((item.filledParams / item.totalParams) * 100)
                                 : 0;
                             const status = meta[item.fileName]?.status;
                             return (
-                                <article key={item.fileName} className="m-asset-card">
+                                <article
+                                    key={item.fileName}
+                                    className={`m-asset-card ${inCompare ? 'm-asset-card-selected' : ''}`}
+                                >
                                     <div className="m-asset-card-top">
                                         <button
                                             type="button"
@@ -226,19 +256,27 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                         </button>
                                         <button
                                             type="button"
-                                            className={`m-icon-btn ${isStar ? 'm-icon-btn-active' : ''}`}
+                                            className={`m-icon-btn ${isStar ? 'm-icon-btn-star' : ''}`}
                                             aria-label={isStar ? '取消收藏' : '收藏车型'}
                                             onClick={() => onToggleStar(item.fileName)}
                                         >
-                                            {isStar ? '★' : '☆'}
+                                            <IconStar size={17} filled={isStar} />
                                         </button>
                                     </div>
 
                                     <div className="m-asset-meta">
-                                        {item.vehicleModel && <span className="m-pill">{item.vehicleModel}</span>}
-                                        {item.manufacturerRaw && <span className="m-pill">{item.manufacturerRaw}</span>}
-                                        {item.capacityRaw && <span className="m-pill m-pill-brand">{item.capacityRaw}</span>}
-                                        {item.announceNos[0] && <span className="m-pill">公告 {item.announceNos[0]}</span>}
+                                        {item.capacityRaw && (
+                                            <span className="m-pill m-pill-brand">{item.capacityRaw}</span>
+                                        )}
+                                        {item.manufacturerRaw && (
+                                            <span className="m-pill">{item.manufacturerRaw}</span>
+                                        )}
+                                        {item.announceNos[0] && (
+                                            <span className="m-pill">公告 {item.announceNos[0]}</span>
+                                        )}
+                                        {itemTags.slice(0, 2).map((t) => (
+                                            <span key={t} className="m-pill m-pill-brand">{t}</span>
+                                        ))}
                                         {hasSnap && <span className="m-pill m-pill-warn">已存离线</span>}
                                         {(status === 'superseded' || status === 'deprecated') && (
                                             <span className="m-pill m-pill-warn">历史版本</span>
@@ -246,16 +284,22 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                     </div>
 
                                     <div className="m-asset-footer">
-                                        <span>
-                                            参数 {item.filledParams}/{item.totalParams}（{pct}%）· {formatShortDate(item.updatedAt)}
-                                        </span>
+                                        <div className="m-progress-wrap">
+                                            <span className="m-progress-track" aria-hidden="true">
+                                                <span className="m-progress-bar" style={{ width: `${pct}%` }} />
+                                            </span>
+                                            <span style={{ whiteSpace: 'nowrap' }}>
+                                                {pct}% · {formatShortDate(item.updatedAt)}
+                                            </span>
+                                        </div>
                                         <div className="m-actions-row">
                                             <button
                                                 type="button"
                                                 className={`m-btn m-btn-sm ${inCompare ? 'm-btn-primary' : ''}`}
                                                 onClick={() => onToggleCompare(item.fileName)}
                                             >
-                                                {inCompare ? '✓ 已选对比' : '+ 对比'}
+                                                {inCompare ? <IconCheck size={14} /> : <IconPlus size={14} />}
+                                                <span>{inCompare ? '已选对比' : '对比'}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -282,6 +326,22 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                     </div>
                 )}
             </main>
+
+            {compareList.length >= 2 && (
+                <div className="m-compare-dock" role="region" aria-label="快捷对比栏">
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>
+                        已选 {compareList.length} 台车参与对比
+                    </div>
+                    <div className="m-actions-row">
+                        <button type="button" className="m-dock-clear" onClick={onClearCompare}>
+                            清空
+                        </button>
+                        <button type="button" className="m-dock-btn" onClick={onGoCompare}>
+                            立即对比 →
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
