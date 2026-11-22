@@ -256,10 +256,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     zIndex: 'var(--z-sidebar)' as unknown as number,
                 }}
             >
-                {/* 品牌头（macOS 下自动在上方预留红绿灯拖拽区） */}
+                {/* 品牌头（macOS 下自动在上方预留红绿灯拖拽区；不画横线，避免与右侧 40px 顶栏错位 T 型接缝） */}
                 <div
                     data-tauri-drag-region
-                    className={`vp-sidebar-head shrink-0 flex items-center border-b border-default ${
+                    className={`vp-sidebar-head shrink-0 flex items-center ${
                         effectiveCollapsed ? 'justify-center px-2' : 'justify-between px-3'
                     }`}
                     style={{ minHeight: 'var(--topbar-height)' }}

@@ -63,11 +63,13 @@ const ProductSourceSelector: React.FC<ProductSourceSelectorProps> = ({
     };
 
     return (
-        <div className="flex flex-col gap-2" style={style}>
-            <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col gap-2 min-w-0 w-full" style={style}>
+            <div className="flex items-center justify-between gap-2 min-w-0 w-full">
                 <Select
                     mode={mode === 'multiple' ? 'multiple' : undefined}
-                    style={{ flex: 1 }}
+                    className="min-w-0 flex-1"
+                    style={{ width: '100%', minWidth: 0 }}
+                    popupMatchSelectWidth={false}
                     placeholder={productOptions.length > 0 ? placeholder : "请先在「车型资产」中激活车型"}
                     options={productOptions}
                     value={value ?? undefined}

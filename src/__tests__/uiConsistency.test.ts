@@ -299,7 +299,6 @@ const LIST_LEGACY_EXEMPT: Record<string, Partial<Record<(typeof LIST_RULES)[numb
     'ParameterWorkbench/AssetGroupedView.tsx': { R14: 4 },
     'ParameterWorkbench/AssetPool/AssetCartCard.tsx': { R14: 2 },
     'ParameterWorkbench/AssetPool/AssetCard.tsx': { R14: 2 },
-    'ParameterWorkbench/AssetPool/AssetSidebar.tsx': { R14: 1 },
     'ParameterWorkbench/AssetPool/AssetFilterBar.tsx': { R14: 1 },
     'ParameterWorkbench/AssetBatchTagBar.tsx': { R14: 1, R13: 1 },
     'VehicleDesigner/VehicleDesigner.tsx': { R14: 1 },

@@ -370,8 +370,8 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                     </Button>
                 }
             >
-                <div className="flex flex-wrap items-start gap-4">
-                    <div className="flex-1 min-w-[220px]">
+                <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2fr)] gap-4 items-start">
+                    <div className="min-w-0">
                         <div className="mb-2 text-body font-medium text-1">
                             1. 待整理车型 <span className="text-3 text-aux font-normal tabular-nums">{localSelection.length}</span>
                         </div>
@@ -381,7 +381,7 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                             placeholder="选择要整理的车型"
                         />
                     </div>
-                    <div className="flex-[2] min-w-[280px]">
+                    <div className="min-w-0">
                         <div className="mb-2 text-body font-medium text-1 flex flex-wrap items-center gap-2">
                             <span>2. 目标字段列表（支持逗号、换行分隔）</span>
                             <a

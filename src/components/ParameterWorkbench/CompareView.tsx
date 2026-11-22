@@ -24,6 +24,7 @@ import type { ReportFormat } from '../../utils/reportExport';
 import { getFieldGroupsSync } from '../../utils/fieldLists';
 import { buildVehicleDisplayLabels, getVehicleProductName } from '../../utils/vehicleInstance';
 import { useAssetAliasResolver } from '../../hooks/useAssetAliasResolver';
+import { useModuleActive } from '../../hooks/useModuleActive';
 import { getVehicleSelectionStates } from '../../utils/vehicleSelectionState';
 import { buildCompareRows } from '../../utils/compareMatrix';
 import type { CompareRow } from '../../utils/compareMatrix';
@@ -339,13 +340,15 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
     const tableWrapRef = useRef<HTMLDivElement>(null);
     const [tableBodyHeight, setTableBodyHeight] = useState(360);
     const hasCompareRows = comparisonData.length > 0;
+    const moduleActive = useModuleActive();
 
     useEffect(() => {
         const el = tableWrapRef.current;
-        if (!el || !hasCompareRows) return;
+        if (!el || !hasCompareRows || !moduleActive) return;
         const update = () => {
+            if (el.offsetParent === null) return;
             const footer = document.querySelector<HTMLElement>('.ant-layout-footer');
-            const below = (footer?.offsetHeight ?? 0) + 18; // Content 下内边距 + 卡片边框余量
+            const below = (footer?.offsetHeight ?? 0) + 14; // Content 下内边距 + 卡片边框余量
             const available = Math.floor(window.innerHeight - el.getBoundingClientRect().top - below);
             const head = el.querySelector<HTMLElement>('.ant-table-header, .ant-table-thead');
             const pag = el.querySelector<HTMLElement>('.ant-pagination');
@@ -353,14 +356,16 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
             setTableBodyHeight(Math.max(160, available - reserved));
         };
         update();
+        const timer = window.setTimeout(update, 0);
         const ro = new ResizeObserver(update);
         ro.observe(el);
         window.addEventListener('resize', update);
         return () => {
+            window.clearTimeout(timer);
             ro.disconnect();
             window.removeEventListener('resize', update);
         };
-    }, [hasCompareRows]);
+    }, [hasCompareRows, moduleActive]);
 
     // 4. UX 提升: 切换对比车型时自动切一次「仅看差异」；之后不再因数据体检修复改写 diffCount 而强行抢走用户当前视图
     const selectionKey = localSelection.join(',');

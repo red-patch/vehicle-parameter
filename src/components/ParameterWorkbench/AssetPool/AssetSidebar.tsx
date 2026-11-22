@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
     HomeOutlined, AppstoreOutlined, StarOutlined, WarningOutlined,
     BranchesOutlined, EditOutlined, HistoryOutlined, DeleteOutlined,
-    AuditOutlined, ReloadOutlined, SearchOutlined,
+    AuditOutlined, ReloadOutlined, SearchOutlined, CloseOutlined,
 } from '@ant-design/icons';
 import { message, Tooltip, Input } from 'antd';
 import { useShallow } from 'zustand/react/shallow';
@@ -57,24 +57,23 @@ interface NavItemProps {
 const NavItem: React.FC<NavItemProps> = ({ icon, label, count, active, warn, onClick, indent }) => (
     <div
         className={`
-            relative flex items-center justify-between px-4 py-1.5 mx-2 rounded-md cursor-pointer
+            relative flex items-center justify-between px-2.5 py-1.5 mx-2 rounded-md cursor-pointer
             transition-colors duration-150 text-body
-            ${indent ? 'ml-6' : ''}
+            ${indent ? 'ml-5' : ''}
             ${active
-                ? 'bg-brand-weak text-brand font-medium'
-                : 'text-2 hover:surface-inset hover:text-1'
+                ? 'bg-brand-weak text-1 font-medium'
+                : 'text-2 hover:bg-surface-hover hover:text-1'
             }
         `}
         style={{ transitionTimingFunction: 'var(--ease-ui)' }}
         onClick={onClick}
     >
-        {active && <div className="absolute left-[-8px] top-1.5 bottom-1.5 w-[3px] rounded-full bg-brand" />}
         <span className="flex items-center gap-2 min-w-0">
-            <span className="text-[13px] w-4 flex items-center justify-center flex-shrink-0 opacity-80">{icon}</span>
-            <span className="truncate">{label}</span>
+            <span className={`text-[13px] w-4 flex items-center justify-center flex-shrink-0 ${active ? 'text-brand' : 'text-3'}`}>{icon}</span>
+            <span className="truncate" title={label}>{label}</span>
         </span>
         {count !== undefined && (
-            <span className={`text-caption tabular-nums flex-shrink-0 ${warn ? 'text-warning-text font-medium' : active ? 'text-brand' : 'text-3'}`}>
+            <span className={`text-caption tabular-nums flex-shrink-0 ml-2 ${warn ? 'text-warning-text font-medium' : active ? 'text-brand' : 'text-3'}`}>
                 {count}
             </span>
         )}
@@ -82,7 +81,7 @@ const NavItem: React.FC<NavItemProps> = ({ icon, label, count, active, warn, onC
 );
 
 const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <div className="px-4 pb-1.5 pt-1 text-caption text-3 font-medium tracking-wide">
+    <div className="px-3.5 pb-1 pt-1 text-caption text-3 font-medium tracking-wide">
         {children}
     </div>
 );
@@ -152,33 +151,36 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
     };
 
     return (
-        <div className="h-full overflow-y-auto custom-scrollbar py-3">
-            {/* 收起浮窗（⌘B） */}
-            <div className="flex justify-end px-3 pb-1">
-                <Tooltip title="收起导航（⌘B）">
-                    <button
-                        className="w-6 h-6 rounded flex items-center justify-center text-3 hover:text-brand hover:bg-brand-weak transition-colors duration-150"
-                        style={{ transitionTimingFunction: 'var(--ease-ui)' }}
-                        onClick={onCollapse}
-                    >
-                        <span className="text-[10px]">◂</span>
-                    </button>
-                </Tooltip>
-            </div>
-            {/* 快速导航 */}
-            <div className="mb-4">
-                <SectionTitle>快速导航</SectionTitle>
-                {/* 导航搜索：同时过滤主机厂 / 族群 */}
-                <div className="px-3 pb-1.5">
-                    <Input
-                        size="small"
-                        placeholder="搜索主机厂 / 族群…"
-                        prefix={<SearchOutlined className="text-3 text-[11px]" />}
-                        allowClear
-                        value={navKeyword}
-                        onChange={e => setNavKeyword(e.target.value)}
-                    />
+        <div className="h-full flex flex-col min-h-0">
+            {/* 固定顶栏 + 搜索框：滚动长主机厂列表时不滚走，视觉对齐桌面工作台壳 */}
+            <div className="shrink-0 border-b border-default px-3 pt-2.5 pb-2.5 space-y-2 surface-sidebar">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="text-body font-semibold text-1">快速导航</span>
+                    <Tooltip title="收起导航（⌘B）">
+                        <button
+                            type="button"
+                            aria-label="收起导航"
+                            className="w-6 h-6 rounded-md flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover transition-colors duration-150"
+                            style={{ transitionTimingFunction: 'var(--ease-ui)' }}
+                            onClick={onCollapse}
+                        >
+                            <CloseOutlined className="text-[12px]" />
+                        </button>
+                    </Tooltip>
                 </div>
+                <Input
+                    size="small"
+                    placeholder="搜索主机厂 / 族群…"
+                    prefix={<SearchOutlined className="text-3 text-[11px]" />}
+                    allowClear
+                    value={navKeyword}
+                    onChange={e => setNavKeyword(e.target.value)}
+                />
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar py-2.5">
+            {/* 快速导航 */}
+            <div className="mb-3">
                 <NavItem
                     icon={<HomeOutlined />}
                     label="主机厂"
@@ -291,6 +293,7 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
                     onClick={onOpenGovernance}
                 />
                 {/* 「更换资产库目录」已迁至设置面板（路径与位置），此处不再重复 */}
+            </div>
             </div>
         </div>
     );

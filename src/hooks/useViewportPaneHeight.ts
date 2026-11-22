@@ -33,7 +33,10 @@ export function useViewportPaneHeight(
             const top = el.getBoundingClientRect().top;
             const footer = document.querySelector('.ant-layout-footer');
             const footerHeight = footer ? footer.getBoundingClientRect().height : 0;
-            const next = Math.max(MIN_HEIGHT, window.innerHeight - top - footerHeight - bottomPadding);
+            const viewportAvail = window.innerHeight - top - footerHeight - bottomPadding;
+            const parentH = el.parentElement?.clientHeight ?? 0;
+            const bounded = parentH >= MIN_HEIGHT ? Math.min(viewportAvail, parentH) : viewportAvail;
+            const next = Math.max(MIN_HEIGHT, Math.floor(bounded));
             setHeight(prev => (prev === next ? prev : next));
         };
         update();

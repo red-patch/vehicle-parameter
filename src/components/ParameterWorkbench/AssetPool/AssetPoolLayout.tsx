@@ -1176,13 +1176,19 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
     }, [filteredInfos, batchSelection]);
 
     return (
-        <div className="flex h-full gap-3">
-            {/* 左栏：浮窗（覆盖在列表上，不挤压布局；点外部/Esc/选中项后收起） */}
+        <div className="relative flex h-full min-h-0 gap-3">
+            {/* 左栏：锚定在资产池容器内部的导航浮窗（不挤压列表、绝不遮挡应用左侧主导航） */}
             {!sidebarCollapsed && (
                 <>
-                    {/* 透明点击层：点面板外收起 */}
-                    <div className="fixed inset-0 z-40" onClick={toggleSidebar} />
-                    <div className="fixed left-4 top-20 bottom-16 z-50 w-[260px] surface-container border border-popover rounded-xl overflow-hidden shadow-popover flex flex-col">
+                    {/* 轻遮罩点击层：仅覆盖资产池面板内部，点外部收起 */}
+                    <div
+                        className="absolute inset-0 z-20 rounded-xl bg-black/5 dark:bg-black/25 transition-opacity"
+                        onClick={toggleSidebar}
+                    />
+                    <div
+                        className="absolute left-0 top-0 bottom-0 z-30 w-[268px] surface-container border border-popover rounded-xl overflow-hidden shadow-popover flex flex-col vp-fade-in"
+                        style={{ boxShadow: 'var(--shadow-popover), var(--elevation-top-highlight)' }}
+                    >
                         <AssetSidebar
                             governanceView={governanceView}
                             onGovernanceViewChange={setGovernanceView}
@@ -1489,7 +1495,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
 
             {/* 浮动购物车：空态消失 / 有已选=右下角胶囊 / 点胶囊展开浮层 */}
             {activeFileNames.size > 0 && (
-                <div className="fixed bottom-6 right-6 z-50">
+                <div className="absolute bottom-4 right-4 z-20">
                     {!cartExpanded ? (
                         // 胶囊 = 主体（展开浮层）+ 尾部清空键。清空键做在胶囊上，
                         // 是因为「整理工作集」的高频动作不该先展开再点（用户反馈：要点两次）。

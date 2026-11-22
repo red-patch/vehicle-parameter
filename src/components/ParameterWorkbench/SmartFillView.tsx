@@ -225,8 +225,8 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                     </Button>
                 }
             >
-                <div className="flex flex-wrap items-start gap-4">
-                    <div className="flex-1 min-w-[220px]">
+                <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2fr)] gap-4 items-start">
+                    <div className="min-w-0">
                         <div className="mb-2 text-body font-medium text-1">1. 参考车型（数据来源）</div>
                         <ProductSourceSelector 
                             mode="single"
@@ -236,7 +236,7 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                             showTags={false}
                         />
                     </div>
-                    <div className="flex-[2] min-w-[280px]">
+                    <div className="min-w-0">
                         <div className="mb-2 text-body font-medium text-1 flex flex-wrap items-center gap-2">
                             <span>2. 需求参数列表（每行一个）</span>
                             <a
@@ -296,7 +296,7 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                 </div>
             </CollapsibleContextBar>
 
-            <div className="flex-1 min-h-0 flex flex-col overflow-auto">
+            <div className="flex-1 min-h-0 flex flex-col">
                 {matchResults.length > 0 && (
                     <MatchResultTable
                         productName={referenceProduct}

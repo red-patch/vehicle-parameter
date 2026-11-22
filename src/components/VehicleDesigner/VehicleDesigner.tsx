@@ -162,8 +162,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
   return (
     <div
       ref={rootRef}
-      className="flex flex-col surface-container text-1 rounded-lg border border-default overflow-hidden font-sans"
-      style={{ height: paneHeight, minHeight: 560 }}
+      className="h-full min-h-0 flex flex-col surface-container text-1 rounded-lg border border-default overflow-hidden font-sans"
+      style={paneHeight ? { height: paneHeight } : undefined}
     >
       {/* ====== 顶栏 ====== */}
       <TopBar

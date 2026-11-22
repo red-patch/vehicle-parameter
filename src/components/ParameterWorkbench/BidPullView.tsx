@@ -488,8 +488,8 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                     </Button>
                 }
             >
-                <div className="flex flex-wrap items-start gap-4">
-                    <div className="flex-1 min-w-[220px]">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                    <div className="min-w-0">
                         <div className="mb-2 text-body font-medium text-1">
                             1. 已选车型 <span className="text-3 text-aux font-normal tabular-nums">{localSelection.length}</span>
                         </div>
@@ -499,7 +499,7 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                             placeholder="选择要取数的车型"
                         />
                     </div>
-                    <div className="flex-1 min-w-[220px]">
+                    <div className="min-w-0">
                         <div className="mb-2 text-body font-medium text-1">2. 字段关联方案</div>
                         <Select
                             className="w-full"

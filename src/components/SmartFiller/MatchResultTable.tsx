@@ -682,7 +682,8 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
            此前是「手写 flex 标题行 + ListToolbar 只当筛选行」两套壳并存，
            正是 R7 抓到的半成品状态。 */}
         <ListToolbar
-            className="mt-3"
+            className="flex-1 min-h-0"
+            fill
             title="匹配结果"
             count={{ shown: filteredResults.length, total: tableResults.length }}
             actions={
@@ -934,10 +935,10 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                 可变高内容，估位与实际不符会让滚动条长度与定位失真。参照页（数据体检）
                 同样渲染全量行，量级相当（323 vs 437 行）。见表格行规范 §2.1/§3.2。 */}
             <DataTable
+                fill
                 dataSource={filteredResults}
                 columns={columns}
                 rowKey="id"
-                scrollY={600}
                 resetPageKey={`${confidenceFilter}|${statusFilter}|${quickFilter}|${syncFilter}|${requiredFilter}|${deferredSearchText}`}
             />
         </ListToolbar>
