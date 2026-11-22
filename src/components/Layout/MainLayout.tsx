@@ -29,6 +29,7 @@ import { reloadCustomAssetTagGroups } from '../../utils/assetTagGroups';
 import { getVehicleProductName } from '../../utils/vehicleInstance';
 import SettingsModal from '../Settings/SettingsModal';
 import GlobalSearchModal from '../GlobalSearch/GlobalSearchModal';
+import MobileStatusPill from './MobileStatusPill';
 import { APP_NAME } from '../../constants/app';
 import { findSaveButton, findSearchInput, findTopmostCloseButton, isInsideOverlay } from '../../utils/hotkeyScope';
 
@@ -293,7 +294,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     </span>
                 </div>
 
-                {/* 右侧高频桌面锚点：未设目录提示 + ⌘K 搜索胶囊 + 工作集快览 */}
+                {/* 右侧高频桌面锚点：未设目录提示 + 手机开放态指示 + ⌘K 搜索胶囊 + 工作集快览 */}
                 <div className="ml-auto flex items-center gap-2 shrink-0">
                     {!assetLibraryPath && (
                         <Tooltip title="点击前往设置指定本地资产库目录">
@@ -307,6 +308,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                             </button>
                         </Tooltip>
                     )}
+
+                    <MobileStatusPill assetLibraryPath={assetLibraryPath} />
 
                     <button
                         type="button"

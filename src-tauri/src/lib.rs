@@ -108,9 +108,12 @@ pub fn run() {
       pdf_sniff::probe_downloads,
       mobile::start_mobile_server,
       mobile::set_mobile_public_url,
+      mobile::set_mobile_auto_start,
+      mobile::set_mobile_preferred_port,
       mobile::set_mobile_server_enabled,
       mobile::mobile_server_status,
       mobile::create_mobile_pairing_code,
+      mobile::revoke_mobile_device,
       mobile::revoke_all_mobile_devices,
       mobile_relay::set_mobile_relay,
       mobile_relay::regenerate_mobile_relay_token,
@@ -120,6 +123,7 @@ pub fn run() {
       regulations::extract_regulation_hints
     ])
     .setup(|app| {
+      mobile::register_app_handle(app.handle().clone());
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()

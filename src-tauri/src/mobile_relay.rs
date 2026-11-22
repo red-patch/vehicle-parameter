@@ -91,6 +91,7 @@ fn set_state(state: &str, message: Option<String>) {
     if let Ok(mut s) = runtime().state.lock() {
         *s = (state.to_string(), message);
     }
+    crate::mobile::notify_status_changed();
 }
 
 // ============================================================
@@ -453,7 +454,7 @@ async fn run_once(
                 )));
                 break;
             }
-            Some("hreq") => spawn_forward(frame, tx.clone(), client.clone(), port, &cancels),
+            Some("hreq") => spawn_forward(frame, tx.clone(), client.clone(), port, token.to_string(), &cancels),
             Some("hcancel") => {
                 if let Some(id) = frame["id"].as_str() {
                     let hit = cancels.lock().ok().and_then(|mut m| m.remove(id));
@@ -480,6 +481,7 @@ fn spawn_forward(
     tx: Sender<Message>,
     client: HttpClient,
     port: u16,
+    relay_token: String,
     cancels: &Arc<Mutex<HashMap<String, AbortHandle>>>,
 ) {
     let Some(id) = frame["id"].as_str().map(str::to_string) else {
@@ -488,7 +490,7 @@ fn spawn_forward(
     let key = id.clone();
     let owned = Arc::clone(cancels);
     let handle = tokio::spawn(async move {
-        forward(frame, tx, client, port).await;
+        forward(frame, tx, client, port, &relay_token).await;
         if let Ok(mut m) = owned.lock() {
             m.remove(&key);
         }
@@ -498,7 +500,13 @@ fn spawn_forward(
     }
 }
 
-async fn forward(frame: Value, tx: Sender<Message>, client: HttpClient, port: u16) {
+async fn forward(
+    frame: Value,
+    tx: Sender<Message>,
+    client: HttpClient,
+    port: u16,
+    relay_token: &str,
+) {
     let id = frame["id"].as_str().unwrap_or_default().to_string();
     let method = frame["method"].as_str().unwrap_or("GET");
     let path = frame["path"].as_str().unwrap_or("/");
@@ -512,10 +520,15 @@ async fn forward(frame: Value, tx: Sender<Message>, client: HttpClient, port: u1
         .uri(format!("http://127.0.0.1:{port}{path}"));
     if let Some(headers) = frame["headers"].as_object() {
         for (k, v) in headers {
-            // 逐跳头与长度/编码由本机请求重新生成
+            // 逐跳头与长度由本机请求重新生成；保留 accept-encoding 让本机服务返回 gzip 压缩流；
+            // 同时过滤外部伪造的内部前缀头，由下方本进程可信注入。
             if matches!(
                 k.to_ascii_lowercase().as_str(),
-                "host" | "connection" | "content-length" | "transfer-encoding" | "accept-encoding"
+                "host"
+                    | "connection"
+                    | "content-length"
+                    | "transfer-encoding"
+                    | "x-vpw-relay-prefix"
             ) {
                 continue;
             }
@@ -526,6 +539,12 @@ async fn forward(frame: Value, tx: Sender<Message>, client: HttpClient, port: u1
                 continue;
             };
             builder = builder.header(name, value);
+        }
+    }
+    // 本进程可信注入中继路由前缀，供 mobile.rs 将 Set-Cookie Path 收窄到 `/c/<token>`
+    if !relay_token.is_empty() {
+        if let Ok(v) = HeaderValue::from_str(&format!("/c/{relay_token}")) {
+            builder = builder.header(crate::mobile::RELAY_PREFIX_HEADER, v);
         }
     }
 
@@ -763,14 +782,21 @@ mod tests {
         assert!(probe.body.contains(r#""ok":true"#), "响应体应透传，实际 {:?}", probe.body);
     }
 
-    /// 真实手机查看服务穿隧道：未配对首页 401、免认证端点 200。
+    /// 真实手机查看服务穿隧道：首页下发纯 UI 壳 200、数据接口未配对 401、免认证端点 200。
     #[tokio::test]
     async fn tunnels_real_mobile_service() {
         let port = crate::mobile::spawn_test_server(None);
 
         let home = probe_through_relay(port, "/").await;
-        assert_eq!(home.status, 401);
-        assert!(home.body.contains("未配对设备"), "应是我们自己的页面，实际 {:?}", home.body);
+        assert_eq!(home.status, 200);
+        assert!(
+            home.body.contains("<!doctype html") || home.body.contains("<!DOCTYPE html"),
+            "首页应返回纯前端 HTML 外壳，实际 {:?}",
+            &home.body[..home.body.len().min(120)]
+        );
+
+        let assets = probe_through_relay(port, "/api/assets").await;
+        assert_eq!(assets.status, 401, "未配对访问数据接口必须 401");
 
         let health = probe_through_relay(port, "/api/health").await;
         assert_eq!(health.status, 200);
