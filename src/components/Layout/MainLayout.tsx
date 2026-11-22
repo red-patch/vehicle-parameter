@@ -245,280 +245,244 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
         : `折叠导航栏（${formatShortcut('mod+\\')}）`;
 
     return (
-        <div className="h-screen w-screen overflow-hidden flex surface-layout text-1">
-            {/* 左侧可折叠桌面导航栏（Operate 模式第二中性层） */}
-            <aside
-                data-testid="app-sidebar"
-                data-collapsed={effectiveCollapsed ? 'true' : 'false'}
-                className="vp-sidebar shrink-0 h-full flex flex-col border-r border-default surface-sidebar select-none"
+        <div className="h-screen w-screen overflow-hidden flex flex-col surface-layout text-1">
+            {/* 全宽 40px 原生桌面顶栏：macOS 红绿灯自然落于最左 84px 拖拽区，
+                彻底避免 56px 图标轨时绿灯压线，且折叠按钮位置恒定不跳动（Fitts 定律） */}
+            <header
+                data-tauri-drag-region
+                className="app-header shrink-0 border-b border-default surface-container px-3 flex items-center gap-2.5 select-none"
                 style={{
-                    width: effectiveCollapsed ? 'var(--sidebar-rail-width)' : 'var(--sidebar-width)',
-                    zIndex: 'var(--z-sidebar)' as unknown as number,
+                    height: 'var(--topbar-height)',
+                    zIndex: 'var(--z-topbar)' as unknown as number,
                 }}
             >
-                {/* 品牌头（macOS 下自动在上方预留红绿灯拖拽区；不画横线，避免与右侧 40px 顶栏错位 T 型接缝） */}
-                <div
+                <Tooltip placement="bottom" title={toggleLabel}>
+                    <button
+                        type="button"
+                        data-testid="toggle-sidebar"
+                        aria-label={effectiveCollapsed ? '展开导航栏' : '折叠导航栏'}
+                        onClick={handleToggleSidebar}
+                        className="w-7 h-7 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors shrink-0"
+                    >
+                        {effectiveCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                    </button>
+                </Tooltip>
+
+                <span
+                    data-testid="app-title"
                     data-tauri-drag-region
-                    className={`vp-sidebar-head shrink-0 flex items-center ${
-                        effectiveCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-                    }`}
-                    style={{ minHeight: 'var(--topbar-height)' }}
+                    className="hidden md:inline font-semibold text-body text-1 whitespace-nowrap tracking-tight"
                 >
-                    {effectiveCollapsed ? (
-                        <Tooltip placement="right" title={APP_NAME}>
-                            <span
-                                data-testid="app-title"
-                                data-tauri-drag-region
-                                className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-brand-weak text-brand font-semibold text-caption tracking-tight"
-                            >
-                                VPW
-                            </span>
-                        </Tooltip>
-                    ) : (
-                        <>
-                            <span
-                                data-testid="app-title"
-                                data-tauri-drag-region
-                                className="truncate font-semibold text-body text-1 tracking-tight"
-                                title={APP_NAME}
-                            >
-                                {APP_NAME}
-                            </span>
-                            <Tooltip placement="right" title={toggleLabel}>
-                                <button
-                                    type="button"
-                                    data-testid="toggle-sidebar"
-                                    aria-label="折叠导航栏"
-                                    onClick={handleToggleSidebar}
-                                    className="vp-icon-btn w-7 h-7 rounded-md inline-flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover transition-colors shrink-0"
-                                >
-                                    <MenuFoldOutlined />
-                                </button>
-                            </Tooltip>
-                        </>
-                    )}
+                    {APP_NAME}
+                </span>
+
+                <span data-tauri-drag-region className="hidden md:inline h-3.5 w-px bg-[var(--border-default)] shrink-0" />
+
+                {/* Trunk Test 页面定位面包屑 */}
+                <div data-tauri-drag-region className="min-w-0 flex items-center gap-1.5">
+                    <span data-tauri-drag-region className="hidden sm:inline text-aux text-3 whitespace-nowrap">
+                        {groupLabel}
+                    </span>
+                    <span data-tauri-drag-region className="hidden sm:inline text-aux text-4">/</span>
+                    <span
+                        data-testid="active-module-title"
+                        data-tauri-drag-region
+                        className="text-body font-semibold text-1 truncate"
+                    >
+                        {itemLabel}
+                    </span>
                 </div>
 
-                {/* 分组主导航（纵向排布，永不溢出） */}
-                <nav
-                    role="menu"
-                    aria-label="主导航"
-                    data-testid="sidebar-nav"
-                    className="flex-1 min-h-0 overflow-y-auto px-2 py-2 flex flex-col gap-3"
+                {/* 右侧高频桌面锚点：未设目录提示 + ⌘K 搜索胶囊 + 工作集快览 */}
+                <div className="ml-auto flex items-center gap-2 shrink-0">
+                    {!assetLibraryPath && (
+                        <Tooltip title="点击前往设置指定本地资产库目录">
+                            <button
+                                type="button"
+                                onClick={() => openSettings('paths')}
+                                className="h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-caption text-warning-text bg-warning-weak hover:opacity-90 transition-opacity"
+                            >
+                                <FolderOpenOutlined />
+                                <span className="hidden md:inline">未设资产库</span>
+                            </button>
+                        </Tooltip>
+                    )}
+
+                    <button
+                        type="button"
+                        data-testid="open-global-search"
+                        aria-label="全局搜索"
+                        onClick={() => useGlobalSearchStore.getState().open()}
+                        className="vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-2 border border-default surface-layout hover:border-line-hover text-aux text-3 hover:text-2 transition-colors"
+                    >
+                        <SearchOutlined className="text-3" />
+                        <span className="hidden sm:inline">搜索资产、公告、法规…</span>
+                        <kbd className="vp-kbd">{formatShortcut('mod+k')}</kbd>
+                    </button>
+
+                    <Popover
+                        trigger="click"
+                        placement="bottomRight"
+                        open={workspacePopoverOpen}
+                        onOpenChange={setWorkspacePopoverOpen}
+                        content={workspacePopoverContent}
+                    >
+                        <button
+                            type="button"
+                            data-testid="workspace-status-pill"
+                            aria-label={`当前工作集 ${workspaceCount} 款车型`}
+                            className={`vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-1.5 border text-aux transition-colors ${
+                                workspaceCount > 0
+                                    ? 'border-default surface-layout text-1 hover:border-line-hover'
+                                    : 'border-default surface-layout text-3 hover:text-2 hover:border-line-hover'
+                            }`}
+                        >
+                            <ShoppingOutlined className={workspaceCount > 0 ? 'text-brand' : 'text-3'} />
+                            <span>工作集</span>
+                            <span
+                                className={`font-mono tabular-nums font-medium ${
+                                    workspaceCount > 0 ? 'text-brand' : 'text-3'
+                                }`}
+                            >
+                                {workspaceCount}
+                            </span>
+                        </button>
+                    </Popover>
+                </div>
+            </header>
+
+            {/* 下半主体：左侧可折叠导航栏 + 右侧全高工作区 */}
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+                <aside
+                    data-testid="app-sidebar"
+                    data-collapsed={effectiveCollapsed ? 'true' : 'false'}
+                    className="vp-sidebar shrink-0 h-full flex flex-col border-r border-default surface-sidebar select-none"
+                    style={{
+                        width: effectiveCollapsed ? 'var(--sidebar-rail-width)' : 'var(--sidebar-width)',
+                        zIndex: 'var(--z-sidebar)' as unknown as number,
+                    }}
                 >
-                    {NAV_GROUPS.map((group, groupIdx) => (
-                        <div key={group.id} className="flex flex-col gap-1">
-                            {!effectiveCollapsed ? (
-                                <div className="px-2 pb-1 text-caption font-medium text-3 tracking-wide">
-                                    {group.label}
-                                </div>
-                            ) : (
-                                groupIdx > 0 && <div className="mx-2 my-1 border-t border-default" />
-                            )}
-                            {group.items.map((item) => {
-                                const active = activeTab === item.key;
-                                const buttonNode = (
-                                    <button
-                                        key={item.key}
-                                        type="button"
-                                        role="menuitem"
-                                        aria-label={item.label}
-                                        aria-current={active ? 'page' : undefined}
-                                        onClick={() => onTabChange?.(item.key)}
-                                        className={`vp-nav-item w-full flex items-center rounded-md text-body transition-colors ${
-                                            effectiveCollapsed
-                                                ? 'justify-center h-9 px-0'
-                                                : 'gap-2.5 h-8 px-2.5 text-left'
-                                        } ${
-                                            active
-                                                ? 'bg-brand-weak text-1 font-medium'
-                                                : 'text-2 hover:bg-surface-hover hover:text-1'
-                                        }`}
-                                    >
-                                        <span
-                                            className={`inline-flex items-center justify-center text-[15px] shrink-0 ${
-                                                active ? 'text-brand' : 'text-3'
+                    {/* 分组主导航（纵向排布，永不溢出） */}
+                    <nav
+                        role="menu"
+                        aria-label="主导航"
+                        data-testid="sidebar-nav"
+                        className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 flex flex-col gap-3"
+                    >
+                        {NAV_GROUPS.map((group, groupIdx) => (
+                            <div key={group.id} className="flex flex-col gap-1">
+                                {!effectiveCollapsed ? (
+                                    <div className="px-2 pb-1 text-caption font-medium text-3 tracking-wide">
+                                        {group.label}
+                                    </div>
+                                ) : (
+                                    groupIdx > 0 && <div className="mx-2 my-1 border-t border-default" />
+                                )}
+                                {group.items.map((item) => {
+                                    const active = activeTab === item.key;
+                                    const buttonNode = (
+                                        <button
+                                            key={item.key}
+                                            type="button"
+                                            role="menuitem"
+                                            aria-label={item.label}
+                                            aria-current={active ? 'page' : undefined}
+                                            onClick={() => onTabChange?.(item.key)}
+                                            className={`vp-nav-item w-full flex items-center rounded-md text-body transition-colors ${
+                                                effectiveCollapsed
+                                                    ? 'justify-center h-9 px-0'
+                                                    : 'gap-2.5 h-8 px-2.5 text-left'
+                                            } ${
+                                                active
+                                                    ? 'bg-brand-weak text-1 font-medium'
+                                                    : 'text-2 hover:bg-surface-hover hover:text-1'
                                             }`}
                                         >
-                                            {item.icon}
-                                        </span>
-                                        {!effectiveCollapsed && (
-                                            <span className="truncate">{item.label}</span>
-                                        )}
+                                            <span
+                                                className={`inline-flex items-center justify-center text-[15px] shrink-0 ${
+                                                    active ? 'text-brand' : 'text-3'
+                                                }`}
+                                            >
+                                                {item.icon}
+                                            </span>
+                                            {!effectiveCollapsed && (
+                                                <span className="truncate">{item.label}</span>
+                                            )}
+                                        </button>
+                                    );
+
+                                    return effectiveCollapsed ? (
+                                        <Tooltip key={item.key} placement="right" title={item.label}>
+                                            {buttonNode}
+                                        </Tooltip>
+                                    ) : (
+                                        buttonNode
+                                    );
+                                })}
+                            </div>
+                        ))}
+                    </nav>
+
+                    {/* 侧栏底部固定操作区（主题 + 设置） */}
+                    <div className="shrink-0 border-t border-default p-2 flex flex-col gap-1">
+                        {effectiveCollapsed ? (
+                            <>
+                                <Tooltip placement="right" title={isDarkMode ? '切换亮色模式' : '切换暗色模式'}>
+                                    <button
+                                        type="button"
+                                        aria-label={isDarkMode ? '亮色模式' : '暗色模式'}
+                                        onClick={toggleDarkMode}
+                                        className="w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                    >
+                                        {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
                                     </button>
-                                );
-
-                                return effectiveCollapsed ? (
-                                    <Tooltip key={item.key} placement="right" title={item.label}>
-                                        {buttonNode}
-                                    </Tooltip>
-                                ) : (
-                                    buttonNode
-                                );
-                            })}
-                        </div>
-                    ))}
-                </nav>
-
-                {/* 侧栏底部固定操作区（主题 + 设置） */}
-                <div className="shrink-0 border-t border-default p-2 flex flex-col gap-1">
-                    {effectiveCollapsed ? (
-                        <>
-                            <Tooltip placement="right" title={isDarkMode ? '切换亮色模式' : '切换暗色模式'}>
+                                </Tooltip>
+                                <Tooltip placement="right" title={`设置（${formatShortcut('mod+,')}）`}>
+                                    <button
+                                        type="button"
+                                        data-testid="open-settings"
+                                        aria-label="设置"
+                                        onClick={() => openSettings()}
+                                        className="w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                    >
+                                        <SettingOutlined />
+                                    </button>
+                                </Tooltip>
+                            </>
+                        ) : (
+                            <>
                                 <button
                                     type="button"
                                     aria-label={isDarkMode ? '亮色模式' : '暗色模式'}
                                     onClick={toggleDarkMode}
-                                    className="w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                    className="w-full h-8 px-2.5 rounded-md flex items-center gap-2.5 text-body text-2 hover:text-1 hover:bg-surface-hover transition-colors"
                                 >
-                                    {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
+                                    <span className="text-[15px] text-3 inline-flex">
+                                        {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
+                                    </span>
+                                    <span className="truncate">{isDarkMode ? '亮色模式' : '暗色模式'}</span>
                                 </button>
-                            </Tooltip>
-                            <Tooltip placement="right" title={`设置（${formatShortcut('mod+,')}）`}>
                                 <button
                                     type="button"
                                     data-testid="open-settings"
                                     aria-label="设置"
                                     onClick={() => openSettings()}
-                                    className="w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                    className="w-full h-8 px-2.5 rounded-md flex items-center justify-between text-body text-2 hover:text-1 hover:bg-surface-hover transition-colors"
                                 >
-                                    <SettingOutlined />
-                                </button>
-                            </Tooltip>
-                        </>
-                    ) : (
-                        <>
-                            <button
-                                type="button"
-                                aria-label={isDarkMode ? '亮色模式' : '暗色模式'}
-                                onClick={toggleDarkMode}
-                                className="w-full h-8 px-2.5 rounded-md flex items-center gap-2.5 text-body text-2 hover:text-1 hover:bg-surface-hover transition-colors"
-                            >
-                                <span className="text-[15px] text-3 inline-flex">
-                                    {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
-                                </span>
-                                <span className="truncate">{isDarkMode ? '亮色模式' : '暗色模式'}</span>
-                            </button>
-                            <button
-                                type="button"
-                                data-testid="open-settings"
-                                aria-label="设置"
-                                onClick={() => openSettings()}
-                                className="w-full h-8 px-2.5 rounded-md flex items-center justify-between text-body text-2 hover:text-1 hover:bg-surface-hover transition-colors"
-                            >
-                                <span className="flex items-center gap-2.5 min-w-0">
-                                    <span className="text-[15px] text-3 inline-flex">
-                                        <SettingOutlined />
+                                    <span className="flex items-center gap-2.5 min-w-0">
+                                        <span className="text-[15px] text-3 inline-flex">
+                                            <SettingOutlined />
+                                        </span>
+                                        <span className="truncate">设置</span>
                                     </span>
-                                    <span className="truncate">设置</span>
-                                </span>
-                                <kbd className="vp-kbd">{formatShortcut('mod+,')}</kbd>
-                            </button>
-                        </>
-                    )}
-                </div>
-            </aside>
-
-            {/* 右侧工作区主列：40px 极简顶栏 + 单层 12px 边距全高主视口 */}
-            <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
-                <header
-                    data-tauri-drag-region
-                    className={`app-header shrink-0 border-b border-default surface-container px-3 flex items-center gap-2.5 ${
-                        effectiveCollapsed ? 'vp-topbar-after-rail' : ''
-                    }`}
-                    style={{
-                        height: 'var(--topbar-height)',
-                        zIndex: 'var(--z-topbar)' as unknown as number,
-                    }}
-                >
-                    {effectiveCollapsed && (
-                        <Tooltip placement="bottom" title={toggleLabel}>
-                            <button
-                                type="button"
-                                data-testid="toggle-sidebar"
-                                aria-label="展开导航栏"
-                                onClick={handleToggleSidebar}
-                                className="w-7 h-7 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors shrink-0"
-                            >
-                                <MenuUnfoldOutlined />
-                            </button>
-                        </Tooltip>
-                    )}
-
-                    {/* Trunk Test 页面定位面包屑 */}
-                    <div data-tauri-drag-region className="min-w-0 flex items-center gap-1.5">
-                        <span data-tauri-drag-region className="hidden sm:inline text-aux text-3 whitespace-nowrap">
-                            {groupLabel}
-                        </span>
-                        <span data-tauri-drag-region className="hidden sm:inline text-aux text-4">/</span>
-                        <span
-                            data-testid="active-module-title"
-                            data-tauri-drag-region
-                            className="text-title font-semibold text-1 truncate"
-                        >
-                            {itemLabel}
-                        </span>
-                    </div>
-
-                    {/* 右侧高频桌面锚点：未设目录提示 + ⌘K 搜索胶囊 + 工作集快览 */}
-                    <div className="ml-auto flex items-center gap-2 shrink-0">
-                        {!assetLibraryPath && (
-                            <Tooltip title="点击前往设置指定本地资产库目录">
-                                <button
-                                    type="button"
-                                    onClick={() => openSettings('paths')}
-                                    className="h-7 px-2 rounded-md inline-flex items-center gap-1.5 text-caption text-warning-text bg-warning-weak hover:opacity-90 transition-opacity"
-                                >
-                                    <FolderOpenOutlined />
-                                    <span className="hidden md:inline">未设资产库</span>
+                                    <kbd className="vp-kbd">{formatShortcut('mod+,')}</kbd>
                                 </button>
-                            </Tooltip>
+                            </>
                         )}
-
-                        <button
-                            type="button"
-                            data-testid="open-global-search"
-                            aria-label="全局搜索"
-                            onClick={() => useGlobalSearchStore.getState().open()}
-                            className="vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-2 border border-default surface-layout hover:border-line-hover text-aux text-3 hover:text-2 transition-colors"
-                        >
-                            <SearchOutlined className="text-3" />
-                            <span className="hidden sm:inline">搜索资产、公告、法规…</span>
-                            <kbd className="vp-kbd">{formatShortcut('mod+k')}</kbd>
-                        </button>
-
-                        <Popover
-                            trigger="click"
-                            placement="bottomRight"
-                            open={workspacePopoverOpen}
-                            onOpenChange={setWorkspacePopoverOpen}
-                            content={workspacePopoverContent}
-                        >
-                            <button
-                                type="button"
-                                data-testid="workspace-status-pill"
-                                aria-label={`当前工作集 ${workspaceCount} 款车型`}
-                                className={`vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-1.5 border text-aux transition-colors ${
-                                    workspaceCount > 0
-                                        ? 'border-default surface-layout text-1 hover:border-line-hover'
-                                        : 'border-default surface-layout text-3 hover:text-2 hover:border-line-hover'
-                                }`}
-                            >
-                                <ShoppingOutlined className={workspaceCount > 0 ? 'text-brand' : 'text-3'} />
-                                <span>工作集</span>
-                                <span
-                                    className={`font-mono tabular-nums font-medium ${
-                                        workspaceCount > 0 ? 'text-brand' : 'text-3'
-                                    }`}
-                                >
-                                    {workspaceCount}
-                                </span>
-                            </button>
-                        </Popover>
                     </div>
-                </header>
+                </aside>
 
-                <main className="flex-1 min-h-0 overflow-hidden surface-layout p-[var(--shell-gutter)] flex flex-col">
+                <main className="flex-1 min-w-0 h-full overflow-hidden surface-layout p-[var(--shell-gutter)] flex flex-col">
                     {children}
                 </main>
             </div>

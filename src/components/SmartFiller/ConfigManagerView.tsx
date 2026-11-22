@@ -639,7 +639,7 @@ const ConfigManagerView: React.FC = () => {
                     children: (
                         <div className="p-4 flex flex-col gap-6">
                             <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-5">
-                                <div className="rounded-lg border border-default surface-container p-4">
+                                <div className="min-w-0 rounded-lg border border-default surface-container p-4">
                                     <div className="flex items-center justify-between gap-3 mb-3">
                                         <div className="text-title font-semibold text-1">字段配置组</div>
                                         <Button icon={<PlusOutlined />} onClick={() => setFieldGroupModal({ open: true, mode: 'create', value: '' })}>
@@ -662,64 +662,62 @@ const ConfigManagerView: React.FC = () => {
                                                         <span className="shrink-0 text-caption font-medium text-brand">必填基准</span>
                                                     )}
                                                 </div>
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <div className="text-caption text-3 whitespace-nowrap">
-                                                        字段 <span className="tabular-nums">{group.fields.length}</span>
-                                                        {' · '}必填 <span className="tabular-nums">{group.required?.length ?? 0}</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-2 shrink-0">
-                                                        {/* 必填基准：版本对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
-                                                        <Button
-                                                            type="link"
-                                                            size="small"
-                                                            className="!px-0 !h-auto text-caption"
-                                                            title="以本组勾选的「必填」作为全应用的必填判定基准；再点一次取消"
-                                                            onClick={(event) => {
-                                                                event.stopPropagation();
-                                                                setRequiredBaselineGroupId(requiredBaselineGroupId === group.id ? null : group.id);
-                                                            }}
-                                                        >
-                                                            {requiredBaselineGroupId === group.id ? '取消基准' : '设为必填基准'}
-                                                        </Button>
-                                                        <Button
-                                                            type="link"
-                                                            size="small"
-                                                            className="!px-0 !h-auto text-caption"
-                                                            onClick={(event) => {
-                                                                event.stopPropagation();
-                                                                setSelectedFieldGroupId(group.id);
-                                                                setFieldGroupModal({ open: true, mode: 'rename', value: group.name });
-                                                            }}
-                                                        >
-                                                            重命名
-                                                        </Button>
-                                                        <Button
-                                                            type="link"
-                                                            danger
-                                                            size="small"
-                                                            className="!px-0 !h-auto text-caption"
-                                                            disabled={fieldGroups.length <= 1}
-                                                            onClick={(event) => {
-                                                                event.stopPropagation();
-                                                                // 删掉的正是基准组：一并清空，否则全应用会拿一个不存在的基准去判必填
-                                                                if (requiredBaselineGroupId === group.id) setRequiredBaselineGroupId(null);
-                                                                setFieldGroups((prev) => {
-                                                                    const next = prev.filter((item) => item.id !== group.id);
-                                                                    setSelectedFieldGroupId(next[0]?.id || '');
-                                                                    return next;
-                                                                });
-                                                            }}
-                                                        >
-                                                            删除
-                                                        </Button>
-                                                    </div>
+                                                <div className="text-caption text-3 whitespace-nowrap">
+                                                    字段 <span className="tabular-nums">{group.fields.length}</span>
+                                                    {' · '}必填 <span className="tabular-nums">{group.required?.length ?? 0}</span>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-default">
+                                                    {/* 必填基准：版本对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
+                                                    <Button
+                                                        type="link"
+                                                        size="small"
+                                                        className="!px-0 !h-auto text-caption"
+                                                        title="以本组勾选的「必填」作为全应用的必填判定基准；再点一次取消"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            setRequiredBaselineGroupId(requiredBaselineGroupId === group.id ? null : group.id);
+                                                        }}
+                                                    >
+                                                        {requiredBaselineGroupId === group.id ? '取消基准' : '设为必填基准'}
+                                                    </Button>
+                                                    <Button
+                                                        type="link"
+                                                        size="small"
+                                                        className="!px-0 !h-auto text-caption"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            setSelectedFieldGroupId(group.id);
+                                                            setFieldGroupModal({ open: true, mode: 'rename', value: group.name });
+                                                        }}
+                                                    >
+                                                        重命名
+                                                    </Button>
+                                                    <Button
+                                                        type="link"
+                                                        danger
+                                                        size="small"
+                                                        className="!px-0 !h-auto text-caption"
+                                                        disabled={fieldGroups.length <= 1}
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            // 删掉的正是基准组：一并清空，否则全应用会拿一个不存在的基准去判必填
+                                                            if (requiredBaselineGroupId === group.id) setRequiredBaselineGroupId(null);
+                                                            setFieldGroups((prev) => {
+                                                                const next = prev.filter((item) => item.id !== group.id);
+                                                                setSelectedFieldGroupId(next[0]?.id || '');
+                                                                return next;
+                                                            });
+                                                        }}
+                                                    >
+                                                        删除
+                                                    </Button>
                                                 </div>
                                             </div>
                                         ))}
                                     </div>
                                 </div>
 
-                                <div className="rounded-lg border border-default surface-container p-4">
+                                <div className="min-w-0 rounded-lg border border-default surface-container p-4">
                                     {selectedFieldGroup ? (
                                         <>
                                             <div className="flex items-center justify-between gap-3 mb-3">
@@ -750,7 +748,7 @@ const ConfigManagerView: React.FC = () => {
                                                     onChange={setFieldSearch}
                                                     options={candidateFields.map((field) => ({ value: field }))}
                                                     placeholder="输入要加入本组的字段名"
-                                                    className="flex-1 min-w-[260px]"
+                                                    className="flex-1 min-w-[180px]"
                                                 >
                                                     <Input prefix={<SearchOutlined className="text-3" />} />
                                                 </AutoComplete>
@@ -1342,7 +1340,7 @@ const TagGroupsConfig: React.FC<TagGroupsConfigProps> = ({
     return (
         <div className="p-4 flex flex-col gap-6">
             <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-5">
-                <div className="rounded-md border border-default surface-container p-4">
+                <div className="min-w-0 rounded-md border border-default surface-container p-4">
                     <div className="flex items-center justify-between gap-3 mb-3">
                         <div className="text-title font-semibold text-1">标签分组</div>
                         <Button icon={<PlusOutlined />} onClick={onAddGroup}>新建分组</Button>
@@ -1384,7 +1382,7 @@ const TagGroupsConfig: React.FC<TagGroupsConfigProps> = ({
                     </div>
                 </div>
 
-                                <div className="rounded-md border border-default surface-container p-4">
+                                <div className="min-w-0 rounded-md border border-default surface-container p-4">
                     {selected ? (
                         selected.id === UNGROUPED_ID ? (
                             <>

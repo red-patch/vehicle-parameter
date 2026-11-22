@@ -68,7 +68,7 @@ const SearchInput: React.FC<SearchInputProps> = ({
     // 宽度必须落在外层：带 prefix 时 antd 把 style 给 .ant-input-affix-wrapper，
     // 内层 .ant-input 恒 width:100%。只给 Input 传 style 会得到 100% 宽（实测过）。
     const fluid = width === 'fluid';
-    const style: React.CSSProperties = fluid ? {} : { width: WIDTHS[width] };
+    const style: React.CSSProperties = fluid ? {} : { width: WIDTHS[width], maxWidth: '100%' };
     const widthClass = fluid ? FLUID_CLASS : '';
 
     if (multiline) {

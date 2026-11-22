@@ -188,9 +188,9 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       />
 
       {/* ====== 主体三栏布局 ====== */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* ---- 左栏: 参数面板 ---- */}
-        <div className="w-96 shrink-0 surface-container border-r border-default overflow-y-auto p-4 flex flex-col gap-4">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* ---- 左栏: 参数面板（1024-1280 宽下自动收窄，给中间画布留出充足空间） ---- */}
+        <div className="w-[296px] xl:w-[360px] shrink-0 surface-container border-r border-default overflow-y-auto p-3.5 flex flex-col gap-4">
           <ParameterPanel
             params={params}
             handleChange={handleChange}

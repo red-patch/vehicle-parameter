@@ -32,10 +32,12 @@ const VIEW_OPTIONS = [
 const barStyle: React.CSSProperties = {
   background: 'var(--surface-2)',
   borderBottom: '1px solid var(--border-default)',
-  padding: '8px 16px',
+  padding: '8px 14px',
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'space-between',
+  gap: 8,
   flexShrink: 0,
 };
 

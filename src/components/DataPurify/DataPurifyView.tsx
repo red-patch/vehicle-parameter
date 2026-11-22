@@ -525,7 +525,7 @@ type PurifyRow = VehicleParameter & {
             title: '参数分组',
             dataIndex: 'group',
             key: 'group',
-            width: 160,
+            width: 130,
             render: (text: string, record: PurifyRow) => {
                 const isEditing = editingCell?.id === record.id && editingCell.field === 'group';
                 if (isEditing) {
@@ -560,7 +560,7 @@ type PurifyRow = VehicleParameter & {
         {
             title: '参数名',
             key: 'name',
-            width: 220,
+            width: 190,
             render: (_: unknown, record: PurifyRow) => {
                 const isNonStandard = !record.isNameStandard && !!record.name;
                 // 参数名只读（`docs/plans/2026-10-19-参数名只读-design.md`）：它是跨车型比对、
@@ -590,7 +590,6 @@ type PurifyRow = VehicleParameter & {
         {
             title: '参数值',
             key: 'value',
-            width: 380,
             render: (_: unknown, record: PurifyRow) => {
                 const isManual = manualValueRows.has(record.id);
                 const useSelect = record.hasEnums && !isManual;
@@ -686,7 +685,7 @@ type PurifyRow = VehicleParameter & {
         {
             title: '参考值',
             key: 'reference',
-            width: 240,
+            width: 200,
             render: (_: unknown, record: PurifyRow) => {
                 if (!record.reference) {
                     return <span className="cell-plain text-3">—</span>;
@@ -715,6 +714,7 @@ type PurifyRow = VehicleParameter & {
             title: '操作',
             key: 'action',
             width: 64,
+            fixed: 'right' as const,
             align: 'center' as const,
             render: (_: unknown, record: PurifyRow) => (
                 <RowActions

@@ -76,8 +76,7 @@ const ResultPanel = ({ params, ratioInfo, hasWheelConflict, isRearOverhangTooSho
   const dims = (l: number, w: number, h: number) => `${Math.round(l)} × ${Math.round(w)} × ${Math.round(h)}`;
   return (
     <div
-      className="surface-container border-l border-default"
-      style={{ width: 288, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', padding: 12 }}
+      className="w-[232px] xl:w-[272px] shrink-0 surface-container border-l border-default flex flex-col gap-2.5 overflow-y-auto p-3"
     >
       <Typography.Title level={5} style={{ margin: 0 }}>
         <InfoCircleOutlined style={{ marginRight: 8 }} />

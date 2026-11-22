@@ -658,25 +658,17 @@ img, a { -webkit-user-drag: none; }
   border-radius: 4px;
 }
 
-/* 顶栏与侧栏头部即窗口拖拽区；交互控件排除拖拽 */
-.app-header,
-.vp-sidebar-head { -webkit-app-region: drag; }
+/* 顶栏即窗口拖拽区；交互控件排除拖拽 */
+.app-header { -webkit-app-region: drag; }
 .app-header button,
 .app-header input,
-.app-header [role="button"],
-.vp-sidebar-head button {
+.app-header [role="button"] {
   -webkit-app-region: no-drag;
 }
 
-/* macOS 红绿灯避让：
-   - 侧栏头部上方留出 34px 拖拽带，红绿灯自然落入左上角
-   - 当侧栏折叠为 56px 图标轨时，绿灯右侧略探入顶栏左缘，由 vp-topbar-after-rail 补 32px 避让 */
-.is-macos .vp-sidebar-head {
-  padding-top: 34px;
-  padding-bottom: 8px;
-}
-.is-macos .vp-topbar-after-rail {
-  padding-left: 32px;
+/* macOS 红绿灯避让：顶栏全宽跨顶，红绿灯自然落于最左 84px 内，永不压侧栏竖线 */
+.is-macos .app-header {
+  padding-left: 84px;
 }
 
 /* 顶栏胶囊暗色顶缘微光（光学层次，无装饰阴影） */
