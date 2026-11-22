@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { message } from 'antd';
 
 // Hooks
 import { useVehicleParams } from './useVehicleParams';
@@ -119,9 +120,9 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
     const result = parseAndApplyConfig(importText);
     setParseErrors(result.errorLines);
     if (result.count > 0) {
-      alert(`成功更新 ${result.count} 个参数！${result.errorLines.size > 0 ? ` (${result.errorLines.size} 行解析失败)` : ''}`);
+      message.success(`已更新 ${result.count} 个参数${result.errorLines.size > 0 ? `（${result.errorLines.size} 行未能解析）` : ''}`);
     } else {
-      alert('未识别到有效参数，请检查格式。');
+      message.warning('未识别到有效参数，请检查粘贴格式');
     }
   };
 

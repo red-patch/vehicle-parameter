@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Drawer, Table, Select, AutoComplete, InputNumber, Checkbox, Button, Tag, message } from 'antd';
+import { Drawer, Table, Select, AutoComplete, InputNumber, Checkbox, Button, Modal, Tag, message } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 import type { FacetVocab } from '../../utils/assetFacets';
 import {
@@ -122,12 +122,13 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [planSig]);
 
+    const actionablePlan = useMemo(() => plan.filter(isActionable), [plan]);
     const actionableChecked = plan.filter(r => checked.has(r.fileName) && r.verdict && r.verdict !== 'same');
     const canSave = isWritableTarget(target) && value !== null && actionableChecked.length > 0;
 
     const applyBatchValue = (v: string | number | null) => { setValue(v); };
 
-    const handleSave = async () => {
+    const executeSave = async () => {
         if (!canSave || !target || value === null) return;
         setSaving(true);
         try {
@@ -137,6 +138,23 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
         } finally {
             setSaving(false);
         }
+    };
+
+    const handleSave = async () => {
+        if (!canSave || !target || value === null || saving) return;
+        const overwriteCount = actionableChecked.filter(r => r.verdict === 'overwrite').length;
+        if (overwriteCount > 0) {
+            Modal.confirm({
+                title: `确认覆盖 ${overwriteCount} 份资产的已有值？`,
+                content: `本次将更新共 ${actionableChecked.length} 份资产，其中 ${overwriteCount} 份的原有值会被新值替换。`,
+                okText: '确认写入',
+                okType: 'danger',
+                cancelText: '取消',
+                onOk: () => executeSave(),
+            });
+            return;
+        }
+        await executeSave();
     };
 
     const setPreset = (preset: 'latest' | 'empty' | 'all') => {
@@ -187,14 +205,17 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
         );
     };
 
-    const allChecked = plan.length > 0 && plan.every(r => checked.has(r.fileName));
+    const allChecked = actionablePlan.length > 0 && actionablePlan.every(r => checked.has(r.fileName));
 
     return (
         <Drawer
             open={open}
             title={title || '批量字段维护'}
             width={900}
-            onClose={onClose}
+            closable={!saving}
+            maskClosable={!saving}
+            keyboard={!saving}
+            onClose={() => { if (!saving) onClose(); }}
             destroyOnHidden
             extra={
                 <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={handleSave} disabled={!canSave}>
@@ -223,12 +244,12 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
                     {renderValueInput()}
                 </div>
                 <div className="flex items-center gap-3 flex-wrap text-[12px] text-2">
-                    <Checkbox checked={allChecked} disabled={plan.length === 0}
+                    <Checkbox checked={allChecked} disabled={actionablePlan.length === 0}
                         onChange={e => {
                             touchedRef.current = new Set(plan.map(r => r.fileName));
-                            setChecked(e.target.checked ? new Set(plan.map(r => r.fileName)) : new Set());
+                            setChecked(e.target.checked ? new Set(actionablePlan.map(r => r.fileName)) : new Set());
                         }}>
-                        全选（{checked.size}/{plan.length}）
+                        全选（{actionableChecked.length}/{actionablePlan.length}）
                     </Checkbox>
                     <span className="w-px h-4 bg-[color:var(--border-default)]" />
                     <span className="text-3">范围</span>

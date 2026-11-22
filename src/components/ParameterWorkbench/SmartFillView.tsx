@@ -84,39 +84,35 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
         }
     }, [selectedProductNames, referenceProduct]);
 
-    // 3. UX 提升: 输入即触发 (Debounce)
+    // 3. UX 提升: 输入即触发 (Debounce) —— 不依赖 matchResults.length，避免首次匹配 0→N 后 500ms 二次重跑覆写刚改的手动值
     useEffect(() => {
         if (!referenceProduct || !requirementsText.trim()) {
-            if (matchResults.length > 0) setMatchResults([]);
+            if (useVehicleStore.getState().matchResults.length > 0) setMatchResults([]);
             return;
         }
         if (referenceProductState?.status !== 'ready') {
-            if (matchResults.length > 0) setMatchResults([]);
+            if (useVehicleStore.getState().matchResults.length > 0) setMatchResults([]);
             return;
         }
 
         const timer = setTimeout(() => {
-            try {
-                const library = referenceProductState.data;
-                if (library.length === 0) {
-                    setMatchResults([]);
-                    return;
-                }
-
-                const requirements = requirementsText
-                    .split('\n')
-                    .map(line => line.trim())
-                    .filter(line => line.length > 0);
-
-                const results = findMatches(requirements, library);
-                setMatchResults(results);
-            } finally {
-                // setLoading is removed
+            const library = referenceProductState.data;
+            if (library.length === 0) {
+                setMatchResults([]);
+                return;
             }
+
+            const requirements = requirementsText
+                .split('\n')
+                .map(line => line.trim())
+                .filter(line => line.length > 0);
+
+            const results = findMatches(requirements, library);
+            setMatchResults(results);
         }, 500);
 
         return () => clearTimeout(timer);
-    }, [referenceProduct, requirementsText, referenceProductState, matchResults.length, setMatchResults]);
+    }, [referenceProduct, requirementsText, referenceProductState, setMatchResults]);
 
     const handleClear = () => {
         setRequirementsText('');
@@ -151,13 +147,27 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
         [fieldGroupsVersion]
     );
 
-    const handleApplyFieldGroup = (groupId: string) => {
+    const handleApplyFieldGroup = (groupId?: string) => {
+        if (!groupId) {
+            setSelectedFieldGroupId(undefined);
+            setSelectedFormatId(null);
+            return;
+        }
         const group = getFieldGroupsSync().find((item) => item.id === groupId);
         if (!group) return;
         setSelectedFieldGroupId(groupId);
         setRequirementsText(group.fields.join('\n'));
         message.success(`已导入字段组：${group.name}（${group.fields.length} 项）`);
     };
+
+    const readProductManualValues = React.useCallback(
+        (product: string) => manualByProduct[product] ?? {},
+        [manualByProduct],
+    );
+    const readProductLibrary = React.useCallback(
+        (product: string) => getProductData(uploadedFiles, product, assetFiles),
+        [uploadedFiles, assetFiles],
+    );
 
     return (
         <div className="flex flex-col gap-3 h-full">
@@ -205,7 +215,7 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                                 mode="single"
                                 value={referenceProduct}
                                 onChange={v => setReferenceProduct((Array.isArray(v) ? v[0] : v) ?? null)}
-                                placeholder={selectedProductNames.length > 0 ? "选择参考车型" : "请先在「车型资产」中激活车型"}
+                                placeholder={selectedProductNames.length > 0 ? '选择参考车型' : '暂无可选车型'}
                                 showTags={false}
                             />
                         </div>
@@ -283,8 +293,8 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                         fieldGroup={activeGroup}
                         exportFormat={selectedFormat}
                         candidateProducts={selectedProductNames}
-                        readProductManualValues={product => manualByProduct[product] ?? {}}
-                        readProductLibrary={product => getProductData(uploadedFiles, product, assetFiles)}
+                        readProductManualValues={readProductManualValues}
+                        readProductLibrary={readProductLibrary}
                     />
                 )}
             </div>

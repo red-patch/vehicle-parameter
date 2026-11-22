@@ -9,6 +9,8 @@ import {
     type MigrationCandidate,
 } from '../../utils/announcementMigration';
 import { MODAL_TABLE_SCROLL_Y } from '../common/tablePresets';
+import { PLATFORM_COPY } from '../../constants/copy';
+import { formatErrorMessage } from '../../utils/errorMessage';
 
 const { Text, Paragraph } = Typography;
 
@@ -69,15 +71,17 @@ const AnnouncementMigrationModal: React.FC<AnnouncementMigrationModalProps> = ({
             const result = await runAnnouncementMigration(path, chosen);
             await refreshAnnouncements();
             if (result.errors.length > 0) {
-                message.warning(`迁移完成 ${result.migrated.length} 条，失败 ${result.errors.length} 条（详见控制台）`);
+                const firstErr = result.errors[0];
+                const sample = firstErr ? `（如「${firstErr.fileName}」：${firstErr.error}）` : '';
+                message.warning(`迁移完成 ${result.migrated.length} 条，失败 ${result.errors.length} 条${sample}`);
                 console.error('迁移失败明细', result.errors);
             } else {
-                message.success(`已迁移 ${result.migrated.length} 条公告数据，原资产文件已移入废纸篓`);
+                message.success(`已迁移 ${result.migrated.length} 条公告数据，原资产已${PLATFORM_COPY.moveToTrash}`);
             }
             onClose();
         } catch (e) {
             console.error('迁移执行失败', e);
-            message.error(`迁移失败：${e instanceof Error ? e.message : String(e)}`);
+            message.error(formatErrorMessage('迁移失败', e));
         } finally {
             setRunning(false);
         }
@@ -96,8 +100,7 @@ const AnnouncementMigrationModal: React.FC<AnnouncementMigrationModalProps> = ({
             destroyOnHidden
         >
             <Paragraph type="secondary" className="text-xs">
-                每条「公告数据」资产将转为一条公告中心记录（参数带入、无 PDF），原资产文件移入废纸篓（可恢复）。
-                迁移后资产库不再混入公告数据，公告号关联与「与公告对比」改由公告中心提供。
+                每条「公告数据」资产将转为一条公告记录（原资产{PLATFORM_COPY.moveToTrash}且可恢复），后续由公告中心提供关联与公告比对。
             </Paragraph>
             <Table<MigrationCandidate>
                 size="small"

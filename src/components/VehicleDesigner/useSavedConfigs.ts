@@ -1,4 +1,5 @@
 import { useState, useCallback, type Dispatch, type SetStateAction } from 'react';
+import { message } from 'antd';
 import { deriveParams } from './deriveParams';
 import type { VehicleParams } from './types';
 
@@ -61,7 +62,7 @@ export const useSavedConfigs = (params: VehicleParams) => {
 
   const exportConfigsToCSV = useCallback(() => {
     if (savedConfigs.length === 0) {
-      alert('没有保存的参数可导出');
+      message.warning('暂无已保存的配置可导出');
       return;
     }
     const keys = Object.keys(savedConfigs[0].params);

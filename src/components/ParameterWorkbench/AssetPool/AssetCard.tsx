@@ -41,12 +41,19 @@ export interface AssetCardProps {
 }
 
 const MAX_VISIBLE_TAGS = 3;
+/** 复用日期格式化器，避免 500 张卡片每次渲染重复构造 Intl.DateTimeFormat */
+const DATE_FORMATTER = new Intl.DateTimeFormat('zh-CN');
+
+const formatShortDate = (iso: string): string => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : DATE_FORMATTER.format(d);
+};
 
 /** 完成率按档着色（口径同 AssetStatsBadge.fillRateTone） */
 const fillRateTone = (rate: number) =>
     rate >= 95 ? 'text-success-text' : rate >= 60 ? 'text-warning-text' : 'text-danger-text';
 
-const AssetCard: React.FC<AssetCardProps> = ({
+const AssetCard: React.FC<AssetCardProps> = React.memo(({
     info,
     tags,
     metaStatus,
@@ -347,13 +354,13 @@ const AssetCard: React.FC<AssetCardProps> = ({
                     )}
                     {info.updatedAt && (
                         <span className="ml-auto tabular-nums text-caption text-4">
-                            {new Date(info.updatedAt).toLocaleDateString('zh-CN')}
+                            {formatShortDate(info.updatedAt)}
                         </span>
                     )}
                 </div>
             )}
         </div>
     );
-};
+});
 
 export default AssetCard;

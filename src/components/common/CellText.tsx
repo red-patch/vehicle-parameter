@@ -1,4 +1,4 @@
-import React, { type ReactNode } from 'react';
+import React, { useEffect, useRef, type ReactNode } from 'react';
 import { Input } from 'antd';
 
 /**
@@ -52,6 +52,18 @@ const CellText: React.FC<CellTextProps> = ({
     adornment,
     disabled,
 }) => {
+    // 进入编辑态时记录原值；按 Escape 时还原原值并退出编辑态
+    const initialValueRef = useRef(value);
+    const escapingRef = useRef(false);
+    useEffect(() => {
+        if (editing) {
+            initialValueRef.current = value;
+            escapingRef.current = false;
+        }
+        // 仅在刚进入编辑态时快照原值
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [editing]);
+
     if (editing) {
         return (
             <Input
@@ -61,8 +73,25 @@ const CellText: React.FC<CellTextProps> = ({
                 placeholder={placeholder}
                 disabled={disabled}
                 onChange={e => onChange(e.target.value)}
-                onBlur={onEndEdit}
+                onBlur={() => {
+                    if (escapingRef.current) {
+                        escapingRef.current = false;
+                        return;
+                    }
+                    onEndEdit();
+                }}
                 onPressEnter={onEndEdit}
+                onKeyDown={e => {
+                    if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        escapingRef.current = true;
+                        if (value !== initialValueRef.current) {
+                            onChange(initialValueRef.current);
+                        }
+                        onEndEdit();
+                    }
+                }}
             />
         );
     }

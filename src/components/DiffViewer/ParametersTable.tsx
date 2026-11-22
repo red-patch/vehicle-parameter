@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import { Table, Tag, Checkbox, Dropdown, Button, Space, message } from 'antd';
 import { SettingOutlined, CopyOutlined, DownloadOutlined } from '@ant-design/icons';
 import type { VehicleParameter } from '../../types';
@@ -7,6 +7,7 @@ import type { ColumnsType } from 'antd/es/table';
 import * as XLSX from 'xlsx';
 import SearchInput from '../common/SearchInput';
 import { PAGE_SIZE, pagePagination } from '../common/tablePresets';
+import { formatErrorMessage } from '../../utils/errorMessage';
 
 
 interface ParametersTableProps {
@@ -19,7 +20,7 @@ interface ParametersTableProps {
 }
 
 const ParametersTable: React.FC<ParametersTableProps> = ({ data, requiredBaseline = null }) => {
-    const isRequired = (name: string) => requiredBaseline?.has(name) ?? false;
+    const isRequired = useCallback((name: string) => requiredBaseline?.has(name) ?? false, [requiredBaseline]);
     // V3.0: 改为多字段搜索（换行分隔）
     const [searchText, setSearchText] = useState('');
     const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
@@ -211,13 +212,13 @@ const ParametersTable: React.FC<ParametersTableProps> = ({ data, requiredBaselin
 
         navigator.clipboard.writeText(csvOutput)
             .then(() => message.success('数据已复制到剪贴板'))
-            .catch(err => message.error('复制失败: ' + err));
+            .catch(err => message.error(formatErrorMessage('复制失败', err)));
     };
 
-    // V3.0: 下载CSV
+    // V3.0: 导出 CSV
     const handleDownload = async () => {
         if (!filteredData.length) {
-            message.warning('暂无数据可下载');
+            message.warning('暂无数据可导出');
             return;
         }
 
@@ -274,7 +275,7 @@ const ParametersTable: React.FC<ParametersTableProps> = ({ data, requiredBaselin
                         复制
                     </Button>
                     <Button icon={<DownloadOutlined />} onClick={handleDownload}>
-                        下载 CSV
+                        导出 CSV
                     </Button>
                 </Space>
             </div>

@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { Modal, message } from 'antd';
+import { Input, Modal, Select, message } from 'antd';
 import { ExclamationCircleOutlined } from '@ant-design/icons';
+import { PLATFORM_COPY } from '../../constants/copy';
+import { formatErrorMessage } from '../../utils/errorMessage';
 import { useShallow } from 'zustand/react/shallow';
 import { useVehicleStore } from '../../store/vehicleStore';
 import {
@@ -46,7 +48,7 @@ export interface AssetActions {
     /** 打开别名设置弹窗（仅改显示，不动文件名/JSON；与「重命名」区分） */
     startSetAlias: (info: AssetFileInfo) => void;
     /** 直接改名（快捷修复命名用）；displayName 不含扩展名 */
-    renameTo: (info: AssetFileInfo, displayName: string, successMessage?: string | ((result: { fileName: string; productName: string }) => string)) => Promise<void>;
+    renameTo: (info: AssetFileInfo, displayName: string, successMessage?: string | ((result: { fileName: string; productName: string }) => string)) => Promise<boolean>;
     toggleKeyVehicle: (info: AssetFileInfo) => Promise<void>;
     /** 只用到 fileName，其它来源（如版本对比页）可传最小对象 */
     setStatus: (info: Pick<AssetFileInfo, 'fileName'>, status: 'superseded' | 'deprecated') => Promise<void>;
@@ -116,19 +118,22 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
         }
     };
 
+    const [renameSaving, setRenameSaving] = useState(false);
+    const [aliasSaving, setAliasSaving] = useState(false);
+
     // ===== 重命名（弹层 + 快捷修复共用一条落盘路径）=====
     const renameTo = async (
         info: AssetFileInfo,
         displayName: string,
         successMessage?: string | ((result: { fileName: string; productName: string }) => string),
-    ) => {
-        if (!assetLibraryPath || !displayName.trim()) return;
+    ): Promise<boolean> => {
+        if (!assetLibraryPath || !displayName.trim()) return false;
         const oldFileName = info.fileName;
         try {
             const result = await renameAssetIdentity(assetLibraryPath, oldFileName, displayName.trim());
             if (!result.success) {
-                message.error('重命名失败');
-                return;
+                message.error('重命名失败，目标名称可能已存在');
+                return false;
             }
             if (activeAssets.includes(oldFileName)) {
                 renameActiveAsset(oldFileName, result.fileName, result.productName);
@@ -146,8 +151,10 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
             );
             if (focusedFile === oldFileName) onFocusFile(result.fileName);
             bumpAssetVersion();
-        } catch {
-            message.error('操作异常');
+            return true;
+        } catch (e) {
+            message.error(formatErrorMessage('重命名失败', e));
+            return false;
         }
     };
 
@@ -157,15 +164,17 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
     };
 
     // ===== 别名（仅改显示；设计 docs/plans/2026-10-13-asset-alias-design.md §D9）=====
-    const saveAlias = async (info: AssetFileInfo, alias: string) => {
-        if (!assetLibraryPath) return;
+    const saveAlias = async (info: AssetFileInfo, alias: string): Promise<boolean> => {
+        if (!assetLibraryPath) return false;
         const trimmed = alias.trim();
         try {
             await setAssetAlias(assetLibraryPath, info.fileName, trimmed);
             message.success(trimmed ? `已设置别名：${trimmed}` : '已清除别名，恢复原始名称');
             bumpAssetVersion();
-        } catch {
-            message.error('别名保存失败');
+            return true;
+        } catch (e) {
+            message.error(formatErrorMessage('别名保存失败', e));
+            return false;
         }
     };
 
@@ -249,8 +258,12 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
             cancelButtonProps: no ? undefined : { style: { display: 'none' } },
             onOk: no
                 ? async () => {
-                    const { openUrl } = await import('@tauri-apps/plugin-opener');
-                    await openUrl(buildQueryUrl(no));
+                    try {
+                        const { openUrl } = await import('@tauri-apps/plugin-opener');
+                        await openUrl(buildQueryUrl(no));
+                    } catch (e) {
+                        message.error(formatErrorMessage('打开工信部查询页失败', e));
+                    }
                 }
                 : undefined,
         });
@@ -336,7 +349,7 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
             const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
             await revealItemInDir(`${assetLibraryPath}/${info.fileName}`);
         } catch (e) {
-            message.error(`无法在 Finder 中打开: ${e}`);
+            message.error(formatErrorMessage(`无法在${PLATFORM_COPY.fileManagerName}中打开`, e));
         }
     };
 
@@ -346,7 +359,7 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
             const { openPath } = await import('@tauri-apps/plugin-opener');
             await openPath(`${assetLibraryPath}/${info.fileName}`);
         } catch (e) {
-            message.error(`无法打开文件: ${e}`);
+            message.error(formatErrorMessage('无法打开文件', e));
         }
     };
 
@@ -355,7 +368,7 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
         Modal.confirm({
             title: '确认删除该资产？',
             icon: <ExclamationCircleOutlined className="text-danger" />,
-            content: `「${info.fileName}」将标记为废弃并从列表隐藏（文件保留、可恢复）。如需彻底删除，请在「显示废弃」后使用「彻底删除（归档）」。`,
+            content: `「${info.productName}」将标记为已废弃并从默认列表隐藏（可随时在左侧「已废弃」中恢复或彻底删除）。`,
             okText: '确认删除',
             okType: 'danger',
             cancelText: '取消',
@@ -365,11 +378,11 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
                     const meta = await loadAssetMeta(assetLibraryPath);
                     await saveAssetMeta(assetLibraryPath, buildDeprecateMeta(meta, [info.fileName]));
                     removeActiveAsset(info.fileName, info.productName);
-                    message.success('资产已标记为废弃（可在「显示废弃」中恢复）');
+                    message.success('资产已标记为废弃（可在「已废弃」中恢复）');
                     if (focusedFile === info.fileName) onFocusFile(null);
                     bumpAssetVersion();
-                } catch {
-                    message.error('删除失败');
+                } catch (e) {
+                    message.error(formatErrorMessage('删除失败', e));
                 }
             }
         });
@@ -379,7 +392,7 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
         Modal.confirm({
             title: '彻底删除该资产？',
             icon: <ExclamationCircleOutlined className="text-danger" />,
-            content: `「${info.fileName}」将移入归档目录 _archive/（文件保留但退出车型资产），标签与治理标注一并清除。此操作不可在界面内撤销。`,
+            content: `「${info.productName}」将归档清理并退出车型资产，标签与治理标注一并清除，不可在界面内撤销。`,
             okText: '彻底删除',
             okType: 'danger',
             cancelText: '取消',
@@ -395,11 +408,45 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
                     } else {
                         message.error('归档失败，文件可能不存在');
                     }
-                } catch {
-                    message.error('归档失败');
+                } catch (e) {
+                    message.error(formatErrorMessage('归档失败', e));
                 }
             }
         });
+    };
+
+    const submitRename = async () => {
+        if (!renameTarget || renameSaving) return;
+        const nextName = editName.trim();
+        if (!nextName || nextName === getAssetDisplayName(renameTarget.info.fileName, renameTarget.info.productName)) {
+            setRenameTarget(null);
+            setEditName('');
+            return;
+        }
+        setRenameSaving(true);
+        try {
+            const ok = await renameTo(renameTarget.info, nextName);
+            if (ok) {
+                setRenameTarget(null);
+                setEditName('');
+            }
+        } finally {
+            setRenameSaving(false);
+        }
+    };
+
+    const submitAlias = async () => {
+        if (!aliasTarget || aliasSaving) return;
+        setAliasSaving(true);
+        try {
+            const ok = await saveAlias(aliasTarget.info, editAlias.trim());
+            if (ok) {
+                setAliasTarget(null);
+                setEditAlias('');
+            }
+        } finally {
+            setAliasSaving(false);
+        }
     };
 
     // ===== 弹层（宿主渲染）=====
@@ -408,44 +455,19 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
             <Modal
                 title="重命名资产"
                 open={Boolean(renameTarget)}
-                onOk={() => {
-                    if (!renameTarget) return;
-                    const nextName = editName.trim();
-                    if (!nextName || nextName === getAssetDisplayName(renameTarget.info.fileName, renameTarget.info.productName)) {
-                        setRenameTarget(null);
-                        setEditName('');
-                        return;
-                    }
-                    const info = renameTarget.info;
-                    setRenameTarget(null);
-                    setEditName('');
-                    void renameTo(info, nextName);
-                }}
-                onCancel={() => { setRenameTarget(null); setEditName(''); }}
+                confirmLoading={renameSaving}
+                onOk={() => void submitRename()}
+                onCancel={() => { if (!renameSaving) { setRenameTarget(null); setEditName(''); } }}
                 okText="确认重命名"
                 cancelText="取消"
-                destroyOnClose
+                destroyOnHidden
             >
                 <div className="py-3">
                     <div className="text-[13px] text-2 mb-2">输入新的资产名称</div>
-                    <input
-                        className="ant-input"
+                    <Input
                         value={editName}
                         onChange={e => setEditName(e.target.value)}
-                        onKeyDown={e => {
-                            if (e.key === 'Enter' && renameTarget) {
-                                const nextName = editName.trim();
-                                if (!nextName || nextName === getAssetDisplayName(renameTarget.info.fileName, renameTarget.info.productName)) {
-                                    setRenameTarget(null);
-                                    setEditName('');
-                                    return;
-                                }
-                                const info = renameTarget.info;
-                                setRenameTarget(null);
-                                setEditName('');
-                                void renameTo(info, nextName);
-                            }
-                        }}
+                        onPressEnter={() => void submitRename()}
                         placeholder="输入资产名称"
                         autoFocus
                     />
@@ -454,37 +476,22 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
             <Modal
                 title="设置别名"
                 open={Boolean(aliasTarget)}
-                onOk={() => {
-                    if (!aliasTarget) return;
-                    const info = aliasTarget.info;
-                    const next = editAlias.trim();
-                    setAliasTarget(null);
-                    setEditAlias('');
-                    void saveAlias(info, next);
-                }}
-                onCancel={() => { setAliasTarget(null); setEditAlias(''); }}
+                confirmLoading={aliasSaving}
+                onOk={() => void submitAlias()}
+                onCancel={() => { if (!aliasSaving) { setAliasTarget(null); setEditAlias(''); } }}
                 okText="保存"
                 cancelText="取消"
-                destroyOnClose
+                destroyOnHidden
             >
                 <div className="py-3">
                     <div className="text-[13px] text-2 mb-2">
-                        别名<b>只改变显示</b>，不改文件名，也不影响导入识别与归组。留空即恢复原始名称。
+                        别名<b>只改变显示</b>，不影响导入识别与归组；留空即恢复原始名称。
                     </div>
-                    <input
-                        className="ant-input"
+                    <Input
                         value={editAlias}
                         maxLength={24}
                         onChange={e => setEditAlias(e.target.value)}
-                        onKeyDown={e => {
-                            if (e.key === 'Enter' && aliasTarget) {
-                                const info = aliasTarget.info;
-                                const next = editAlias.trim();
-                                setAliasTarget(null);
-                                setEditAlias('');
-                                void saveAlias(info, next);
-                            }
-                        }}
+                        onPressEnter={() => void submitAlias()}
                         placeholder="如：V8E 50.23"
                         autoFocus
                     />
@@ -512,20 +519,20 @@ export function useAssetActions({ focusedFile, onFocusFile }: UseAssetActionsOpt
                     if (hit) void openAnnouncementPdf(hit);
                 }}
                 okText="打开 PDF"
+                cancelText="取消"
                 okButtonProps={{ disabled: !announcePdfPick.selected }}
+                destroyOnHidden
             >
-                <select
-                    className="w-full mt-2 ant-select"
-                    value={announcePdfPick.selected ?? ''}
-                    onChange={e => setAnnouncePdfPick(prev => ({ ...prev, selected: e.target.value || null }))}
-                >
-                    <option value="" disabled>选择批次</option>
-                    {announcePdfPick.hits.map(h => (
-                        <option key={h.jsonFile || h.pdfFile} value={h.jsonFile || h.pdfFile || ''}>
-                            {`${h.batch || '无批次'}（${h.vehicleName || h.announceNo}${h.hasPdf ? '' : '，无 PDF'}）`}
-                        </option>
-                    ))}
-                </select>
+                <Select
+                    className="w-full mt-2"
+                    placeholder="选择批次"
+                    value={announcePdfPick.selected ?? undefined}
+                    onChange={val => setAnnouncePdfPick(prev => ({ ...prev, selected: val || null }))}
+                    options={announcePdfPick.hits.map(h => ({
+                        value: h.jsonFile || h.pdfFile || '',
+                        label: `${h.batch || '无批次'}（${h.vehicleName || h.announceNo}${h.hasPdf ? '' : '，无 PDF'}）`,
+                    }))}
+                />
             </Modal>
             <AnnouncementDiffDrawer
                 open={announceDiff.open}

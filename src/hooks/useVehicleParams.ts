@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useVehicleStore } from '../store/vehicleStore';
 import { getProductData } from '../store/vehicleSelectors';
 import { loadAssetFile } from '../utils/assetManager';
 import { parseVehicleInstanceKey } from '../utils/vehicleInstance';
 import type { VehicleParameter } from '../types';
+
+const EMPTY_PARAMS: VehicleParameter[] = [];
 
 /**
  * 取某辆车的参数明细：store 已加载（工作区车辆）直接读；否则对资产按需读盘。
@@ -18,7 +20,10 @@ export function useVehicleParams(instanceKey: string | null): VehicleParameter[]
         assetLibraryPath: state.assetLibraryPath,
         assetVersion: state.assetVersion,
     })));
-    const fromStore = instanceKey ? getProductData(uploadedFiles, instanceKey, assetFiles) : [];
+    const fromStore = useMemo(
+        () => (instanceKey ? getProductData(uploadedFiles, instanceKey, assetFiles) : EMPTY_PARAMS),
+        [instanceKey, uploadedFiles, assetFiles],
+    );
     const [lazy, setLazy] = useState<{ key: string; params: VehicleParameter[] } | null>(null);
     const loadKey = instanceKey ? `${assetLibraryPath ?? ''}\u0000${assetVersion}\u0000${instanceKey}` : '';
 
@@ -28,11 +33,11 @@ export function useVehicleParams(instanceKey: string | null): VehicleParameter[]
         let cancelled = false;
         (async () => {
             const loaded = await loadAssetFile(assetLibraryPath, parsed.fileName);
-            if (!cancelled) setLazy({ key: loadKey, params: loaded?.data ?? [] });
+            if (!cancelled) setLazy({ key: loadKey, params: loaded?.data ?? EMPTY_PARAMS });
         })();
         return () => { cancelled = true; };
     }, [instanceKey, assetLibraryPath, assetVersion, loadKey, fromStore.length]);
 
     if (fromStore.length > 0) return fromStore;
-    return lazy?.key === loadKey ? lazy.params : [];
+    return lazy?.key === loadKey ? lazy.params : EMPTY_PARAMS;
 }

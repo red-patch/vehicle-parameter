@@ -1,6 +1,8 @@
 import React from 'react';
 import { Alert, Button, Descriptions, Input, Modal, Space, Switch, Tag, Typography, message } from 'antd';
 import { useVehicleStore } from '../../../store/vehicleStore';
+import { formatErrorMessage } from '../../../utils/errorMessage';
+import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../../utils/libraryPathPrompt';
 
 const { Text, Title } = Typography;
 
@@ -79,9 +81,30 @@ const MobileSection: React.FC = () => {
         void refresh();
     }, [refresh]);
 
+    const warnNeedLibraryPath = () => {
+        message.warning({
+            key: 'mobile-library-path-missing',
+            content: (
+                <span>
+                    {LIBRARY_PATH_MISSING_TEXT}
+                    <Button
+                        type="link"
+                        size="small"
+                        onClick={() => {
+                            message.destroy('mobile-library-path-missing');
+                            openLibraryPathSettings();
+                        }}
+                    >
+                        去设置
+                    </Button>
+                </span>
+            ),
+        });
+    };
+
     const startServer = async () => {
         if (!assetLibraryPath) {
-            message.warning('请先在「路径与位置」中设置资产库目录');
+            warnNeedLibraryPath();
             return;
         }
         setBusy(true);
@@ -91,7 +114,7 @@ const MobileSection: React.FC = () => {
             message.success(`服务已启动，端口 ${port}`);
             await refresh();
         } catch (e) {
-            message.error(`启动失败：${e}`);
+            message.error(formatErrorMessage('启动失败', e));
         } finally {
             setBusy(false);
         }
@@ -103,7 +126,7 @@ const MobileSection: React.FC = () => {
             await invoke('set_mobile_server_enabled', { enabled });
             await refresh();
         } catch (e) {
-            message.error(`操作失败：${e}`);
+            message.error(formatErrorMessage('操作失败', e));
         }
     };
 
@@ -113,7 +136,7 @@ const MobileSection: React.FC = () => {
             const info = await invoke<PairingCodeInfo>('create_mobile_pairing_code');
             setPairing(info);
         } catch (e) {
-            message.error(`生成配对码失败：${e}`);
+            message.error(formatErrorMessage('生成配对码失败', e));
         }
     };
 
@@ -124,7 +147,7 @@ const MobileSection: React.FC = () => {
             message.success(urlDraft.trim() ? '已保存公网地址' : '已清除公网地址');
             await refresh();
         } catch (e) {
-            message.error(`保存失败：${e}`);
+            message.error(formatErrorMessage('保存失败', e));
         }
     };
 
@@ -135,7 +158,7 @@ const MobileSection: React.FC = () => {
             return;
         }
         if (!assetLibraryPath) {
-            message.warning('请先在「路径与位置」中设置资产库目录');
+            warnNeedLibraryPath();
             return;
         }
         setRelayBusy(true);
@@ -145,7 +168,7 @@ const MobileSection: React.FC = () => {
             message.success('已保存，正在连接中继');
             await refresh();
         } catch (e) {
-            message.error(`连接失败：${e}`);
+            message.error(formatErrorMessage('连接失败', e));
         } finally {
             setRelayBusy(false);
         }
@@ -158,7 +181,7 @@ const MobileSection: React.FC = () => {
             await invoke('set_mobile_relay', { url: null, libraryPath: assetLibraryPath ?? null });
             await refresh();
         } catch (e) {
-            message.error(`断开失败：${e}`);
+            message.error(formatErrorMessage('断开失败', e));
         } finally {
             setRelayBusy(false);
         }
@@ -180,7 +203,7 @@ const MobileSection: React.FC = () => {
                     message.success('已更换，请重新扫码');
                     await refresh();
                 } catch (e) {
-                    message.error(`更换失败：${e}`);
+                    message.error(formatErrorMessage('更换失败', e));
                 }
             },
         });
@@ -200,7 +223,7 @@ const MobileSection: React.FC = () => {
                     message.success(`已撤销 ${n} 台设备`);
                     await refresh();
                 } catch (e) {
-                    message.error(`撤销失败：${e}`);
+                    message.error(formatErrorMessage('撤销失败', e));
                 }
             },
         });

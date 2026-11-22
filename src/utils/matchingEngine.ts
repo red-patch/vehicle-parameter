@@ -113,8 +113,62 @@ export interface MatchResult {
 // 反向（先宽后窄）被那道复检兜住，所以缺陷只在「先窄后宽」时显形。
 const fuseCache = new WeakMap<VehicleParameter[], Map<number, Fuse<VehicleParameter>>>();
 
+// 精确名称索引缓存：O(1) 替代 candidates.find()
+const exactMapCache = new WeakMap<VehicleParameter[], Map<string, VehicleParameter>>();
+
 // 规范化名称索引缓存：避免重复 normalizeName 调用
 const normalizedMapCache = new WeakMap<VehicleParameter[], Map<string, VehicleParameter>>();
+
+// 归一化名称 → 全部同名候选缓存（供 findUniqueMatch 判唯一性）
+const normalizedMultiMapCache = new WeakMap<VehicleParameter[], Map<string, VehicleParameter[]>>();
+
+// 模块级预计算的同义词索引：避免每次 findBestMatch / findUniqueMatch 反复跑 ~900 次正则
+interface NormalizedAliasGroup {
+    groupKey: string;
+    normalizedStandard: string;
+    normalizedAliases: string[];
+}
+
+const NORMALIZED_ALIAS_GROUPS: readonly NormalizedAliasGroup[] = Object.entries(PARAMETER_ALIASES).map(
+    ([standardName, aliases]) => ({
+        groupKey: standardName,
+        normalizedStandard: normalizeName(standardName),
+        normalizedAliases: aliases.map(normalizeName),
+    }),
+);
+
+/** 归一化名 → 所属同义词组列表（模块加载时构建一次） */
+const ALIAS_GROUP_INDEX: ReadonlyMap<string, NormalizedAliasGroup[]> = (() => {
+    const index = new Map<string, NormalizedAliasGroup[]>();
+    const add = (normKey: string, group: NormalizedAliasGroup) => {
+        if (!normKey) return;
+        const list = index.get(normKey);
+        if (list) {
+            if (!list.includes(group)) list.push(group);
+        } else {
+            index.set(normKey, [group]);
+        }
+    };
+    for (const group of NORMALIZED_ALIAS_GROUPS) {
+        add(group.normalizedStandard, group);
+        for (const normAlias of group.normalizedAliases) {
+            add(normAlias, group);
+        }
+    }
+    return index;
+})();
+
+const getOrCreateExactMap = (candidates: VehicleParameter[]): Map<string, VehicleParameter> => {
+    let map = exactMapCache.get(candidates);
+    if (!map) {
+        map = new Map();
+        for (const p of candidates) {
+            if (!map.has(p.name)) map.set(p.name, p);
+        }
+        exactMapCache.set(candidates, map);
+    }
+    return map;
+};
 
 const getOrCreateFuse = (candidates: VehicleParameter[], threshold: number): Fuse<VehicleParameter> => {
     let byThreshold = fuseCache.get(candidates);
@@ -160,34 +214,25 @@ export const findBestMatch = (
     candidates: VehicleParameter[],
     threshold = 0.3
 ): MatchResult => {
-    const normalizedQuery = normalizeName(queryName);
-    const normalizedMap = getOrCreateNormalizedMap(candidates);
-    
-    // 1. 精确匹配 & 规范化匹配
-    // 优先：名字完全一致（先用 normalizedMap 中的精确查找）
-    const exactMatch = candidates.find(p => p.name === queryName);
+    // 1. 精确匹配（O(1) Map 查找）
+    const exactMatch = getOrCreateExactMap(candidates).get(queryName);
     if (exactMatch) return { matchedParam: exactMatch, score: 0, matchType: 'exact' };
 
-    // 次优：规范化后一致（O(1) Map 查找代替 O(N) 遍历）
+    const normalizedQuery = normalizeName(queryName);
+    const normalizedMap = getOrCreateNormalizedMap(candidates);
+
+    // 次优：规范化后一致（O(1) Map 查找）
     const normalizedMatch = normalizedMap.get(normalizedQuery);
     if (normalizedMatch) return { matchedParam: normalizedMatch, score: 0.1, matchType: 'normalized' };
 
-    // 2. 同义词匹配
-    for (const [standardName, aliases] of Object.entries(PARAMETER_ALIASES)) {
-        const normalizedStandard = normalizeName(standardName);
-        
-        // 检查 query 是否在当前同义词组中
-        const isQueryInGroup = normalizedQuery === normalizedStandard || 
-                               aliases.some(a => normalizeName(a) === normalizedQuery);
-        
-        if (isQueryInGroup) {
-            // 优先找标准词（O(1) Map 查找）
-            const standardCand = normalizedMap.get(normalizedStandard);
+    // 2. 同义词匹配（O(1) 倒排索引查找，零重复正则）
+    const aliasGroups = ALIAS_GROUP_INDEX.get(normalizedQuery);
+    if (aliasGroups) {
+        for (const group of aliasGroups) {
+            const standardCand = normalizedMap.get(group.normalizedStandard);
             if (standardCand) return { matchedParam: standardCand, score: 0.1, matchType: 'alias' };
-            
-            // 找别名（O(1) Map 查找）
-            for (const alias of aliases) {
-                const aliasCand = normalizedMap.get(normalizeName(alias));
+            for (const normAlias of group.normalizedAliases) {
+                const aliasCand = normalizedMap.get(normAlias);
                 if (aliasCand) return { matchedParam: aliasCand, score: 0.2, matchType: 'alias' };
             }
         }
@@ -221,42 +266,22 @@ export const findBestMatch = (
 };
 
 /**
- * 同义词分组倒排索引：归一化后的名字 → 它所属的全部同义词组 key。
- * 一个名字可能落在多个组里（如「状态」同时是「停产日期」「停售日期」的别名，
- * 「乘员数」同时属于「驾驶室准乘人数」「额定载客(含驾驶员)」），这类名字**不唯一**。
- */
-const buildAliasGroupIndex = (): Map<string, string[]> => {
-    const index = new Map<string, string[]>();
-    const add = (name: string, groupKey: string) => {
-        const key = normalizeName(name);
-        if (!key) return;
-        const groups = index.get(key);
-        if (groups) {
-            if (!groups.includes(groupKey)) groups.push(groupKey);
-        } else {
-            index.set(key, [groupKey]);
-        }
-    };
-    for (const [standardName, aliases] of Object.entries(PARAMETER_ALIASES)) {
-        add(standardName, standardName);
-        aliases.forEach((alias) => add(alias, standardName));
-    }
-    return index;
-};
-
-/**
- * 归一化的候选名 → **全部**同名候选（不是首个）。
+ * 归一化的候选名 → **全部**同名候选（不是首个，WeakMap 按引用缓存）。
  * findUniqueMatch 需要看见撞名的全部候选才能判「不唯一」，
  * 而 getOrCreateNormalizedMap 对同名只留首个，所以这里另建一份。
  */
-const candidatesByNormalizedName = (candidates: VehicleParameter[]): Map<string, VehicleParameter[]> => {
-    const map = new Map<string, VehicleParameter[]>();
-    for (const p of candidates) {
-        const key = normalizeName(p.name);
-        if (!key) continue;
-        const list = map.get(key);
-        if (list) list.push(p);
-        else map.set(key, [p]);
+const getOrCreateNormalizedMultiMap = (candidates: VehicleParameter[]): Map<string, VehicleParameter[]> => {
+    let map = normalizedMultiMapCache.get(candidates);
+    if (!map) {
+        map = new Map<string, VehicleParameter[]>();
+        for (const p of candidates) {
+            const key = normalizeName(p.name);
+            if (!key) continue;
+            const list = map.get(key);
+            if (list) list.push(p);
+            else map.set(key, [p]);
+        }
+        normalizedMultiMapCache.set(candidates, map);
     }
     return map;
 };
@@ -279,28 +304,28 @@ export const findUniqueMatch = (
     if (!query || candidates.length === 0) return undefined;
 
     // 1. 完全一致：名字一模一样，无需再判唯一性
-    const exact = candidates.find((p) => p.name === query);
+    const exact = getOrCreateExactMap(candidates).get(query);
     if (exact) return exact;
 
     const normalizedKey = normalizeName(query);
     if (!normalizedKey) return undefined;
-    const byNormalized = candidatesByNormalizedName(candidates);
+    const byNormalized = getOrCreateNormalizedMultiMap(candidates);
 
     // 2. 归一化同名：必须恰好一个
     const sameNormalized = byNormalized.get(normalizedKey);
     if (sameNormalized) return sameNormalized.length === 1 ? sameNormalized[0] : undefined;
 
     // 3. 同义词：跨组即不确定
-    const groups = buildAliasGroupIndex().get(normalizedKey);
+    const groups = ALIAS_GROUP_INDEX.get(normalizedKey);
     if (!groups || groups.length !== 1) return undefined;
 
     // 组内所有可能命中的名字（标准名 + 全部别名）→ 汇总候选并去重
-    const groupKey = groups[0];
-    const namesInGroup = [groupKey, ...(PARAMETER_ALIASES[groupKey] ?? [])];
+    const group = groups[0];
+    const normKeys = [group.normalizedStandard, ...group.normalizedAliases];
     const hits: VehicleParameter[] = [];
     const seen = new Set<string>();
-    for (const name of namesInGroup) {
-        for (const hit of byNormalized.get(normalizeName(name)) ?? []) {
+    for (const normKey of normKeys) {
+        for (const hit of byNormalized.get(normKey) ?? []) {
             if (!seen.has(hit.name)) {
                 seen.add(hit.name);
                 hits.push(hit);

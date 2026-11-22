@@ -119,11 +119,11 @@ const RegulationImportModal: React.FC<Props> = ({ open, files, vocab, existing, 
         if (conflicts.length > 0) {
             const ok = await new Promise<boolean>(resolve => {
                 Modal.confirm({
-                    title: `有 ${conflicts.length} 条会覆盖库里已有的记录`,
+                    title: `有 ${conflicts.length} 条将替换库里已有的记录`,
                     content: (
                         <Space direction="vertical" size={2}>
                             <Text style={{ fontSize: 'var(--fs-aux)' }}>
-                                同一个「标准号 + 年份」在库里已存在，继续登记将替换其元数据：
+                                同一个「标准号 + 年份」在库里已存在，继续登记将替换原有记录：
                             </Text>
                             {conflicts.slice(0, 8).map(c => (
                                 <Text key={`${c.standardNo}-${c.year}`} style={{ fontSize: 'var(--fs-aux)' }}>
@@ -137,7 +137,7 @@ const RegulationImportModal: React.FC<Props> = ({ open, files, vocab, existing, 
                             )}
                         </Space>
                     ),
-                    okText: '覆盖',
+                    okText: '替换',
                     cancelText: '取消',
                     onOk: () => resolve(true),
                     onCancel: () => resolve(false),
@@ -255,7 +255,7 @@ const RegulationImportModal: React.FC<Props> = ({ open, files, vocab, existing, 
             title={`登记文件（共 ${files.length} 个未登记）`}
             width={1080}
             onCancel={onCancel}
-            destroyOnClose
+            destroyOnHidden
             footer={[
                 <Button key="cancel" onClick={onCancel}>
                     取消

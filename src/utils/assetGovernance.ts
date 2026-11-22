@@ -37,12 +37,23 @@ export const extractBrandNames = (groups?: TagGroupLike[]): string[] => {
   return Array.from(set);
 };
 
+const sortedBrandsCache = new WeakMap<string[], string[]>();
+
+const getSortedBrandNames = (brandNames: string[]): string[] => {
+  let sorted = sortedBrandsCache.get(brandNames);
+  if (!sorted) {
+    sorted = [...brandNames].sort((a, b) => b.length - a.length);
+    sortedBrandsCache.set(brandNames, sorted);
+  }
+  return sorted;
+};
+
 const normalizeSeriesToken = (token: string, brandNames: string[]): string => {
   let s = token.trim();
   s = s.replace(TRAILING_PAREN_RE, '');
   // 剥离已知厂商前缀（最长匹配优先；「新石器牌」这类 厂商+牌 连写一并剥离，
   // 剥空时返回空串，由调用方顺延取下一个 token）
-  const brands = [...brandNames].sort((a, b) => b.length - a.length);
+  const brands = getSortedBrandNames(brandNames);
   for (const brand of brands) {
     if (!brand) continue;
     if (s.startsWith(`${brand}牌`)) {
@@ -227,16 +238,19 @@ const buildDuplicateClusters = (infos: AssetFileInfo[]): DuplicateCluster[] => {
   };
   const union = (a: string, b: string) => {
     if (a === b) return;
-    parent.set(a, a);
-    parent.set(b, b);
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
     const ra = find(a);
     const rb = find(b);
     if (ra !== rb) parent.set(ra, rb);
   };
 
   const keyToFiles = new Map<string, Set<string>>();
+  const fileToKeys = new Map<string, string[]>();
   infos.forEach(info => {
     const keys = [info.vehicleModel, ...info.announceNos].filter((k): k is string => !!k);
+    if (keys.length === 0) return;
+    fileToKeys.set(info.fileName, keys);
     keys.forEach(key => {
       if (!keyToFiles.has(key)) keyToFiles.set(key, new Set());
       keyToFiles.get(key)!.add(info.fileName);
@@ -248,22 +262,25 @@ const buildDuplicateClusters = (infos: AssetFileInfo[]): DuplicateCluster[] => {
   });
 
   const clusterFiles = new Map<string, Set<string>>();
-  infos.forEach(info => {
-    const keys = [info.vehicleModel, ...info.announceNos].filter((k): k is string => !!k);
-    if (keys.length === 0) return;
-    const root = find(info.fileName);
+  fileToKeys.forEach((_keys, fileName) => {
+    const root = find(fileName);
     if (!clusterFiles.has(root)) clusterFiles.set(root, new Set());
-    clusterFiles.get(root)!.add(info.fileName);
+    clusterFiles.get(root)!.add(fileName);
   });
 
   const clusters: DuplicateCluster[] = [];
   clusterFiles.forEach(files => {
     if (files.size < 2) return;
     const fileArr = Array.from(files).sort();
+    // 仅检查簇内首个文件拥有的键，避免 O(C × K × F) 扫描全部 keyToFiles
+    const candidateKeys = fileToKeys.get(fileArr[0]) ?? [];
     const keys = new Set<string>();
-    keyToFiles.forEach((members, key) => {
-      if (members.size >= 2 && fileArr.every(f => members.has(f))) keys.add(key);
-    });
+    for (const key of candidateKeys) {
+      const members = keyToFiles.get(key);
+      if (members && members.size >= fileArr.length && fileArr.every(f => members.has(f))) {
+        keys.add(key);
+      }
+    }
     clusters.push({ keys: Array.from(keys), fileNames: fileArr });
   });
   clusters.sort((a, b) => b.fileNames.length - a.fileNames.length || a.fileNames[0].localeCompare(b.fileNames[0]));

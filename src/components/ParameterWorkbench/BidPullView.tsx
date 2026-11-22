@@ -41,43 +41,58 @@ interface VehicleData {
     candidates: { id: string; group: string; name: string; value: string | number }[];
 }
 
-/** 单元格手工修正编辑器（Popover 内输入终稿值） */
+/** 单元格手工修正编辑器（Popover 内输入终稿值；保存/恢复自动关闭气泡，支持 ⌘/Ctrl+Enter 提交） */
 const CellEditor: React.FC<{
     value: string;
     overridden: boolean;
     onSave: (value: string) => void;
     onReset: () => void;
 }> = ({ value, overridden, onSave, onReset }) => {
+    const [open, setOpen] = useState(false);
     const [draft, setDraft] = useState(value);
+    const handleSave = () => {
+        onSave(draft.trim());
+        setOpen(false);
+    };
+    const handleReset = () => {
+        onReset();
+        setOpen(false);
+    };
     return (
         <Popover
             trigger="click"
             placement="left"
-            onOpenChange={(open) => open && setDraft(value)}
+            open={open}
+            onOpenChange={(nextOpen) => {
+                setOpen(nextOpen);
+                if (nextOpen) setDraft(value);
+            }}
             content={
                 <div className="w-64">
                     <Input.TextArea
                         rows={2}
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
-                        placeholder="输入终稿值（留空视为未修正）"
+                        onKeyDown={(e) => {
+                            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSave();
+                            }
+                        }}
+                        placeholder="输入终稿值（留空视为未修正，⌘/Ctrl+Enter 保存）"
                     />
                     <div className="mt-2 flex justify-between">
                         <Button
                             size="small"
                             disabled={!overridden}
-                            onClick={() => {
-                                onReset();
-                            }}
+                            onClick={handleReset}
                         >
                             恢复自动
                         </Button>
                         <Button
                             size="small"
                             type="primary"
-                            onClick={() => {
-                                onSave(draft.trim());
-                            }}
+                            onClick={handleSave}
                         >
                             保存修正
                         </Button>
@@ -85,7 +100,7 @@ const CellEditor: React.FC<{
                 </div>
             }
         >
-            <Button size="small" type="text" icon={<EditOutlined className="text-3" />} />
+            <Button size="small" type="text" aria-label="手工修正" icon={<EditOutlined className="text-3" />} />
         </Popover>
     );
 };
@@ -182,22 +197,49 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
         return list;
     }, [localSelection, selectionStates]);
 
-    // 逐规则 × 逐车型解析（picks 影响结果，一起参与 memo）
+    // 先缓存无手选的基础自动解析（仅随方案/车型变），再把 picks 叠加到对应单元——
+    // 改单个单元格手选时不再对所有规则 × 所有车型重跑 Fuse 模糊匹配
+    const baseEvaluation = useMemo(() => {
+        const byRule = new Map<string, Map<string, SourceResolution[]>>();
+        if (!activeScheme) return byRule;
+        activeScheme.rules.forEach((rule) => {
+            const cells = new Map<string, SourceResolution[]>();
+            vehicles.forEach((vehicle) => {
+                cells.set(vehicle.name, resolveRuleSources(rule, vehicle.candidates));
+            });
+            byRule.set(rule.id, cells);
+        });
+        return byRule;
+    }, [activeScheme, vehicles]);
+
     const evaluation = useMemo(() => {
         const rows: PullRow[] = [];
         const byRule = new Map<string, Map<string, SourceResolution[]>>();
         if (!activeScheme) return { rows, byRule };
 
         activeScheme.rules.forEach((rule) => {
+            const baseCells = baseEvaluation.get(rule.id);
+            const rulePicks = picks[rule.id];
+            if (!rulePicks || Object.keys(rulePicks).length === 0) {
+                const cells = baseCells ?? new Map<string, SourceResolution[]>();
+                rows.push({ key: rule.id, rule, cells });
+                byRule.set(rule.id, cells);
+                return;
+            }
             const cells = new Map<string, SourceResolution[]>();
             vehicles.forEach((vehicle) => {
-                cells.set(vehicle.name, resolveRuleSources(rule, vehicle.candidates, picks[rule.id]?.[vehicle.name]));
+                const vPicks = rulePicks[vehicle.name];
+                if (!vPicks || Object.keys(vPicks).length === 0) {
+                    cells.set(vehicle.name, baseCells?.get(vehicle.name) ?? []);
+                } else {
+                    cells.set(vehicle.name, resolveRuleSources(rule, vehicle.candidates, vPicks));
+                }
             });
             rows.push({ key: rule.id, rule, cells });
             byRule.set(rule.id, cells);
         });
         return { rows, byRule };
-    }, [activeScheme, vehicles, picks]);
+    }, [activeScheme, vehicles, baseEvaluation, picks]);
 
     // 车型数据在后台同步中时给个轻量 loading 态
     const isCalculating = pendingSelectionCount > 0;
@@ -253,14 +295,14 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
     };
 
     // ---- 渲染 --------------------------------------------------------------
-    const cellInfo = (rule: BidFieldRule, vehicleKey: string) => {
-        const override = overrides[`${rule.id}::${vehicleKey}`];
-        const resolutions = evaluation.byRule.get(rule.id)?.get(vehicleKey) ?? [];
-        const composed = composeRuleValue(rule, resolutions);
-        return { override, resolutions, composed };
-    };
-
-    const columns = [
+    const columns = useMemo(() => {
+        const cellInfo = (rule: BidFieldRule, vehicleKey: string) => {
+            const override = overrides[`${rule.id}::${vehicleKey}`];
+            const resolutions = evaluation.byRule.get(rule.id)?.get(vehicleKey) ?? [];
+            const composed = composeRuleValue(rule, resolutions);
+            return { override, resolutions, composed };
+        };
+        return [
         {
             title: '投标字段',
             dataIndex: ['rule', 'target'],
@@ -324,7 +366,8 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                 );
             },
         })),
-    ];
+        ];
+    }, [vehicles, overrides, evaluation.byRule]);
 
     /** 展开行：逐来源 × 逐车型的命中明细，fuzzy/缺失可在此修正 */
     const renderExpanded = (row: PullRow) => {

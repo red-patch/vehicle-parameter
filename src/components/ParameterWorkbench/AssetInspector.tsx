@@ -101,7 +101,7 @@ const AssetInspector: React.FC<AssetInspectorProps> = ({ open, instanceKey, snap
             width={640}
             open={open}
             onClose={onClose}
-            destroyOnClose={false}
+            destroyOnHidden={false}
         >
             {parsed ? (
                 <div className="space-y-6">

@@ -78,7 +78,7 @@ const AssetAliasBatchModal: React.FC<AssetAliasBatchModalProps> = ({
             okText={`保存 ${checked.size} 条`}
             cancelText="取消"
             width={720}
-            destroyOnClose
+            destroyOnHidden
         >
             <div className="text-[13px] text-2 mb-3">
                 按「车型组 + 电量」派生短名，勾选后一次性写入。别名<b>只改显示</b>，不影响文件名与归组。

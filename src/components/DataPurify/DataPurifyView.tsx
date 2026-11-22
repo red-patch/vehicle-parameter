@@ -1,5 +1,6 @@
-import React, { useCallback, useState, useMemo, useEffect, useRef, useSyncExternalStore } from 'react';
-import { Select, Button, Input, Tooltip, message, Alert } from 'antd';
+import React, { useCallback, useState, useMemo, useEffect, useRef, useSyncExternalStore, useDeferredValue } from 'react';
+import { Select, Button, Input, Modal, Tooltip, message, Alert } from 'antd';
+import { formatErrorMessage } from '../../utils/errorMessage';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import { FilterItem } from '../common/ListToolbar';
 import ListToolbar from '../common/ListToolbar';
@@ -32,6 +33,48 @@ interface DataPurifyViewProps {
     /** 跳到「车型资产」选车（未选车时的前置提示） */
     onGoPool?: () => void;
 }
+
+/**
+ * 单元格就地编辑输入框：键入过程只改局部 draft，失焦或 Enter 才提交回 500 行主表，
+ * 避免每敲一字重算全表异常/差异并重绘整表；按 Escape 放弃修改并退出编辑态。
+ */
+const PurifyInlineInput: React.FC<{
+    initialValue: string;
+    placeholder?: string;
+    onCommit: (next: string) => void;
+    onClose: () => void;
+}> = ({ initialValue, placeholder, onCommit, onClose }) => {
+    const [draft, setDraft] = useState(initialValue);
+    const doneRef = useRef(false);
+
+    const commitAndClose = () => {
+        if (doneRef.current) return;
+        doneRef.current = true;
+        if (draft !== initialValue) onCommit(draft);
+        onClose();
+    };
+
+    return (
+        <Input
+            autoFocus
+            size="small"
+            value={draft}
+            placeholder={placeholder}
+            style={{ flex: 1, minWidth: 0 }}
+            onChange={e => setDraft(e.target.value)}
+            onBlur={commitAndClose}
+            onPressEnter={commitAndClose}
+            onKeyDown={e => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    doneRef.current = true;
+                    onClose();
+                }
+            }}
+        />
+    );
+};
 
 const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoPool }) => {
     const { 
@@ -151,12 +194,15 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
         [effectiveReferenceProduct, referenceData]
     );
 
+    const [isDirty, setIsDirty] = useState(false);
+
     // 当所选产品变化时，初始化净化列表
     useEffect(() => {
         if (selectedProduct) {
             const data = selectedProductState?.status === 'ready' ? selectedProductState.data : [];
             // 深拷贝脱离 store；structuredClone 比 JSON 往返快且保留原始类型
             setPurifyParams(structuredClone(data));
+            setIsDirty(false);
             
             // 检查资产库中是否存在同名文件
             if (assetLibraryPath) {
@@ -164,9 +210,27 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
             }
         } else {
             setPurifyParams([]);
+            setIsDirty(false);
             setIsExistingAsset(false);
         }
     }, [selectedProduct, selectedProductState, assetLibraryPath, currentAssetFileName, selectedProductName]);
+
+    /** 切换待体检车型前若有未保存修改，先弹确认避免静默丢失 */
+    const handleSelectProduct = useCallback((next: string) => {
+        if (next === selectedProduct) return;
+        if (!isDirty) {
+            setSelectedProduct(next);
+            return;
+        }
+        Modal.confirm({
+            title: '当前车型有未保存的修改',
+            content: '切换车型将丢弃未保存的参数修改，确认继续切换？',
+            okText: '放弃修改并切换',
+            okType: 'danger',
+            cancelText: '取消',
+            onOk: () => setSelectedProduct(next),
+        });
+    }, [isDirty, selectedProduct, setSelectedProduct]);
 
     /**
      * 参数值 / 参数分组就地修改。
@@ -178,15 +242,18 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
     const handleUpdateParam = useCallback((id: string, field: 'group' | 'value', value: string | number) => {
         const nowStr = new Date().toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
         setPurifyParams((prev: VehicleParameter[]) => prev.map(p => p.id === id ? { ...p, [field]: value, updatedAt: nowStr } : p));
+        setIsDirty(true);
     }, []);
 
     const handleDeleteParam = useCallback((id: string) => {
         setPurifyParams((prev: VehicleParameter[]) => prev.filter(p => p.id !== id));
+        setIsDirty(true);
     }, []);
 
     /** 视同更新：把参考车型的参数值/分组写入 ids 指定的行（参数名只读，不写 updatedAt） */
     const handleSyncParam = useCallback((ids: Set<string>, diffById: Map<string, RowDiff>) => {
         setPurifyParams((prev: VehicleParameter[]) => applySyncToParams(prev, ids, diffById));
+        setIsDirty(true);
     }, []);
 
     // 单元格内联编辑：同时只有一个单元格处于编辑态（参数分组 / 参数值共用；参数名只读）
@@ -210,7 +277,13 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
             updatedAt: nowStr
         };
         setNewParamName('');
-        setPurifyParams([newParam, ...purifyParams]);
+        setPurifyParams(prev => [newParam, ...prev]);
+        setIsDirty(true);
+        if (filterGroup && filterGroup !== '新增参数') {
+            message.info(`已新增「${name}」（当前按「${filterGroup}」筛选，清除筛选后可见）`);
+        } else {
+            message.success(`已新增参数「${name}」`);
+        }
     };
 
     /** 新增行的候选名：只有受控词表。自由造名会造出同义重复字段 */
@@ -231,7 +304,8 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
                 selectedProductName, 
                 purifyParams
             );
-            message.success(`已成功保存资产: ${fileName}`);
+            message.success(`已保存资产：${fileName}`);
+            setIsDirty(false);
 
             // 同步更新 activeAssets 和 selectedProductNames
             const newFileNameJson = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
@@ -270,7 +344,7 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
                 onReturnToSource?.(repairContext.sourceModule);
             }
         } catch (error) {
-            message.error('保存失败: ' + (error as Error).message);
+            message.error(formatErrorMessage('保存失败', error));
         } finally {
             setSaving(false);
         }
@@ -354,15 +428,18 @@ type PurifyRow = VehicleParameter & {
         return Array.from(groups).sort();
     }, [purifyParams]);
 
+    const deferredParamSearch = useDeferredValue(paramSearch);
+
     // 三级衍生：基于过滤状态对数据进行可见性过滤
     const filteredParams = useMemo(() => {
         const selectedFieldGroup = getFieldGroupsSync().find((group) => group.id === fieldGroupFilter);
-        const searchKeyword = paramSearch.trim().toLowerCase();
+        const fieldGroupSet = selectedFieldGroup ? new Set(selectedFieldGroup.fields) : null;
+        const searchKeyword = deferredParamSearch.trim().toLowerCase();
 
         return augmentedParams.filter(p => {
             // 组过滤器优先
             if (filterGroup && p.group !== filterGroup) return false;
-            if (selectedFieldGroup && !selectedFieldGroup.fields.includes(p.name)) return false;
+            if (fieldGroupSet && !fieldGroupSet.has(p.name)) return false;
 
             // 统一搜索：参数名 / 分组名 / 参数值
             if (searchKeyword) {
@@ -384,7 +461,7 @@ type PurifyRow = VehicleParameter & {
 
             return true;
         });
-    }, [augmentedParams, filterGroup, quickFilter, paramSearch, fieldGroupFilter, fieldGroupsVersion]);
+    }, [augmentedParams, filterGroup, quickFilter, deferredParamSearch, fieldGroupFilter, fieldGroupsVersion]);
 
     // 差异行索引：供行内按钮与全量同步共用
     const diffById = useMemo(() => {
@@ -450,14 +527,11 @@ type PurifyRow = VehicleParameter & {
                 const isEditing = editingCell?.id === record.id && editingCell.field === 'group';
                 if (isEditing) {
                     return (
-                        <Input
-                            autoFocus
-                            size="small"
-                            value={text}
-                            onChange={e => handleUpdateParam(record.id, 'group', e.target.value)}
-                            onBlur={closeCell}
-                            onPressEnter={closeCell}
+                        <PurifyInlineInput
+                            initialValue={text || ''}
                             placeholder="输入分组"
+                            onCommit={next => handleUpdateParam(record.id, 'group', next)}
+                            onClose={closeCell}
                         />
                     );
                 }
@@ -465,7 +539,15 @@ type PurifyRow = VehicleParameter & {
                     <span
                         className={`cell-edit-text text-2 ${text ? '' : 'text-3'}`}
                         title={text || '点击输入分组'}
+                        role="button"
+                        tabIndex={0}
                         onClick={() => openCell(record.id, 'group')}
+                        onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openCell(record.id, 'group');
+                            }
+                        }}
                     >
                         {text || '未分组'}
                     </span>
@@ -529,20 +611,16 @@ type PurifyRow = VehicleParameter & {
                             options={record.enums.map((e: string) => ({ value: e, label: e }))}
                             status={record.isEnumMismatch ? 'error' : ''}
                             placeholder="选择或查找标准值"
-                            dropdownStyle={{ minWidth: 200 }}
+                            styles={{ popup: { root: { minWidth: 200 } } }}
                         />
                     );
                 } else if (isEditing) {
                     main = (
-                        <Input
-                            autoFocus
-                            size="small"
-                            value={record.value}
-                            onChange={(e) => handleUpdateParam(record.id, 'value', e.target.value)}
-                            onBlur={closeCell}
-                            onPressEnter={closeCell}
+                        <PurifyInlineInput
+                            initialValue={String(record.value ?? '')}
                             placeholder="输入数值"
-                            style={{ flex: 1, minWidth: 0 }}
+                            onCommit={next => handleUpdateParam(record.id, 'value', next)}
+                            onClose={closeCell}
                         />
                     );
                 } else {
@@ -569,7 +647,7 @@ type PurifyRow = VehicleParameter & {
                         {/* 图标槽宽度恒定（每行固定 3 个），保证左侧控件逐行对齐 */}
                         <span className="flex items-center gap-0.5 flex-shrink-0 w-[24px] justify-center">
                             {record.isEnumMismatch && (
-                                <Tooltip title={'"' + record.value + '" 不在标准字典内'}>
+                                <Tooltip title={`「${record.value}」不在枚举词表内`}>
                                     <WarningOutlined className="text-danger" />
                                 </Tooltip>
                             )}
@@ -691,6 +769,7 @@ type PurifyRow = VehicleParameter & {
             <ListToolbar
                 title="体检参数"
                 count={{ shown: displayedParams.length, total: purifyParams.length }}
+                subtitle={isDirty ? <span className="text-warning-text">有未保存修改</span> : undefined}
                 actions={
                     <>
                         {effectiveReferenceProduct && (
@@ -764,7 +843,7 @@ type PurifyRow = VehicleParameter & {
                             <Select
                                 style={{ width: 200 }}
                                 value={selectedProduct}
-                                onChange={setSelectedProduct}
+                                onChange={handleSelectProduct}
                                 options={selectedProductNames.map(name => ({
                                     value: name,
                                     label: selectedProductDisplayLabels.get(name)?.shortLabel || getVehicleProductName(name),

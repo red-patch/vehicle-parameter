@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Modal, Tabs, InputNumber, Select, Button, Tag, Tooltip, message } from 'antd';
 import { CheckOutlined, ReloadOutlined, InfoCircleOutlined, StopOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import type { SheetPreview, SheetParseConfig, ColumnRole } from '../../types';
@@ -8,7 +8,7 @@ interface Props {
     open: boolean;
     previews: SheetPreview[];
     fileName: string;
-    onConfirm: (configs: SheetParseConfig[]) => void;
+    onConfirm: (configs: SheetParseConfig[]) => void | Promise<void>;
     onCancel: () => void;
     preselectedDisabledSheets?: Set<string>;
 }
@@ -300,8 +300,16 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
         return { headerRows, dataRows, productCols, estimated: dataRows * productCols };
     }, [currentPreview, config]);
 
-    // 构建并提交配置
-    const handleConfirm = () => {
+    const [confirming, setConfirming] = useState(false);
+
+    // 打开/切换文件时复位 confirming
+    useEffect(() => {
+        if (open) setConfirming(false);
+    }, [open, fileName]);
+
+    // 构建并提交配置（支持异步 onConfirm 防连点）
+    const handleConfirm = async () => {
+        if (confirming) return;
         if (enabledSheetCount === 0) {
             message.warning('请至少启用一个 Sheet 参与解析');
             return;
@@ -312,7 +320,12 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
             return;
         }
 
-        onConfirm(parsedConfigsPreview);
+        setConfirming(true);
+        try {
+            await onConfirm(parsedConfigsPreview);
+        } finally {
+            setConfirming(false);
+        }
     };
 
     // 判断行是否为表头行
@@ -340,16 +353,20 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
             width="90vw"
             style={{ top: 20 }}
             styles={{ body: { maxHeight: 'calc(100vh - 160px)', overflowY: 'auto', overflowX: 'hidden', padding: '12px 16px' } }}
-            onCancel={onCancel}
+            onCancel={() => { if (!confirming) onCancel(); }}
+            closable={!confirming}
+            maskClosable={!confirming}
+            keyboard={!confirming}
             footer={[
-                <Button key="cancel" onClick={onCancel}>取消</Button>,
+                <Button key="cancel" disabled={confirming} onClick={onCancel}>取消</Button>,
                 <Tooltip key="tip" title={validation.valid ? '' : validation.message}>
                     <Button
                         key="confirm"
                         type="primary"
                         icon={<CheckOutlined />}
+                        loading={confirming}
                         disabled={enabledSheetCount === 0 || (!validation.valid && !!config?.enabled)}
-                        onClick={handleConfirm}
+                        onClick={() => void handleConfirm()}
                     >
                         确认解析
                     </Button>

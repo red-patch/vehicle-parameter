@@ -1,5 +1,5 @@
 import React from 'react';
-import { Empty, Space, Tag, Tooltip, Typography } from 'antd';
+import { Button, Empty, Space, Tag, Tooltip, Typography } from 'antd';
 import {
     ExclamationCircleOutlined,
     FileExcelOutlined,
@@ -19,6 +19,7 @@ import {
 } from '../../utils/regulationTypes';
 import StatusDot, { type StatusTone } from '../common/StatusDot';
 import DataTable from '../common/DataTable';
+import GuideEmpty from '../common/GuideEmpty';
 import { NUMERIC_COLUMN } from '../common/tablePresets';
 
 const { Text } = Typography;
@@ -27,6 +28,10 @@ interface Props {
     records: RegulationRecord[];
     loading?: boolean;
     onOpen: (record: RegulationRecord) => void;
+    /** 是否有激活筛选（用于区分「库里还没有记录」与「没有匹配的记录」） */
+    hasFilters?: boolean;
+    onResetFilters?: () => void;
+    resetPageKey?: string;
     /**
      * 撑满外层剩余高度：表头固定、只有表体滚动（设计 2026-10-23-列表页表头固定 §2）。
      * 需要外层是 flex 纵向容器（ListToolbar 的 `fill` 会提供）。
@@ -71,10 +76,25 @@ const IssueIcon: React.FC<{ record: RegulationRecord }> = ({ record }) => {
  *
  * 同身份多版本时主行显示最新版，并在标准号后标注「共 N 版」——版本链细节在详情抽屉里。
  */
-const RegulationTable: React.FC<Props> = ({ records, loading, onOpen, fill = false }) => {
+const RegulationTable: React.FC<Props> = ({
+    records,
+    loading,
+    onOpen,
+    hasFilters = false,
+    onResetFilters,
+    resetPageKey,
+    fill = false,
+}) => {
     const chains = React.useMemo(() => buildVersionChains(records), [records]);
+    const statusByKey = React.useMemo(() => {
+        const map = new Map<string, string>();
+        for (const rec of records) {
+            map.set(`${rec.standardNo}@${rec.year ?? ''}`, deriveStatus(rec));
+        }
+        return map;
+    }, [records]);
 
-    const columns: ColumnsType<RegulationRecord> = [
+    const columns: ColumnsType<RegulationRecord> = React.useMemo(() => [
         {
             title: '标准号',
             dataIndex: 'standardNo',
@@ -134,7 +154,7 @@ const RegulationTable: React.FC<Props> = ({ records, loading, onOpen, fill = fal
             key: 'status',
             width: 100,
             render: (_, rec) => {
-                const s = deriveStatus(rec);
+                const s = statusByKey.get(`${rec.standardNo}@${rec.year ?? ''}`) ?? deriveStatus(rec);
                 return <StatusDot tone={STATUS_TONE[s] ?? 'neutral'}>{s}</StatusDot>;
             },
         },
@@ -163,7 +183,7 @@ const RegulationTable: React.FC<Props> = ({ records, loading, onOpen, fill = fal
                 );
             },
         },
-    ];
+    ], [chains, statusByKey]);
 
     return (
         <DataTable<RegulationRecord>
@@ -172,22 +192,31 @@ const RegulationTable: React.FC<Props> = ({ records, loading, onOpen, fill = fal
             loading={loading}
             columns={columns}
             dataSource={records}
+            resetPageKey={resetPageKey}
             onRow={rec => ({
                 onClick: () => onOpen(rec),
                 style: { cursor: 'pointer' },
             })}
             locale={{
-                emptyText: (
+                emptyText: hasFilters ? (
+                    <GuideEmpty
+                        title="没有匹配的法规记录"
+                        description="试试调整搜索词或清除筛选条件"
+                        action={onResetFilters ? <Button onClick={onResetFilters}>清除筛选</Button> : undefined}
+                        className="py-6"
+                    />
+                ) : (
                     <Empty
                         image={Empty.PRESENTED_IMAGE_SIMPLE}
                         description="库里还没有记录——先选目录，再把扫描到的文件登记进来"
                     />
                 ),
             }}
-            rowClassName={rec =>
+            rowClassName={rec => {
+                const s = statusByKey.get(`${rec.standardNo}@${rec.year ?? ''}`) ?? deriveStatus(rec);
                 // 已被替代/废止的历史版本降权展示（旧版永不删，但不应抢注意力）
-                ['已被替代', '废止'].includes(deriveStatus(rec)) ? 'opacity-50' : ''
-            }
+                return ['已被替代', '废止'].includes(s) ? 'opacity-50' : '';
+            }}
             sortDirections={['descend', 'ascend']}
         />
     );

@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, useRef, useDeferredValue } from 'react';
 import { message, Button, Popover } from 'antd';
 import { ClearOutlined, ClusterOutlined } from '@ant-design/icons';
 import { useShallow } from 'zustand/react/shallow';
@@ -50,7 +50,7 @@ import {
     type UnconvergedCar, type VehicleGroup,
 } from '../../../utils/assetGovernance';
 import { useRequiredBaseline } from '../../../hooks/useRequiredBaseline';
-import { getProductData } from '../../../store/vehicleSelectors';
+import { PLATFORM_COPY } from '../../../constants/copy';
 import {
     resolveAssetFacets, loadFacetVocab, loadFacetValues, saveFacetVocab, saveFacetValues,
     collectUnmappedValues, setAssetFacetOverride, addVocabValue,
@@ -58,7 +58,7 @@ import {
     type FacetVocab, type FacetValues, type ResolvedFacets,
     type AssetFacetOverride,
 } from '../../../utils/assetFacets';
-import { batchAddAssetTags, saveAssetMeta, setAssetAlias, loadAssetFile, saveAssetFile } from '../../../utils/assetManager';
+import { batchAddAssetTags, saveAssetMeta, batchSetAssetAlias, invalidateAssetScanCache, loadAssetFile, saveAssetFile } from '../../../utils/assetManager';
 import { getAssetTagGroupsSync, ensureTagsInDefaultGroup, getExclusiveGroupTagSets } from '../../../utils/assetTagGroups';
 import type { AssetFileInfo } from '../../../utils/assetManager';
 
@@ -69,8 +69,12 @@ import type { AssetFileInfo } from '../../../utils/assetManager';
  * - 右栏（300px）：购物车（已选工作集）
  */
 export interface AssetPoolLayoutProps {
+    /** 当前页签是否可见（隐藏时关闭资产池快捷键与原生菜单通道） */
+    active?: boolean;
     onGoCompare?: () => void;
 }
+
+const EMPTY_TAGS: string[] = [];
 
 /** 状态筛选的维度值 */
 export type StatusFilter = 'latest' | 'keyVehicle' | 'selected' | 'superseded' | 'deprecated' | 'rejected';
@@ -99,7 +103,7 @@ const SaveViewModal: React.FC<{
             onOk={() => { if (name.trim()) onConfirm(name.trim()); }}
             okText="保存"
             cancelText="取消"
-            destroyOnClose
+            destroyOnHidden
         >
             <div className="py-1">
                 <div className="text-body text-2 mb-1.5">视图名称</div>
@@ -110,22 +114,22 @@ const SaveViewModal: React.FC<{
     );
 };
 
-const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
+const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCompare }) => {
     const {
         assetLibraryPath,
         addActiveAsset,
+        addActiveAssets,
         removeActiveAsset,
         selectedProductNames,
         assetFiles,
-        uploadedFiles,
         bumpAssetTagGroupsVersion,
     } = useVehicleStore(useShallow(state => ({
         assetLibraryPath: state.assetLibraryPath,
         addActiveAsset: state.addActiveAsset,
+        addActiveAssets: state.addActiveAssets,
         removeActiveAsset: state.removeActiveAsset,
         selectedProductNames: state.selectedProductNames,
         assetFiles: state.assetFiles,
-        uploadedFiles: state.uploadedFiles,
         bumpAssetTagGroupsVersion: state.bumpAssetTagGroupsVersion,
     })));
     const snapshot = useAssetLibrarySnapshot();
@@ -134,6 +138,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
 
     // ===== 筛选状态 =====
     const [searchKeyword, setSearchKeyword] = useState('');
+    const deferredSearchKeyword = useDeferredValue(searchKeyword);
     const [facetSelection, setFacetSelection] = useState<FacetSelection>(EMPTY_FACET_SELECTION);
     const [governanceView, setGovernanceView] = useState<string | null>(null);
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -410,24 +415,28 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         const nowIso = new Date().toISOString();
         const failed: string[] = [];
         let saved = 0;
-        for (const row of rows) {
-            try {
-                const sheet = await loadAssetFile(assetLibraryPath, row.fileName);
-                if (!sheet) { failed.push(row.fileName); continue; }
-                const params = applyParamFieldEdit(sheet.data, target, value, nowIso);
-                if (params === sheet.data) continue;   // 无实际改动
-                await saveAssetFile(
-                    assetLibraryPath,
-                    row.fileName,
-                    sheet.productName || row.fileName.replace(/\.json$/i, ''),
-                    params,
-                    sheet.createdAt,
-                );
-                saved += 1;
-            } catch (err) {
-                console.error('批量写入参数失败', row.fileName, err);
-                failed.push(row.fileName);
-            }
+        const CHUNK = 12;
+        for (let i = 0; i < rows.length; i += CHUNK) {
+            const slice = rows.slice(i, i + CHUNK);
+            await Promise.all(slice.map(async row => {
+                try {
+                    const sheet = await loadAssetFile(assetLibraryPath, row.fileName);
+                    if (!sheet) { failed.push(row.fileName); return; }
+                    const params = applyParamFieldEdit(sheet.data, target, value, nowIso);
+                    if (params === sheet.data) return;   // 无实际改动
+                    await saveAssetFile(
+                        assetLibraryPath,
+                        row.fileName,
+                        sheet.productName || row.fileName.replace(/\.json$/i, ''),
+                        params,
+                        sheet.createdAt,
+                    );
+                    saved += 1;
+                } catch (err) {
+                    console.error('批量写入参数失败', row.fileName, err);
+                    failed.push(row.fileName);
+                }
+            }));
         }
         bumpAssetVersion();
         if (failed.length > 0) {
@@ -504,12 +513,24 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         });
     }, [snapshot, governanceView, fileFacets, versionIssueFileNames]);
 
+    // ===== 文件名 → 资产元信息索引（O(1) 查找，替代多处 snapshot.infos.find 的 O(N²)） =====
+    const infoByFileName = useMemo(() => {
+        const map = new Map<string, AssetFileInfo>();
+        for (const info of snapshot.infos) map.set(info.fileName, info);
+        return map;
+    }, [snapshot.infos]);
+
     // ===== 已激活文件名集合（工作集语义与 V1 对齐：instanceKey 命中） =====
-    const activeFileNames = useMemo(() => new Set(
-        snapshot.infos
-            .filter(a => selectedProductNames.includes(buildVehicleInstanceKey('asset', a.fileName, a.productName)))
-            .map(a => a.fileName)
-    ), [snapshot.infos, selectedProductNames]);
+    const activeFileNames = useMemo(() => {
+        const selectedSet = new Set(selectedProductNames);
+        const set = new Set<string>();
+        for (const a of snapshot.infos) {
+            if (selectedSet.has(buildVehicleInstanceKey('asset', a.fileName, a.productName))) {
+                set.add(a.fileName);
+            }
+        }
+        return set;
+    }, [snapshot.infos, selectedProductNames]);
 
     // ===== 综合筛选（facet + 标签 + 状态 + 搜索 + 治理视角） =====
     const filteredInfos = useMemo(() => {
@@ -552,9 +573,9 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
             result = result.filter(info => snapshot.meta[info.fileName]?.status !== 'deprecated');
         }
 
-        // 搜索
-        if (searchKeyword.trim()) {
-            const kw = searchKeyword.trim().toLowerCase();
+        // 搜索（useDeferredValue：大库快速打字不卡顿）
+        if (deferredSearchKeyword.trim()) {
+            const kw = deferredSearchKeyword.trim().toLowerCase();
             result = result.filter(info => {
                 const tags = snapshot.tags[info.fileName] || [];
                 const f = fileFacets.get(info.fileName);
@@ -572,7 +593,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         }
 
         return result;
-    }, [governanceFilteredInfos, facetSelection, selectedTags, statusSelection, searchKeyword, fileFacets, snapshot, activeFileNames, cardDisplayName]);
+    }, [governanceFilteredInfos, facetSelection, selectedTags, statusSelection, deferredSearchKeyword, fileFacets, snapshot, activeFileNames, cardDisplayName]);
 
     // ===== 排序 + 同车型聚拢（设计文档 2026-10-14-asset-pool-sort-group-design） =====
     const [sortSpec, setSortSpec] = useState<AssetSortSpec>(() => {
@@ -675,11 +696,11 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         governanceView, groupDims, sortSpec, columnMode,
     }), [searchKeyword, facetSelection, selectedTags, statusSelection, governanceView, groupDims, sortSpec, columnMode]);
 
-    const viewStateEqual = (a: AssetViewState, b: AssetViewState): boolean =>
-        JSON.stringify(a) === JSON.stringify(b);
-
     const activeView = useMemo(() => views.find(v => v.id === activeViewId) ?? null, [views, activeViewId]);
-    const viewModified = Boolean(activeView && !viewStateEqual(activeView.state, currentViewState));
+    const viewModified = useMemo(
+        () => Boolean(activeView && JSON.stringify(activeView.state) !== JSON.stringify(currentViewState)),
+        [activeView, currentViewState],
+    );
 
     /** 套用视图：一次写入全部面板状态（批量 setState，不做 reducer 重构） */
     const applyView = useCallback((view: AssetView) => {
@@ -747,21 +768,21 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         return sortAssetRowsByMode(rows, sortSpec, groupDims.length > 0).map(r => r.info);
     }, [filteredInfos, sortSpec, groupDims, cardDisplayName, snapshot.meta, brandNames]);
 
-    /** 分组上下文（多层分组复用） */
+    /** 分组上下文（多层分组复用；O(1) Map 查找替代 snapshot.infos.find） */
     const groupCtx = useMemo<AssetGroupDimContext>(() => ({
         vehicleGroupKey: fn => resolveVehicleGroupKey(
-            snapshot.infos.find(i => i.fileName === fn) ?? { fileName: fn, productName: fn },
+            infoByFileName.get(fn) ?? { fileName: fn, productName: fn },
             snapshot.meta[fn], brandNames),
         vehicleGroupLabel: fn => {
             const meta = snapshot.meta[fn];
             if (meta?.groupName) return meta.groupName;
-            const info = snapshot.infos.find(i => i.fileName === fn);
+            const info = infoByFileName.get(fn);
             return resolveVehicleGroupKey(info ?? { fileName: fn, productName: fn }, meta, brandNames);
         },
         facets: fileFacets,
         metaStatus: fn => snapshot.meta[fn]?.status,
         isRejected: info => info.approvalStatus === '驳回',
-    }), [snapshot.infos, snapshot.meta, brandNames, fileFacets]);
+    }), [infoByFileName, snapshot.meta, brandNames, fileFacets]);
 
     /** 多层分组树（groupDims 为空 = 单层平铺节点） */
     const assetGroupNodes = useMemo(() => {
@@ -781,13 +802,21 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         setStatusSelection([]);
     }, []);
 
-    // ===== 计算缺必填数 =====（没有必填基准时不计数，卡片也就不会显示这个 chip）
-    const getRequiredMissingCount = useCallback((info: AssetFileInfo) => {
-        if (!requiredBaseline) return 0;
-        const instanceKey = buildVehicleInstanceKey('asset', info.fileName, info.productName);
-        const params = getProductData(uploadedFiles, instanceKey, assetFiles);
-        return params.filter(p => requiredBaseline.has(p.name) && String(p.value ?? '').trim() === '').length;
-    }, [uploadedFiles, assetFiles, requiredBaseline]);
+    // ===== 预计算已加载资产的缺必填数（O(loaded × P) 一次聚合，避免渲染 500 张卡片时每次全量扫描） =====
+    const requiredMissingByFile = useMemo(() => {
+        const map = new Map<string, number>();
+        if (!requiredBaseline) return map;
+        for (const file of assetFiles) {
+            let missing = 0;
+            for (const p of file.data) {
+                if (requiredBaseline.has(p.name) && String(p.value ?? '').trim() === '') {
+                    missing += 1;
+                }
+            }
+            if (missing > 0) map.set(file.fileName, missing);
+        }
+        return map;
+    }, [assetFiles, requiredBaseline]);
 
     // ===== 激活/移出工作集 =====
     const handleToggleActive = useCallback((info: AssetFileInfo) => {
@@ -806,10 +835,13 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
             resolveVehicleGroupKey(info, snapshot.meta[info.fileName], brandNames) === group.groupKey
             && snapshot.latestSet.has(info.fileName));
         const toAdd = targets.filter(info => !activeFileNames.has(info.fileName));
-        toAdd.forEach(info => addActiveAsset(info.fileName, info.productName));
-        if (toAdd.length > 0) message.success(`已激活 ${toAdd.length} 辆车的最新版本`);
-        else message.info('该车型组的最新版均已在工作区');
-    }, [snapshot.infos, snapshot.meta, snapshot.latestSet, brandNames, activeFileNames, addActiveAsset]);
+        if (toAdd.length > 0) {
+            addActiveAssets(toAdd.map(info => ({ fileName: info.fileName, productName: info.productName })));
+            message.success(`已激活 ${toAdd.length} 辆车的最新版本`);
+        } else {
+            message.info('该车型组的最新版均已在工作集');
+        }
+    }, [snapshot.infos, snapshot.meta, snapshot.latestSet, brandNames, activeFileNames, addActiveAssets]);
 
     // ===== 批量维护本组字段（组头操作）：把该车型组全部资产交给批量字段维护抽屉 =====
     const handleBulkEditGroup = useCallback((group: VehicleGroup) => {
@@ -861,18 +893,20 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         const merged = groupMergeTarget;
         const mergedCount = merged ? groupRenameTarget.files.length + merged.files.length : 0;
         message.success(merged
-            ? `已保存显示名并入组「${newKey}」（合并后共 ${mergedCount} 个文件，文件名保持不变）`
-            : `分组显示名已更新为「${newKey}」（文件名保持不变）`);
+            ? `已保存显示名并入车型组「${newKey}」（合并后共 ${mergedCount} 份资产）`
+            : `车型组显示名已更新为「${newKey}」`);
         setGroupRename({ open: false, groupKey: null, name: '' });
         bumpAssetVersion();
     }, [assetLibraryPath, groupRenameTarget, groupRename.name, groupMergeTarget, snapshot.meta, bumpAssetVersion]);
 
-    // ===== 将筛选结果加入工作区 =====
+    // ===== 将筛选结果加入工作集 =====
     const handleAddFilteredToWorkspace = useCallback(() => {
         const toAdd = filteredInfos.filter(info => !activeFileNames.has(info.fileName));
-        toAdd.forEach(info => addActiveAsset(info.fileName, info.productName));
-        if (toAdd.length > 0) message.success(`已将 ${toAdd.length} 个资产新增到待分析工作区`);
-    }, [filteredInfos, activeFileNames, addActiveAsset]);
+        if (toAdd.length > 0) {
+            addActiveAssets(toAdd.map(info => ({ fileName: info.fileName, productName: info.productName })));
+            message.success(`已将 ${toAdd.length} 份资产加入工作集`);
+        }
+    }, [filteredInfos, activeFileNames, addActiveAssets]);
 
     // ===== 购物车反向定位 =====
     const listRef = useRef<HTMLDivElement>(null);
@@ -882,16 +916,21 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         if (!locateRequest || locateRanRef.current === locateRequest.nonce) return;
         locateRanRef.current = locateRequest.nonce;
         const { fileName } = locateRequest;
-        window.setTimeout(() => {
+        let flashTimer: number | null = null;
+        const scrollTimer = window.setTimeout(() => {
             const el = listRef.current?.querySelector(`[data-asset-file="${CSS.escape(fileName)}"]`);
             if (el) {
                 el.scrollIntoView({ block: 'center', behavior: 'smooth' });
                 el.classList.add('vp-locate-flash');
-                window.setTimeout(() => el.classList.remove('vp-locate-flash'), 1800);
+                flashTimer = window.setTimeout(() => el.classList.remove('vp-locate-flash'), 1800);
             } else {
                 message.info('该资产当前不在列表中（可能被筛选隐藏）');
             }
         }, 0);
+        return () => {
+            window.clearTimeout(scrollTimer);
+            if (flashTimer !== null) window.clearTimeout(flashTimer);
+        };
     }, [locateRequest]);
 
     const handleLocateAsset = useCallback((fileName: string) => {
@@ -924,15 +963,12 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
             message.info('该组只有 1 份资产，无需对比');
             return;
         }
-        const keys: string[] = [];
-        infos.forEach(info => {
-            addActiveAsset(info.fileName, info.productName);
-            keys.push(buildVehicleInstanceKey('asset', info.fileName, info.productName));
-        });
+        addActiveAssets(infos.map(info => ({ fileName: info.fileName, productName: info.productName })));
+        const keys = infos.map(info => buildVehicleInstanceKey('asset', info.fileName, info.productName));
         setCompareProducts(keys);
         message.success(`已把 ${infos.length} 份资产加入工作集，正在打开对比`);
         onGoCompare?.();
-    }, [displayInfos, snapshot.meta, brandNames, addActiveAsset, setCompareProducts, onGoCompare]);
+    }, [displayInfos, snapshot.meta, brandNames, addActiveAssets, setCompareProducts, onGoCompare]);
 
     // ===== 批量模式 =====
     const enterBatchMode = useCallback((fileName: string) => {
@@ -1017,11 +1053,11 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
     }, [displayInfos, focusedFile, columnsInGrid]);
 
     const focusedInfo = useCallback(() => (
-        focusedFile ? snapshot.infos.find(i => i.fileName === focusedFile) ?? null : null
-    ), [focusedFile, snapshot.infos]);
+        focusedFile ? infoByFileName.get(focusedFile) ?? null : null
+    ), [focusedFile, infoByFileName]);
 
     useAssetPoolHotkeys({
-        enabled: true,
+        enabled: active,
         onToggleSidebar: toggleSidebar,
         onMoveFocus: moveFocus,
         onOpenInspector: () => { const i = focusedInfo(); if (i) handleOpenInspector(i); },
@@ -1029,7 +1065,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
         onEnterBatch: () => { if (focusedFile) enterBatchMode(focusedFile); },
         onToggleCart: () => { if (activeFileNames.size > 0) setCartExpanded(v => !v); },
         onGoCompare: () => { if (activeFileNames.size > 0) handleGoCompare(); },
-        onRefresh: () => { bumpAssetVersion(); message.success('正在刷新资产库…'); },
+        onRefresh: () => { invalidateAssetScanCache(); bumpAssetVersion(); message.success('正在刷新资产库…'); },
         onShowCheatsheet: () => setCheatsheetOpen(true),
         onEscape: () => {
             if (!sidebarCollapsed) { setSidebarCollapsed(true); try { localStorage.setItem('asset-pool-nav-open', '0'); } catch (e) { console.warn(e); } return; }
@@ -1043,9 +1079,9 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
 
     // ⌘S = 保存当前视图（macOS 经原生菜单转发；见 useSaveViewMenuEvent）
     const openSaveView = useCallback(() => { setSaveViewSeed(null); setSaveViewOpen(true); }, []);
-    useSaveViewMenuEvent(openSaveView);
+    useSaveViewMenuEvent(openSaveView, active);
 
-    // ===== 批量建议别名（设计 §D6）：仅对勾选资产生效；逐条 writeMeta，避免并发覆盖 =====
+    // ===== 批量建议别名（设计 §D6）：一次读盘 + 一次写盘，替代循环调用 N 次全量 IO =====
     const aliasBatchTargets = useMemo(
         () => snapshot.infos.filter(i => batchSelection.has(i.fileName)),
         [snapshot.infos, batchSelection],
@@ -1053,10 +1089,8 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
     const handleAliasBatchConfirm = useCallback(async (entries: { fileName: string; alias: string }[]) => {
         if (!assetLibraryPath) return;
         try {
-            for (const { fileName, alias } of entries) {
-                await setAssetAlias(assetLibraryPath, fileName, alias);
-            }
-            message.success(`已为 ${entries.length} 个资产设置别名`);
+            await batchSetAssetAlias(assetLibraryPath, entries);
+            message.success(`已为 ${entries.length} 份资产设置别名`);
             setAliasBatchOpen(false);
             bumpAssetVersion();
         } catch (err) {
@@ -1064,16 +1098,6 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
             message.error('批量设置别名失败');
         }
     }, [assetLibraryPath, bumpAssetVersion]);
-
-    // Esc 退出批量模式
-    useEffect(() => {
-        if (!batchMode) return;
-        const handleEsc = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') exitBatchMode();
-        };
-        window.addEventListener('keydown', handleEsc);
-        return () => window.removeEventListener('keydown', handleEsc);
-    }, [batchMode, exitBatchMode]);
 
     // ===== 右键菜单 =====
     const buildAssetContextMenu = useCallback((info: AssetFileInfo) => {
@@ -1104,7 +1128,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
                         ? { key: 'un-superseded', label: '取消历史版本标记', onClick: () => void actions.setStatus(info, 'superseded') }
                         : { key: 'superseded', label: '标记为历史版本', onClick: () => void actions.setStatus(info, 'superseded') },
                     metaStatus === 'deprecated'
-                        ? { key: 'un-deprecated', label: '清除废弃标记', onClick: () => void actions.setStatus(info, 'deprecated') }
+                        ? { key: 'un-deprecated', label: '取消废弃标记', onClick: () => void actions.setStatus(info, 'deprecated') }
                         : { key: 'deprecated', label: '标记为废弃', onClick: () => void actions.setStatus(info, 'deprecated') },
                 ],
             },
@@ -1117,14 +1141,14 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
                 label: '公告',
                 children: [
                     { key: 'pdf', label: '查看公告 PDF', onClick: () => actions.viewAnnouncementPdf(info) },
-                    { key: 'compare', label: '与公告对比', onClick: () => actions.compareWithAnnouncement(info) },
+                    { key: 'compare', label: '与公告比对', onClick: () => actions.compareWithAnnouncement(info) },
                 ],
             },
             { key: 'export', label: '导出 CSV', onClick: () => void actions.exportCsv(info) },
             { key: 'upgrade', label: '升级导入…', onClick: () => void actions.openUpgrade(info) },
             { key: 'divider-3', divider: true },
             // ── 文件与选择 ──
-            { key: 'finder', label: '在 Finder 中显示', onClick: () => void actions.revealInFinder(info) },
+            { key: 'finder', label: PLATFORM_COPY.revealInFileManager, onClick: () => void actions.revealInFinder(info) },
             { key: 'open', label: '打开文件', onClick: () => void actions.openInEditor(info) },
             { key: 'batch', label: '批量选择', onClick: () => enterBatchMode(info.fileName) },
             { key: 'divider-4', divider: true },
@@ -1403,7 +1427,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
                                 className="text-brand cursor-pointer font-medium hover:underline whitespace-nowrap"
                                 onClick={handleAddFilteredToWorkspace}
                             >
-                                将筛选结果加入工作区 →
+                                将筛选结果加入工作集 →
                             </span>
                         )}
                     </div>
@@ -1427,7 +1451,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
                                     key={info.fileName}
                                     info={info}
                                     fileName={info.fileName}
-                                    tags={snapshot.tags[info.fileName] || []}
+                                    tags={snapshot.tags[info.fileName] || EMPTY_TAGS}
                                     metaStatus={snapshot.meta[info.fileName]?.status}
                                     isLatest={snapshot.latestSet.has(info.fileName)}
                                     isActive={activeFileNames.has(info.fileName)}
@@ -1436,11 +1460,11 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
                                     batchChecked={batchSelection.has(info.fileName)}
                                     onBatchCheck={checked => toggleBatchSelected(info.fileName, checked)}
                                     displayName={cardDisplayName(info)}
-                                    requiredMissingCount={getRequiredMissingCount(info)}
+                                    requiredMissingCount={requiredMissingByFile.get(info.fileName) ?? 0}
                                     onFocus={() => setFocusedFile(info.fileName)}
                                     onToggleActive={() => handleToggleActive(info)}
                                     onOpenInspector={() => handleOpenInspector(info)}
-                                    onContextMenu={onContextMenu(buildAssetContextMenu(info))}
+                                    onContextMenu={onContextMenu(() => buildAssetContextMenu(info))}
                                     layout={cardLayout}
                                 />
                             )}
@@ -1536,12 +1560,12 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ onGoCompare }) => {
                 onCancel={() => setGroupRename({ open: false, groupKey: null, name: '' })}
                 okText="保存显示名"
                 cancelText="取消"
-                destroyOnClose
+                destroyOnHidden
                 width={520}
             >
                 <div className="py-2">
                     <div className="text-[13px] text-2 mb-2">
-                        分组显示名<b>只改变组头展示</b>，不改文件名，也不改资产内容。留空不会保存。
+                        车型组显示名<b>只改变组头展示</b>，不改原资产内容。留空不会保存。
                     </div>
                     <Input
                         value={groupRename.name}

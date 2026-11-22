@@ -331,7 +331,10 @@ const AssetFilterBar: React.FC<AssetFilterBarProps> = ({
                 <Button
                     size="small"
                     icon={<ClearOutlined />}
-                    onClick={onClearAll}
+                    onClick={() => {
+                        setAnnouncePaste('');
+                        onClearAll();
+                    }}
                     className="flex-shrink-0"
                 >
                     清空

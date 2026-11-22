@@ -112,7 +112,7 @@ const ViewDropdown: React.FC<ViewDropdownProps> = ({
                 onOk={() => { if (renaming && renaming.name.trim()) { onRename(renaming.id, renaming.name.trim()); setRenaming(null); } }}
                 okText="保存"
                 cancelText="取消"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input
                     value={renaming?.name ?? ''}

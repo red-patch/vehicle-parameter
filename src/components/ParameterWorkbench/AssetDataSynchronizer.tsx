@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useShallow } from 'zustand/react/shallow';
 import { loadAssetFile } from '../../utils/assetManager';
@@ -9,10 +9,9 @@ import type { SheetData } from '../../types';
  * 资产数据自动同步器 (Background Pump)
  * 职责：监听 activeAssets 与 assetVersion 变化，自动从文件系统读取 JSON 内容并注入 Store。
  *
- * assetVersion 是全局「资产已落盘」信号：对象级动作、批量字段维护等就地改写的资产
- * 会 bump 它。若只监听 activeAssets，就地改写不会改变 activeAssets，同步器不重跑，
- * Store 里的 assetFiles 会停留旧内容 → 版本对比/工作区车辆读到的是改前的值
- * （2026-10-14 报「批量改字段已保存，对比模块仍显空值」即此因）。
+ * - assetVersion / assetLibraryPath 变化：全量重读 activeAssets（就地改写/换库后必须刷新内容）；
+ * - 仅 activeAssets 增删：增量读取新增文件，复用未变更文件的 SheetData 引用，避免勾选 1 台车重读 500 份文件；
+ * - 携带 cancelled 竞态守卫，防止快速勾选时旧的 Promise.all 后返回覆盖新状态。
  */
 const AssetDataSynchronizer: React.FC = () => {
     const {
@@ -27,23 +26,39 @@ const AssetDataSynchronizer: React.FC = () => {
         setAssetFiles: state.setAssetFiles
     })));
 
+    const lastSyncMetaRef = useRef<{ path: string | null; version: number } | null>(null);
+
     useEffect(() => {
+        let cancelled = false;
+
         const syncData = async () => {
             if (!assetLibraryPath) {
+                lastSyncMetaRef.current = { path: null, version: assetVersion };
                 // 用 getState 读，避免把 assetFiles 放进依赖数组（setAssetFiles 会改它 → 死循环）
                 if (useVehicleStore.getState().assetFiles.length > 0) setAssetFiles([]);
                 return;
             }
 
-            // 1. 识别需要加载的文件
-            // 2. 识别需要移除的文件 (当前 assetFiles 中存在但 activeAssets 中没有的)
-            
+            const prevMeta = lastSyncMetaRef.current;
+            const canReuseExisting =
+                prevMeta !== null &&
+                prevMeta.path === assetLibraryPath &&
+                prevMeta.version === assetVersion;
+
+            const existingByName = new Map<string, SheetData>();
+            if (canReuseExisting) {
+                for (const file of useVehicleStore.getState().assetFiles) {
+                    existingByName.set(file.fileName, file);
+                }
+            }
+
             try {
+                const activeSet = new Set(activeAssets);
                 const results = await Promise.all(
                     activeAssets.map(async fileName => {
+                        const cached = existingByName.get(fileName);
+                        if (cached) return cached;
                         try {
-                            // 每次都从磁盘重读：assetVersion 变化意味着资产可能被就地改写
-                            // （批量字段维护/数据体检），复用缓存会读到改前的内容
                             return await loadAssetFile(assetLibraryPath, fileName);
                         } catch (e) {
                             console.warn(`Failed to sync individual asset: ${fileName}`, e);
@@ -52,8 +67,12 @@ const AssetDataSynchronizer: React.FC = () => {
                     })
                 );
 
+                if (cancelled) return;
+
+                lastSyncMetaRef.current = { path: assetLibraryPath, version: assetVersion };
+
                 // 仅保留成功读取的文件，且必须在 activeAssets 名单内
-                const finalFiles = results.filter((f): f is SheetData => f !== null && activeAssets.includes(f.fileName));
+                const finalFiles = results.filter((f): f is SheetData => f !== null && activeSet.has(f.fileName));
 
                 setAssetFiles(finalFiles);
 
@@ -68,7 +87,10 @@ const AssetDataSynchronizer: React.FC = () => {
             }
         };
 
-        syncData();
+        void syncData();
+        return () => {
+            cancelled = true;
+        };
     }, [activeAssets, assetLibraryPath, assetVersion, setAssetFiles]);
 
     return null; // 背景组件，不渲染 UI

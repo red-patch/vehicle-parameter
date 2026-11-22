@@ -16,7 +16,8 @@ import {
     Typography,
     message,
 } from 'antd';
-import { DeleteOutlined, EditOutlined, ExportOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, ExportOutlined, FilePdfOutlined, LinkOutlined } from '@ant-design/icons';
+import { formatErrorMessage } from '../../utils/errorMessage';
 import {
     baseNameOf,
     buildVersionChains,
@@ -127,10 +128,33 @@ const RegulationDetailDrawer: React.FC<Props> = ({
     const entries = sitesForLevel(sites, record.level);
 
     const openAuthority = async (site: SiteTemplate) => {
-        const { formatSiteUrl } = await import('../../utils/regulationTypes');
-        const url = formatSiteUrl(site.urlTemplate, record.standardNo);
-        const { openUrl } = await import('@tauri-apps/plugin-opener');
-        await openUrl(url);
+        try {
+            const { formatSiteUrl } = await import('../../utils/regulationTypes');
+            const url = formatSiteUrl(site.urlTemplate, record.standardNo);
+            const { openUrl } = await import('@tauri-apps/plugin-opener');
+            await openUrl(url);
+        } catch (e) {
+            message.error(formatErrorMessage('打开权威站点失败', e));
+        }
+    };
+
+    const handleRequestClose = () => {
+        if (editing && form.isFieldsTouched()) {
+            Modal.confirm({
+                title: '放弃未保存的修改？',
+                content: '当前正在编辑法规记录，关闭后未保存的修改会丢失。',
+                okText: '放弃并关闭',
+                okType: 'danger',
+                cancelText: '继续编辑',
+                onOk: () => {
+                    setEditing(false);
+                    form.setFieldsValue(toForm(record));
+                    onClose();
+                },
+            });
+            return;
+        }
+        onClose();
     };
 
     const handleSave = async () => {
@@ -195,7 +219,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
         const ok = await new Promise<boolean>(resolve => {
             Modal.confirm({
                 title: '删除这条记录？',
-                content: '只删除库里的元数据登记，不会动 iCloud 里的 PDF 文件。',
+                content: '仅删除法规记录，不会改动原 PDF 文件。',
                 okText: '删除',
                 okButtonProps: { danger: true },
                 cancelText: '取消',
@@ -209,14 +233,14 @@ const RegulationDetailDrawer: React.FC<Props> = ({
             message.success('已删除');
             onClose();
         } catch (e) {
-            message.error(e instanceof Error ? e.message : '删除失败');
+            message.error(formatErrorMessage('删除失败', e));
         }
     };
 
     return (
         <Drawer
             open={open}
-            onClose={onClose}
+            onClose={handleRequestClose}
             width={640}
             title={
                 <Space size={8} wrap>
@@ -371,7 +395,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                                     </Text>
                                 </Space>
                             ) : (
-                                <Text type="secondary">未收录（仅有元数据）</Text>
+                                <Text type="secondary">未关联原件</Text>
                             )}
                         </Descriptions.Item>
                         {record.note && <Descriptions.Item label="备注">{record.note}</Descriptions.Item>}
@@ -379,7 +403,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
 
                     {record.fileName && !record.fileMissing && (
                         <Button
-                            icon={<ReloadOutlined />}
+                            icon={<FilePdfOutlined />}
                             onClick={() => onOpenFile(record)}
                             disabled={record.notDownloaded}
                         >
@@ -439,7 +463,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                                                 style={{
                                                     fontSize: 'var(--fs-aux)',
                                                     cursor: current ? 'default' : 'pointer',
-                                                    color: current ? undefined : '#1677ff',
+                                                    color: current ? undefined : 'var(--brand)',
                                                 }}
                                                 onClick={() => !current && onSelectVersion(v)}
                                             >

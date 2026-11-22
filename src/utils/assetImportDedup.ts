@@ -93,43 +93,86 @@ export const buildImportCandidate = (
 };
 
 interface ExistingEntry {
+    index: number;
     fileName: string;
     productName: string;
-    announceNos: string[];
+    normalizedName: string;
+    announceKeySet: Set<string>;
     admissionNos: string[];
     admissionLevel: string | null;
     groupKey: string;
     keySignature?: string;
 }
 
-const buildExistingEntries = (
+interface ExistingIndex {
+    entries: ExistingEntry[];
+    byAnnounceKey: Map<string, ExistingEntry[]>;
+    byNormalizedName: Map<string, ExistingEntry[]>;
+    byKeySignature: Map<string, ExistingEntry[]>;
+}
+
+const pushToMap = <T>(map: Map<string, T[]>, key: string, item: T) => {
+    const list = map.get(key);
+    if (list) list.push(item);
+    else map.set(key, [item]);
+};
+
+const buildExistingIndex = (
     existing: (AssetFileInfo & { keySignature?: string })[],
     meta: AssetMetaMap,
     brandNames: string[],
-): ExistingEntry[] => existing.map(info => {
-    const announceNos = [info.vehicleModel, ...info.announceNos].filter((k): k is string => !!k);
-    return {
-        fileName: info.fileName,
-        productName: info.productName,
-        announceNos,
-        admissionNos: info.admissionNos ?? [],
-        admissionLevel: normalizeAdmissionLevel(info.admissionLevelRaw),
-        keySignature: info.keySignature,
-        // 与归组同口径：groupName 别名优先，回落文件名推导
-        groupKey: resolveVehicleGroupKey(info, meta[info.fileName], brandNames),
-    };
-});
+): ExistingIndex => {
+    const byAnnounceKey = new Map<string, ExistingEntry[]>();
+    const byNormalizedName = new Map<string, ExistingEntry[]>();
+    const byKeySignature = new Map<string, ExistingEntry[]>();
+
+    const entries: ExistingEntry[] = existing.map((info, index) => {
+        const announceKeySet = new Set(
+            [info.vehicleModel, ...info.announceNos]
+                .filter((k): k is string => !!k)
+                .map(normalizeAnnounce)
+                .filter(Boolean),
+        );
+        const normalizedName = normalizeName(info.productName);
+        const entry: ExistingEntry = {
+            index,
+            fileName: info.fileName,
+            productName: info.productName,
+            normalizedName,
+            announceKeySet,
+            admissionNos: info.admissionNos ?? [],
+            admissionLevel: normalizeAdmissionLevel(info.admissionLevelRaw),
+            keySignature: info.keySignature,
+            // 与归组同口径：groupName 别名优先，回落文件名推导
+            groupKey: resolveVehicleGroupKey(info, meta[info.fileName], brandNames),
+        };
+        announceKeySet.forEach(k => pushToMap(byAnnounceKey, k, entry));
+        if (normalizedName) pushToMap(byNormalizedName, normalizedName, entry);
+        if (entry.keySignature) pushToMap(byKeySignature, entry.keySignature, entry);
+        return entry;
+    });
+
+    return { entries, byAnnounceKey, byNormalizedName, byKeySignature };
+};
 
 /** 证据强度：2=确定重复（身份键命中）；1=疑似重复（证据不足）；0=无关联（reason 非空时携带"判不同"说明） */
 const evidenceLevel = (
     candidate: ImportCandidate,
     entry: ExistingEntry,
     candidateKeys: Set<string>,
+    candidateNormName: string,
     candidateGroupKey: string,
+    candidateLevel: string | null,
 ): { level: 0 | 1 | 2; reason: string } => {
-    const entryKeys = new Set(entry.announceNos.map(normalizeAnnounce));
-    const hasKeyOverlap = Array.from(candidateKeys).some(k => entryKeys.has(k));
-    const nameMatch = normalizeName(candidate.productName) === normalizeName(entry.productName);
+    const entryKeys = entry.announceKeySet;
+    let hasKeyOverlap = false;
+    for (const k of candidateKeys) {
+        if (entryKeys.has(k)) {
+            hasKeyOverlap = true;
+            break;
+        }
+    }
+    const nameMatch = candidateNormName === entry.normalizedName;
     const bothAnnounceLess = candidateKeys.size === 0 && entryKeys.size === 0;
 
     if (hasKeyOverlap) {
@@ -144,11 +187,10 @@ const evidenceLevel = (
                 reason: `同公告号但准入编号不同（${candNos[0]} ≠ ${entry.admissionNos[0]}），判定为不同车型`,
             };
         }
-        const candLevel = normalizeAdmissionLevel(candidate.admissionLevel);
-        if (!bothNos && candLevel && entry.admissionLevel && candLevel !== entry.admissionLevel) {
+        if (!bothNos && candidateLevel && entry.admissionLevel && candidateLevel !== entry.admissionLevel) {
             return {
                 level: 0,
-                reason: `同公告号但准入等级不同（${candLevel} ≠ ${entry.admissionLevel}），判定为不同车型`,
+                reason: `同公告号但准入等级不同（${candidateLevel} ≠ ${entry.admissionLevel}），判定为不同车型`,
             };
         }
         return nameMatch
@@ -161,7 +203,7 @@ const evidenceLevel = (
                 ? { level: 2, reason: '同车型组同产品名（双方均无公告号）' }
                 : { level: 1, reason: '产品名相同但车型组不同，需人工裁定' };
         }
-        return { level: 1, reason: bothAnnounceLess ? '产品名相同' : '产品名相同但公告号不同或缺失，需人工裁定' };
+        return { level: 1, reason: '产品名相同但公告号不同或缺失，需人工裁定' };
     }
     if (candidate.keySignature && entry.keySignature && candidate.keySignature === entry.keySignature) {
         return { level: 1, reason: '关键参数（车型/电量/电池品牌）高度重合，需人工裁定' };
@@ -169,26 +211,46 @@ const evidenceLevel = (
     return { level: 0, reason: '' };
 };
 
-/**
- * 单条导入候选三分类：new / updated（确定重复）/ suspect（疑似重复）。
- * 确定重复优先于疑似（同一批命中取证据最强档）。
- */
-export const classifyImportCandidate = (
+const classifyWithIndex = (
     candidate: ImportCandidate,
-    existing: (AssetFileInfo & { keySignature?: string })[],
-    meta: AssetMetaMap = {},
-    brandNames: string[] = DEFAULT_BRAND_NAMES,
+    existingIndex: ExistingIndex,
+    brandNames: string[],
 ): ImportClassifyResult => {
     const candidateKeys = new Set(candidate.announceNos.map(normalizeAnnounce).filter(Boolean));
+    const candidateNormName = normalizeName(candidate.productName);
     const candidateGroupKey = normalizeGroupKey(deriveVehicleGroupKey(candidate.fileName, candidate.productName, brandNames));
-    const entries = buildExistingEntries(existing, meta, brandNames);
+    const candidateLevel = normalizeAdmissionLevel(candidate.admissionLevel);
 
+    // 仅检查倒排索引命中的候选，并按原顺序去重（与全表遍历语义完全等价，复杂度 O(hits) 而非 O(E)）
+    const matchedSet = new Set<ExistingEntry>();
+    candidateKeys.forEach(k => {
+        existingIndex.byAnnounceKey.get(k)?.forEach(e => matchedSet.add(e));
+    });
+    if (candidateNormName) {
+        existingIndex.byNormalizedName.get(candidateNormName)?.forEach(e => matchedSet.add(e));
+    }
+    if (candidate.keySignature) {
+        existingIndex.byKeySignature.get(candidate.keySignature)?.forEach(e => matchedSet.add(e));
+    }
+
+    if (matchedSet.size === 0) {
+        return { verdict: 'new', matchedFiles: [], reason: '未命中现有资产' };
+    }
+
+    const candidatesToCheck = Array.from(matchedSet).sort((a, b) => a.index - b.index);
     const updated: { files: string[]; reason: string } = { files: [], reason: '' };
     const suspect: { files: string[]; reason: string } = { files: [], reason: '' };
     let newReason = '';
 
-    entries.forEach(entry => {
-        const { level, reason } = evidenceLevel(candidate, entry, candidateKeys, candidateGroupKey);
+    candidatesToCheck.forEach(entry => {
+        const { level, reason } = evidenceLevel(
+            candidate,
+            entry,
+            candidateKeys,
+            candidateNormName,
+            candidateGroupKey,
+            candidateLevel,
+        );
         if (level === 2) {
             updated.files.push(entry.fileName);
             if (!updated.reason) updated.reason = `与现有资产「${entry.fileName}」确定重复：${reason}`;
@@ -207,8 +269,22 @@ export const classifyImportCandidate = (
 };
 
 /**
- * 批量三分类：在 classifyImportCandidate 基础上追加批次内互查——
- * 同一批次两条候选命中同一身份键时，后者判 suspect（避免一次导入自己造重复）。
+ * 单条导入候选三分类：new / updated（确定重复）/ suspect（疑似重复）。
+ * 确定重复优先于疑似（同一批命中取证据最强档）。
+ */
+export const classifyImportCandidate = (
+    candidate: ImportCandidate,
+    existing: (AssetFileInfo & { keySignature?: string })[],
+    meta: AssetMetaMap = {},
+    brandNames: string[] = DEFAULT_BRAND_NAMES,
+): ImportClassifyResult => {
+    const existingIndex = buildExistingIndex(existing, meta, brandNames);
+    return classifyWithIndex(candidate, existingIndex, brandNames);
+};
+
+/**
+ * 批量三分类：预建一次现有资产倒排索引（O(E)）再逐条分类（O(C)），
+ * 并追加批次内互查——同一批次两条候选命中同一身份键时，后者判 suspect（避免一次导入自己造重复）。
  * 返回与 candidates 等长的结果数组。
  */
 export const classifyImportBatch = (
@@ -217,7 +293,8 @@ export const classifyImportBatch = (
     meta: AssetMetaMap = {},
     brandNames: string[] = DEFAULT_BRAND_NAMES,
 ): ImportClassifyResult[] => {
-    const results = candidates.map(c => classifyImportCandidate(c, existing, meta, brandNames));
+    const existingIndex = buildExistingIndex(existing, meta, brandNames);
+    const results = candidates.map(c => classifyWithIndex(c, existingIndex, brandNames));
 
     const seenKeys = new Map<string, number>(); // announceKey|name → 首见下标
     candidates.forEach((c, i) => {

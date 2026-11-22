@@ -100,6 +100,8 @@ export const buildCompareRows = (
 
     type Aggregated = { key: string; group: string; name: string; groups: string[]; values: Map<string, string> };
     const rows = new Map<string, Aggregated>();
+    // 合并行的总成集合在单次遍历中顺带收集（O(V×P)），避免事后对每个合并行重扫全部车型×全部参数（O(R×V×P)）
+    const mergedGroupsByName = mergeByFieldName ? new Map<string, Set<string>>() : null;
 
     const upsert = (key: string, group: string, name: string, groups: string[], instanceKey: string, value: string) => {
         let row = rows.get(key);
@@ -117,24 +119,29 @@ export const buildCompareRows = (
         car.byGroup.forEach(entry => {
             const group = entry.group;
             const merged = mergeByFieldName && !conflictingNames.has(entry.name);
+            if (merged && mergedGroupsByName) {
+                let gSet = mergedGroupsByName.get(entry.name);
+                if (!gSet) {
+                    gSet = new Set<string>();
+                    mergedGroupsByName.set(entry.name, gSet);
+                }
+                gSet.add(group);
+            }
             const key = merged ? `${MERGED_PREFIX}${entry.name}` : `${group}::${entry.name}`;
             // 合并行的分组在全部车收集完后统一判定
             upsert(key, merged ? GROUPS_LABEL : group, entry.name, [], car.instanceKey, entry.values.get('v') ?? '');
         });
     });
 
-    // 合并行：汇总各车该字段名归属的总成集合
-    rows.forEach(row => {
-        if (!row.key.startsWith(MERGED_PREFIX)) return;
-        const groups = new Set<string>();
-        perCar.forEach(car => {
-            car.byGroup.forEach(entry => {
-                if (entry.name === row.name) groups.add(entry.group);
-            });
+    // 合并行：直接 O(1) 读取已汇总的总成集合
+    if (mergedGroupsByName) {
+        rows.forEach(row => {
+            if (!row.key.startsWith(MERGED_PREFIX)) return;
+            const gSet = mergedGroupsByName.get(row.name);
+            row.groups = gSet ? Array.from(gSet) : [];
+            row.group = row.groups.length === 1 ? row.groups[0] : GROUPS_LABEL;
         });
-        row.groups = Array.from(groups);
-        row.group = row.groups.length === 1 ? row.groups[0] : GROUPS_LABEL;
-    });
+    }
 
     return Array.from(rows.values()).map(row => {
         const values = Array.from(row.values.values());

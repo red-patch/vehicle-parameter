@@ -219,7 +219,11 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
         [fieldGroupsVersion]
     );
 
-    const handleApplyFieldGroup = (groupId: string) => {
+    const handleApplyFieldGroup = (groupId?: string) => {
+        if (!groupId) {
+            setSelectedFieldGroupId(undefined);
+            return;
+        }
         const group = getFieldGroupsSync().find((item) => item.id === groupId);
         if (!group) return;
         setSelectedFieldGroupId(groupId);
@@ -227,10 +231,12 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
         message.success(`已导入字段组：${group.name}（${group.fields.length} 项）`);
     };
 
+    const deferredMultiSearch = React.useDeferredValue(multiSearch);
+
     // 搜索结果过滤
     const filteredData = useMemo(() => {
-        if (!multiSearch.trim()) return organizedData;
-        const q = multiSearch.trim().toLowerCase();
+        if (!deferredMultiSearch.trim()) return organizedData;
+        const q = deferredMultiSearch.trim().toLowerCase();
         return organizedData.filter(row => {
             if (row.targetField.toLowerCase().includes(q)) return true;
             for (const v of localSelection) {
@@ -239,10 +245,10 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
             }
             return false;
         });
-    }, [organizedData, multiSearch, localSelection]);
+    }, [organizedData, deferredMultiSearch, localSelection]);
 
-    // Table Columns
-    const columns = [
+    // Table Columns（useMemo 稳定引用，避免输入搜索词/需求框每敲一字重建整表列定义）
+    const columns = useMemo(() => [
         {
             title: '目标字段',
             dataIndex: 'targetField',
@@ -262,21 +268,23 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                 const matchResult = record._matches?.get(v.name);
                 const sourceFileName = assetSourceByProduct.get(v.name);
 
-                // 模糊匹配 → 下拉选择框，不自动填入
+                // 模糊匹配 → 下拉选择框，不自动填入；按值去重避免多个候选同值（如「是」/「0」）引起 React key 冲突
                 if (matchResult?.matchType === 'fuzzy') {
                     const fuzzyOptions: { value: string; label: string }[] = [];
-                    // 最优匹配也加入选项
+                    const seenValues = new Set<string>();
+                    const pushOpt = (val: string, label: string) => {
+                        if (seenValues.has(val)) return;
+                        seenValues.add(val);
+                        fuzzyOptions.push({ value: val, label });
+                    };
                     if (matchResult.matchedParam) {
-                        fuzzyOptions.push({
-                            value: String(matchResult.matchedParam.value),
-                            label: `⭐ ${matchResult.matchedParam.name} = ${matchResult.matchedParam.value}`,
-                        });
+                        pushOpt(
+                            String(matchResult.matchedParam.value),
+                            `⭐ ${matchResult.matchedParam.name} = ${matchResult.matchedParam.value}`,
+                        );
                     }
                     (matchResult.alternatives || []).forEach(alt => {
-                        fuzzyOptions.push({
-                            value: String(alt.value),
-                            label: `${alt.name} = ${alt.value}`,
-                        });
+                        pushOpt(String(alt.value), `${alt.name} = ${alt.value}`);
                     });
                     return (
                         <Select
@@ -331,7 +339,7 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                 return text;
             }
         }))
-    ];
+    ], [selectedVehicles, assetSourceByProduct, setRepairContext, setPurifyProduct, onGoRepair]);
 
     return (
         <div className="flex flex-col gap-3 h-full">

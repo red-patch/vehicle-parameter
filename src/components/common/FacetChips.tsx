@@ -113,6 +113,14 @@ const FacetChips: React.FC<FacetChipsProps> = props => {
                                     }`
                         }`}
                         onClick={() => !itemDisabled && toggle(opt.value)}
+                        onKeyDown={e => {
+                            if (!itemDisabled && (e.key === 'Enter' || e.key === ' ')) {
+                                e.preventDefault();
+                                toggle(opt.value);
+                            }
+                        }}
+                        role="button"
+                        tabIndex={itemDisabled ? -1 : 0}
                         aria-pressed={active}
                         aria-disabled={itemDisabled}
                     >

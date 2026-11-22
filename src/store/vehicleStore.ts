@@ -3,7 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import type { SheetData, DiffResult, MatchItem, VehicleParameter, CompareMode, RepairContext, AssetUpgradeDraft } from '../types';
 import { calculateProductConfidence } from '../utils/productConfidence';
 import { DEFAULT_POOL_SIDEBAR_WIDTH, DEFAULT_POOL_WORKSPACE_HEIGHT } from '../utils/poolLayout';
-import { buildVehicleInstanceKey, getVehicleInstanceMetaFromParam, parseVehicleInstanceKey, type VehicleInstanceMeta } from '../utils/vehicleInstance';
+import { buildVehicleInstanceKey, getVehicleInstanceMetaFromParam, parseVehicleInstanceKey } from '../utils/vehicleInstance';
 import { remapAssetSelectionKeys } from '../utils/assetKeyHeal';
 
 /** 清空工作集前的快照：撤销时原样回填，保证「清空」可逆 */
@@ -88,6 +88,8 @@ export interface VehicleStore {
     // V6.2 Global Module Selections (Synchronization)
     activeAssets: string[];
     addActiveAsset: (fileName: string, productName: string) => void;
+    /** 批量激活资产（单次 set + 单次 persist，替代循环调 addActiveAsset 的 N 次写盘） */
+    addActiveAssets: (items: Array<{ fileName: string; productName: string }>) => void;
     removeActiveAsset: (fileName: string, productName: string) => void;
     renameActiveAsset: (oldFileName: string, newFileName: string, newProductName: string) => void;
     /**
@@ -132,6 +134,7 @@ export interface VehicleStore {
      */
     smartFillManualByProduct: Record<string, Record<string, string>>;
     setProductManualValue: (product: string, field: string, value: string | null) => void;
+    setProductManualValuesBatch: (product: string, entries: Array<{ field: string; value: string | null }>) => void;
     setSmartFillMode: (mode: 'single' | 'bidPull' | 'freeMulti') => void;
     // 多车取数当前使用的关联方案 id（持久化，下次进入自动载入）
     bidPullSchemeId: string | null;
@@ -284,15 +287,26 @@ export const useVehicleStore = create<VehicleStore>()(
 
         // 去重：异源同名（asset vs excel）视为同一辆车，不重复勾选；
         // 同源异文件是两份独立数据，各自成为实例键
-        const existingSelections = nextSelectedNames
-            .map(k => parseVehicleInstanceKey(k))
-            .filter((meta): meta is VehicleInstanceMeta => meta !== null);
+        const existingProductSources = new Map<string, Set<string>>();
+        for (const k of nextSelectedNames) {
+            const parsed = parseVehicleInstanceKey(k);
+            if (!parsed) continue;
+            let sources = existingProductSources.get(parsed.productName);
+            if (!sources) {
+                sources = new Set();
+                existingProductSources.set(parsed.productName, sources);
+            }
+            sources.add(parsed.source);
+        }
         const dedupedAutoSelected = autoSelected.filter(key => {
             const parsed = parseVehicleInstanceKey(key);
             if (!parsed) return false;
-            return !existingSelections.some(
-                existing => existing.productName === parsed.productName && existing.source !== parsed.source
-            );
+            const sources = existingProductSources.get(parsed.productName);
+            if (!sources) return true;
+            for (const src of sources) {
+                if (src !== parsed.source) return false;
+            }
+            return true;
         });
 
         nextSelectedNames = Array.from(new Set([...nextSelectedNames, ...dedupedAutoSelected]));
@@ -309,21 +323,23 @@ export const useVehicleStore = create<VehicleStore>()(
         const removedFile = state.uploadedFiles.find(f => f.fileName === fileName);
         
         // 如果删除了文件，需要从中提取受影响的产品名
-        const affectedProductNames = removedFile 
-            ? Array.from(new Set(removedFile.data.map(p => getVehicleInstanceMetaFromParam('excel', removedFile, p).key)))
-            : [];
+        const affectedSet = new Set(
+            removedFile
+                ? removedFile.data.map(p => getVehicleInstanceMetaFromParam('excel', removedFile, p).key)
+                : [],
+        );
             
         return {
             uploadedFiles: nextFiles,
             // 自动剪枝：从全局选中列表和各个模块的当前选中中剔除
-            selectedProductNames: state.selectedProductNames.filter(n => !affectedProductNames.includes(n)),
-            ignoredProductNames: state.ignoredProductNames.filter(n => !affectedProductNames.includes(n)),
-            currentPurifyProduct: affectedProductNames.includes(state.currentPurifyProduct || '') ? null : state.currentPurifyProduct,
-            purifyReferenceProduct: affectedProductNames.includes(state.purifyReferenceProduct || '') ? null : state.purifyReferenceProduct,
-            currentCompareProducts: state.currentCompareProducts.filter(n => !affectedProductNames.includes(n)),
-            currentMultiVehicleProducts: state.currentMultiVehicleProducts.filter(n => !affectedProductNames.includes(n)),
-            currentBidPullProducts: state.currentBidPullProducts.filter(n => !affectedProductNames.includes(n)),
-            currentSmartFillProduct: affectedProductNames.includes(state.currentSmartFillProduct || '') ? null : state.currentSmartFillProduct
+            selectedProductNames: state.selectedProductNames.filter(n => !affectedSet.has(n)),
+            ignoredProductNames: state.ignoredProductNames.filter(n => !affectedSet.has(n)),
+            currentPurifyProduct: state.currentPurifyProduct && affectedSet.has(state.currentPurifyProduct) ? null : state.currentPurifyProduct,
+            purifyReferenceProduct: state.purifyReferenceProduct && affectedSet.has(state.purifyReferenceProduct) ? null : state.purifyReferenceProduct,
+            currentCompareProducts: state.currentCompareProducts.filter(n => !affectedSet.has(n)),
+            currentMultiVehicleProducts: state.currentMultiVehicleProducts.filter(n => !affectedSet.has(n)),
+            currentBidPullProducts: state.currentBidPullProducts.filter(n => !affectedSet.has(n)),
+            currentSmartFillProduct: state.currentSmartFillProduct && affectedSet.has(state.currentSmartFillProduct) ? null : state.currentSmartFillProduct
         };
     }),
     clearFiles: () => set({
@@ -338,15 +354,18 @@ export const useVehicleStore = create<VehicleStore>()(
         assetFiles: []
     }),
     hydrateSession: (partial) => set(partial),
-    setSelectedProductNames: (names) => set((state) => ({
-        selectedProductNames: names,
-        // 自动剪枝：若某个模块选中的车型在总列表中被取消勾选了，则同步清理
-        currentPurifyProduct: (state.currentPurifyProduct && names.includes(state.currentPurifyProduct)) ? state.currentPurifyProduct : null,
-        currentCompareProducts: state.currentCompareProducts.filter(n => names.includes(n)),
-        currentMultiVehicleProducts: state.currentMultiVehicleProducts.filter(n => names.includes(n)),
-        currentBidPullProducts: state.currentBidPullProducts.filter(n => names.includes(n)),
-        currentSmartFillProduct: (state.currentSmartFillProduct && names.includes(state.currentSmartFillProduct)) ? state.currentSmartFillProduct : null
-    })),
+    setSelectedProductNames: (names) => set((state) => {
+        const nameSet = new Set(names);
+        return {
+            selectedProductNames: names,
+            // 自动剪枝：若某个模块选中的车型在总列表中被取消勾选了，则同步清理
+            currentPurifyProduct: (state.currentPurifyProduct && nameSet.has(state.currentPurifyProduct)) ? state.currentPurifyProduct : null,
+            currentCompareProducts: state.currentCompareProducts.filter(n => nameSet.has(n)),
+            currentMultiVehicleProducts: state.currentMultiVehicleProducts.filter(n => nameSet.has(n)),
+            currentBidPullProducts: state.currentBidPullProducts.filter(n => nameSet.has(n)),
+            currentSmartFillProduct: (state.currentSmartFillProduct && nameSet.has(state.currentSmartFillProduct)) ? state.currentSmartFillProduct : null
+        };
+    }),
     
     ignoredProductNames: [],
     toggleIgnoreProduct: (name, ignore) => set((state) => {
@@ -529,6 +548,47 @@ export const useVehicleStore = create<VehicleStore>()(
             purifyReferenceProduct: oldKeys.includes(state.purifyReferenceProduct || '') ? newKey : state.purifyReferenceProduct,
         };
     }),
+    addActiveAssets: (items) => set((state) => {
+        if (items.length === 0) return {};
+        const addedFiles: string[] = [];
+        const activeFileSet = new Set(state.activeAssets);
+        const newKeys: string[] = [];
+        const newKeyByProductName = new Map<string, string>();
+        for (const { fileName, productName } of items) {
+            if (!activeFileSet.has(fileName)) {
+                activeFileSet.add(fileName);
+                addedFiles.push(fileName);
+            }
+            const newKey = buildVehicleInstanceKey('asset', fileName, productName);
+            newKeys.push(newKey);
+            const parsedName = parseVehicleInstanceKey(newKey)?.productName;
+            if (parsedName) newKeyByProductName.set(parsedName, newKey);
+        }
+        // 同名产品替换：资产版优先级高于 Excel/公告等原始来源
+        const replacedOldKeyToNew = new Map<string, string>();
+        for (const k of state.selectedProductNames) {
+            const parsed = parseVehicleInstanceKey(k);
+            if (!parsed || parsed.source === 'asset') continue;
+            const replacement = newKeyByProductName.get(parsed.productName);
+            if (replacement) replacedOldKeyToNew.set(k, replacement);
+        }
+        const replaceInList = (list: string[]) => {
+            const base = replacedOldKeyToNew.size > 0
+                ? list.filter(k => !replacedOldKeyToNew.has(k))
+                : list;
+            return Array.from(new Set([...base, ...newKeys]));
+        };
+        return {
+            activeAssets: addedFiles.length > 0 ? [...state.activeAssets, ...addedFiles] : state.activeAssets,
+            selectedProductNames: replaceInList(state.selectedProductNames),
+            currentCompareProducts: replaceInList(state.currentCompareProducts),
+            currentMultiVehicleProducts: replaceInList(state.currentMultiVehicleProducts),
+            currentBidPullProducts: replaceInList(state.currentBidPullProducts),
+            currentSmartFillProduct: (state.currentSmartFillProduct && replacedOldKeyToNew.get(state.currentSmartFillProduct)) ?? state.currentSmartFillProduct,
+            currentPurifyProduct: (state.currentPurifyProduct && replacedOldKeyToNew.get(state.currentPurifyProduct)) ?? state.currentPurifyProduct,
+            purifyReferenceProduct: (state.purifyReferenceProduct && replacedOldKeyToNew.get(state.purifyReferenceProduct)) ?? state.purifyReferenceProduct,
+        };
+    }),
     removeActiveAsset: (fileName, productName) => set((state) => {
         const removedKey = buildVehicleInstanceKey('asset', fileName, productName);
         return {
@@ -668,6 +728,17 @@ export const useVehicleStore = create<VehicleStore>()(
         const forProduct = { ...(state.smartFillManualByProduct[product] ?? {}) };
         if (value === null) delete forProduct[field];
         else forProduct[field] = value;
+        return {
+            smartFillManualByProduct: { ...state.smartFillManualByProduct, [product]: forProduct },
+        };
+    }),
+    setProductManualValuesBatch: (product, entries) => set((state) => {
+        if (entries.length === 0) return {};
+        const forProduct = { ...(state.smartFillManualByProduct[product] ?? {}) };
+        for (const { field, value } of entries) {
+            if (value === null) delete forProduct[field];
+            else forProduct[field] = value;
+        }
         return {
             smartFillManualByProduct: { ...state.smartFillManualByProduct, [product]: forProduct },
         };

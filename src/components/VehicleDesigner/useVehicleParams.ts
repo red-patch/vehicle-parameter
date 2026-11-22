@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { message } from 'antd';
 import { deriveParams, INITIAL_PARAMS, toRad, toDeg } from './deriveParams';
 import { parseTireSpec, validateImportLines, parseConfigText } from './parseParams';
 import type { VehicleParams } from './types';
@@ -110,7 +111,7 @@ export const useVehicleParams = () => {
   const copyToClipboard = useCallback(() => {
     const text = `L4无人车配置\n整车=${Math.round(params.overallLength)}*${Math.round(params.overallWidth)}*${params.overallHeight}\n底盘=${params.chassisLength}*${params.chassisWidth}\n货箱=${Math.round(params.cargoLength)}*${params.cargoWidth}*${params.cargoHeight}\n货箱内空=${Math.round(params.innerCargoLength)}*${Math.round(params.innerCargoWidth)}*${Math.round(params.innerCargoHeight)}=${params.innerCargoVolume}m³\n轴距=${params.wheelbase} 轮距=${params.trackWidth}\n前悬=${Math.round(params.chassisOverhangFront)} 后悬=${Math.round(params.chassisOverhangRear)}\n货台高=${params.platformHeight} 离地=${params.chassisGroundClearance}\n接近角=${params.approachAngle}° 离去角=${params.departureAngle}°\n智驾=${params.frontModuleLength}*${params.sensorTopHeight}\n壁厚=${params.cargoWallThickness} 间隙=${params.cargoGap}\n轮胎=${params.tireSpec}`;
     navigator.clipboard.writeText(text).then(() => {
-      alert('配置已复制！');
+      message.success('配置已复制到剪贴板');
     }).catch(() => {
       const el = document.createElement('textarea');
       el.value = text;
@@ -118,7 +119,7 @@ export const useVehicleParams = () => {
       el.select();
       document.execCommand('copy');
       document.body.removeChild(el);
-      alert('配置已复制！');
+      message.success('配置已复制到剪贴板');
     });
   }, [params]);
 

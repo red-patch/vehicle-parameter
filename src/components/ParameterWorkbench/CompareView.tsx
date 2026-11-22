@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { Button, Checkbox, Empty, Segmented, message, Select, Spin, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import SelectVehiclesHint from '../common/SelectVehiclesHint';
@@ -29,6 +29,7 @@ import CompareFileSummary from './CompareFileSummary';
 import { summarizeCompareFiles } from '../../utils/assetCompare';
 import { useAssetActions } from './useAssetActions';
 import { loadAssetMeta, type AssetMetaMap } from '../../utils/assetManager';
+import { formatErrorMessage } from '../../utils/errorMessage';
 
 interface CompareViewProps {
     onGoRepair?: () => void;
@@ -55,6 +56,8 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
     // 资产别名解析（只影响显示文案：表头/导出；不参与实例键与身份）
     const { resolver: aliasResolver } = useAssetAliasResolver();
     const [searchText, setSearchText] = useState('');
+    const deferredSearchText = useDeferredValue(searchText);
+    const [exporting, setExporting] = useState(false);
     /**
      * 字段组 = 必填基准（全局唯一一份，存 store）：
      * 选组 → 既筛出行集合，又用该组勾选的「必填」判定必填列；
@@ -190,9 +193,9 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
             data = data.filter(r => isRequired(r.name));
         }
 
-        // 搜索过滤
-        if (searchText.trim()) {
-            const kw = searchText.trim().toLowerCase();
+        // 搜索过滤（useDeferredValue 保证大表输入跟手）
+        if (deferredSearchText.trim()) {
+            const kw = deferredSearchText.trim().toLowerCase();
             data = data.filter(r =>
                 r.name.toLowerCase().includes(kw) ||
                 r.group.toLowerCase().includes(kw) ||
@@ -201,7 +204,7 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         }
 
         return data;
-    }, [comparisonData, diffFilter, hideEmpty, searchText, localSelection, fieldGroupFilter, fieldGroupsVersion, isRequired]);
+    }, [comparisonData, diffFilter, hideEmpty, deferredSearchText, localSelection, fieldGroupFilter, fieldGroupsVersion, isRequired]);
 
     const fieldGroupOptions = useMemo(
         () => [{ value: 'all', label: '全部字段' }, ...getFieldGroupsSync().map((group) => ({ value: group.id, label: group.name }))],
@@ -357,20 +360,32 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         };
     }, [hasCompareRows]);
 
-    // 4. UX 提升: 版本对比自动切换“只看差异”
+    // 4. UX 提升: 切换对比车型时自动切一次「仅看差异」；之后不再因数据体检修复改写 diffCount 而强行抢走用户当前视图
+    const selectionKey = localSelection.join(',');
+    const autoSwitchedForRef = useRef<string>('');
     useEffect(() => {
-        if (localSelection.length > 1 && diffCount > 0) {
+        if (localSelection.length <= 1) {
+            autoSwitchedForRef.current = selectionKey;
+            setDiffFilter('all');
+            return;
+        }
+        if (autoSwitchedForRef.current === selectionKey) return;
+        if (diffCount > 0) {
+            autoSwitchedForRef.current = selectionKey;
             setDiffFilter('diff');
-        } else {
+        } else if (pendingSelectionCount === 0) {
+            autoSwitchedForRef.current = selectionKey;
             setDiffFilter('all');
         }
-    }, [localSelection.join(','), diffCount]);
+    }, [selectionKey, localSelection.length, diffCount, pendingSelectionCount]);
 
     // 报告导出：自包含 HTML / Markdown
     const handleExportReport = async (format: ReportFormat) => {
+        if (exporting) return;
         if (comparisonData.length === 0) { message.warning('暂无对比数据'); return; }
 
-        const hide = message.loading('正在生成报告...', 0);
+        setExporting(true);
+        const hide = message.loading('正在生成报告…', 0);
         try {
             const fileName = await exportCompareReport(format, {
                 rows: comparisonData,
@@ -388,7 +403,9 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         } catch (e) {
             hide();
             console.error('Report export failed:', e);
-            message.error('报告导出失败：' + (e as Error).message);
+            message.error(formatErrorMessage('报告导出失败', e));
+        } finally {
+            setExporting(false);
         }
     };
 
@@ -521,6 +538,7 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                                 rowKey="key"
                                 rowClassName={(record: CompareRow) => record.hasDiff ? 'diff-row' : ''}
                                 scrollY={tableBodyHeight}
+                                resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${mergeByFieldName}|${deferredSearchText}`}
                             />
                         </div>
                     </>
@@ -532,7 +550,7 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                     </div>
                 ) : (
                     <div className="flex items-center justify-center h-full min-h-[220px]">
-                        <Empty description={localSelection.length < 1 ? "请选择至少1个车型" : "暂无可对比数据"} />
+                        <Empty description={localSelection.length < 1 ? '请选择至少 1 个车型' : '暂无可对比数据'} />
                     </div>
                 )}
             </ListToolbar>

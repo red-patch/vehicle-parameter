@@ -51,12 +51,12 @@ describe('公告中心 顶部操作区', () => {
 
     it('粘贴导入是抽屉入口：点开才出现文本框与分流说明', async () => {
         render(<AnnouncementQuery />);
-        expect(screen.queryByPlaceholderText('粘贴书签脚本复制的JSON数据...')).toBeNull();
+        expect(screen.queryByPlaceholderText('粘贴书签脚本复制的参数数据…')).toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: /粘贴导入/ }));
 
         const drawer = await screen.findByRole('dialog');
-        expect(within(drawer).getByPlaceholderText('粘贴书签脚本复制的JSON数据...')).toBeInTheDocument();
+        expect(within(drawer).getByPlaceholderText('粘贴书签脚本复制的参数数据…')).toBeInTheDocument();
         // 三步流程说明随入口一起搬进抽屉（需要时能看到，不需要时不占版面）
         expect(drawer.textContent).toContain('打开工信部公告详情页');
         expect(drawer.textContent).toContain('提取工具');

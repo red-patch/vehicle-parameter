@@ -41,9 +41,9 @@ const MemoWorkbench: React.FC<{
   <ParameterWorkbench activeTab={activeTab} onTabChange={onTabChange} showTabs={false} />
 ));
 
-const MemoAnnouncement: React.FC<{ onOpenWorkbench?: () => void }> = ({ onOpenWorkbench }) => (
+const MemoAnnouncement: React.FC<{ onOpenWorkbench?: () => void }> = React.memo(({ onOpenWorkbench }) => (
   <AnnouncementQuery onOpenWorkbench={onOpenWorkbench} />
-);
+));
 const MemoRegulationLibrary = React.memo(() => <RegulationLibrary />);
 const MemoConfigManager = React.memo(() => <ConfigManagerView />);
 /** active 只在进出本页时变化：设计器的快捷键据此只在可见时绑定（见 useDesignerHotkeys） */
@@ -69,12 +69,17 @@ const App: React.FC = () => {
   // 工作台停留的内部 tab：切到非工作台模块时保持不变，MemoWorkbench 的 props
   // 稳定（不重渲染），回到工作台时状态原样。所有切 tab 入口都走 handleTabChange。
   const [workbenchTab, setWorkbenchTab] = React.useState<WorkbenchTab>('pool');
+  // 顶层模块懒挂载：首次切入时才加载对应 React.lazy chunk 与挂载子树，之后保活（display:none 切换）
+  const [mountedTopTabs, setMountedTopTabs] = React.useState<Set<string>>(() => new Set(['pool']));
   const handleTabChange = React.useCallback((next: string) => {
     setActiveTab(next);
     if (WORKBENCH_TABS.includes(next as WorkbenchTab)) {
       setWorkbenchTab(next as WorkbenchTab);
+    } else {
+      setMountedTopTabs(prev => (prev.has(next) ? prev : new Set([...prev, next])));
     }
   }, []);
+  const handleOpenWorkbench = React.useCallback(() => handleTabChange('pool'), [handleTabChange]);
 
   // 同步暗黑模式到 DOM
   React.useEffect(() => {
@@ -147,39 +152,49 @@ const App: React.FC = () => {
           </React.Suspense>
 
           {/* Legacy Tabs (Hidden from Menu but logic kept for safety) */}
-          <React.Suspense fallback={<Skeleton active />}>
-            <div className="vp-fade-in" style={{ display: activeTab === 'diff' ? undefined : 'none' }}>
-              <LegacyDiffPanel />
-            </div>
-          </React.Suspense>
-
-          <React.Suspense fallback={<Skeleton active />}>
-            <ModuleActiveContext.Provider value={activeTab === 'announcement'}>
-              <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'announcement' ? undefined : 'none' }}>
-                <MemoAnnouncement onOpenWorkbench={() => handleTabChange('pool')} />
+          {mountedTopTabs.has('diff') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <div className="vp-fade-in" style={{ display: activeTab === 'diff' ? undefined : 'none' }}>
+                <LegacyDiffPanel />
               </div>
-            </ModuleActiveContext.Provider>
-          </React.Suspense>
+            </React.Suspense>
+          )}
 
-          <React.Suspense fallback={<Skeleton active />}>
-            <ModuleActiveContext.Provider value={activeTab === 'regulation'}>
-              <div className="vp-fade-in" style={{ display: activeTab === 'regulation' ? undefined : 'none' }}>
-                <MemoRegulationLibrary />
+          {mountedTopTabs.has('announcement') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'announcement'}>
+                <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'announcement' ? undefined : 'none' }}>
+                  <MemoAnnouncement onOpenWorkbench={handleOpenWorkbench} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('regulation') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'regulation'}>
+                <div className="vp-fade-in" style={{ display: activeTab === 'regulation' ? undefined : 'none' }}>
+                  <MemoRegulationLibrary />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('dict') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'dict' ? undefined : 'none' }}>
+                <MemoConfigManager />
               </div>
-            </ModuleActiveContext.Provider>
-          </React.Suspense>
+            </React.Suspense>
+          )}
 
-          <React.Suspense fallback={<Skeleton active />}>
-            <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'dict' ? undefined : 'none' }}>
-              <MemoConfigManager />
-            </div>
-          </React.Suspense>
-
-          <React.Suspense fallback={<Skeleton active />}>
-            <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'designer' ? undefined : 'none' }}>
-              <MemoVehicleDesigner active={activeTab === 'designer'} />
-            </div>
-          </React.Suspense>
+          {mountedTopTabs.has('designer') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'designer' ? undefined : 'none' }}>
+                <MemoVehicleDesigner active={activeTab === 'designer'} />
+              </div>
+            </React.Suspense>
+          )}
 
         </MainLayout>
       </ErrorBoundary>

@@ -97,8 +97,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
         id: 'system.save-view',
         scope: 'system',
         combo: 'mod+s',
-        description: '保存当前视图（原生菜单通道）',
-        note: '占住系统保留键，避免 WKWebView 弹「保存页面」；转发给前端',
+        description: '保存当前视图',
+        note: '仅在车型资产页生效，通过系统菜单触发',
     },
 ];
 

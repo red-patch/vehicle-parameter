@@ -1,5 +1,5 @@
 import React from 'react';
-import { Input, Modal, Spin, Tag } from 'antd';
+import { Button, Input, Modal, Spin, Tag } from 'antd';
 import type { InputRef } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { useGlobalSearchStore } from '../../store/globalSearchStore';
@@ -8,6 +8,7 @@ import { useAnnouncementStore } from '../../store/announcementStore';
 import { useRegulationStore } from '../../store/regulationStore';
 import { useGlobalSearchHotkey } from './useGlobalSearchHotkey';
 import { useAssetLibrarySnapshot } from '../../hooks/useAssetLibrarySnapshot';
+import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../utils/libraryPathPrompt';
 import {
     assetToSearchItem,
     announcementToSearchItem,
@@ -59,16 +60,9 @@ const EMPTY_RESULTS: GlobalSearchResults = {
 };
 
 /**
- * 全局搜索面板（⌘K）：跨域查询车型资产 / 公告记录 / 法规标准。
- *
- * 架构对齐 SettingsModal：常驻挂载 MainLayout，开合由 globalSearchStore 单点驱动；
- * 三域数据在面板打开时才拉取（复用各 store 既有加载与缓存），关闭不拉。
- * 选中行为 = 跳页 + 预填目标页搜索框（pendingGlobalSearch 一次性信号，App 消费）。
+ * 全局搜索面板（⌘K）内容区：仅在面板打开时挂载，关闭时不订阅三域 store、不触发资产库扫描。
  */
-const GlobalSearchModal: React.FC = () => {
-    useGlobalSearchHotkey();
-
-    const isOpen = useGlobalSearchStore(s => s.isOpen);
+const GlobalSearchContent: React.FC = () => {
     const close = useGlobalSearchStore(s => s.close);
     const setPendingGlobalSearch = useVehicleStore(s => s.setPendingGlobalSearch);
     const assetLibraryPath = useVehicleStore(s => s.assetLibraryPath);
@@ -87,25 +81,18 @@ const GlobalSearchModal: React.FC = () => {
     const inputRef = React.useRef<InputRef>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
 
-    // 打开时才拉数据：公告 loadFor（同路径复用缓存）+ 法规 load（自带未加载守卫）。
-    // 资产快照走 useAssetLibrarySnapshot（打开才订阅，路径就绪即拉，独立缓存）。
+    // 挂载（面板打开）时拉取数据：公告 loadFor（同路径复用缓存）+ 法规 load（自带未加载守卫）。
     React.useEffect(() => {
-        if (!isOpen) return;
         void announcementLoadFor(assetLibraryPath);
         if (regulationRootPath) void useRegulationStore.getState().load();
-    }, [isOpen, assetLibraryPath, regulationRootPath, announcementLoadFor]);
+    }, [assetLibraryPath, regulationRootPath, announcementLoadFor]);
 
     // 打开即聚焦输入框
     React.useEffect(() => {
-        if (isOpen) {
-            setQuery('');
-            setDebouncedQuery('');
-            setActiveIndex(0);
-            // Modal 动画后再聚焦，避免 autofocus 抢跑
-            const t = setTimeout(() => inputRef.current?.focus(), 50);
-            return () => clearTimeout(t);
-        }
-    }, [isOpen]);
+        // Modal 动画后再聚焦，避免 autofocus 抢跑
+        const t = setTimeout(() => inputRef.current?.focus(), 50);
+        return () => clearTimeout(t);
+    }, []);
 
     // 输入防抖 150ms（设计 §3.3）
     React.useEffect(() => {
@@ -117,8 +104,7 @@ const GlobalSearchModal: React.FC = () => {
     }, [query]);
 
     // 索引构建：三域 → 检索条目。资产域的别名解析与资产池同口径（六路搜索的实质来源）。
-    const index = React.useMemo<GlobalSearchIndex | null>(() => {
-        if (!isOpen) return null;
+    const index = React.useMemo<GlobalSearchIndex>(() => {
         const brandNames = extractBrandNames(getAssetTagGroupsSync().groups);
         const aliasSource = buildAliasSource(
             snapshot.infos,
@@ -137,11 +123,11 @@ const GlobalSearchModal: React.FC = () => {
             .map(announcementToSearchItem);
         const regulations = regulationRecords.map(regulationToSearchItem);
         return buildGlobalSearchIndex({ assets, announcements, regulations });
-    }, [isOpen, snapshot, announcementInfos, regulationRecords]);
+    }, [snapshot, announcementInfos, regulationRecords]);
 
     // 搜索结果（防抖后的查询；三域独立降级，单域失败不影响整体——store 层已 catch）
     const results = React.useMemo<GlobalSearchResults>(() => {
-        if (!index) return EMPTY_RESULTS;
+        if (!debouncedQuery.trim()) return EMPTY_RESULTS;
         return searchAllDomains(index, debouncedQuery);
     }, [index, debouncedQuery]);
 
@@ -161,15 +147,20 @@ const GlobalSearchModal: React.FC = () => {
         return out;
     }, [results]);
 
+    // 异步数据就绪导致 rows 缩小时夹紧 activeIndex，防止 Enter 命中越界索引
+    React.useEffect(() => {
+        setActiveIndex(prev => (rows.length === 0 ? 0 : Math.min(prev, rows.length - 1)));
+    }, [rows.length]);
+
     // 选中行为：跳页 + 预填（一次性信号，App 层消费后清空）
     const commit = React.useCallback((row: Row) => {
-        const keyword = debouncedQuery.trim();
+        const keyword = (query.trim() || debouncedQuery.trim());
         if (!keyword) return;
         setPendingGlobalSearch({ tab: DOMAIN_TARGET[row.domain].tab, keyword });
         close();
-    }, [debouncedQuery, setPendingGlobalSearch, close]);
+    }, [query, debouncedQuery, setPendingGlobalSearch, close]);
 
-    // 键盘导航：↑↓ 移动、Enter 确认
+    // 键盘导航：↑↓ 移动、Enter 确认（若仍在防抖窗口内直接基于实时 query 算出首条命中）
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
@@ -180,8 +171,23 @@ const GlobalSearchModal: React.FC = () => {
             });
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            const row = rows[activeIndex];
-            if (row) commit(row);
+            const liveKeyword = query.trim();
+            if (!liveKeyword) return;
+            const safeIndex = Math.min(activeIndex, Math.max(0, rows.length - 1));
+            const row = rows[safeIndex];
+            if (row && debouncedQuery.trim() === liveKeyword) {
+                commit(row);
+                return;
+            }
+            // 用户在 150ms 防抖内快速敲完回车：立即算一次命中并跳转
+            const immediate = searchAllDomains(index, liveKeyword);
+            for (const domain of DOMAIN_ORDER) {
+                if (immediate[domain].items.length > 0) {
+                    setPendingGlobalSearch({ tab: DOMAIN_TARGET[domain].tab, keyword: liveKeyword });
+                    close();
+                    return;
+                }
+            }
         }
     };
 
@@ -193,9 +199,9 @@ const GlobalSearchModal: React.FC = () => {
 
     // 空查询：三域数量统计
     const totalCounts = React.useMemo(() => ({
-        assets: index?.assets.length ?? 0,
-        announcements: index?.announcements.length ?? 0,
-        regulations: index?.regulations.length ?? 0,
+        assets: index.assets.length,
+        announcements: index.announcements.length,
+        regulations: index.regulations.length,
     }), [index]);
 
     const hasQuery = debouncedQuery.trim().length > 0;
@@ -205,10 +211,9 @@ const GlobalSearchModal: React.FC = () => {
     const emptyHint = hasQuery
         ? '没有匹配的结果'
         : !assetLibraryPath
-            ? '资产库未配置——先在设置中指定资产库目录'
+            ? LIBRARY_PATH_MISSING_TEXT
             : '输入关键字搜索资产 / 公告 / 法规';
 
-    // 结果行渲染（React.memo 化避免每键全列表重渲——设计 §3.3）
     const renderRow = (row: Row, i: number) => {
         const active = i === activeIndex;
         const rowClass = `flex items-center gap-3 px-4 py-2 cursor-pointer transition-colors ${
@@ -221,6 +226,7 @@ const GlobalSearchModal: React.FC = () => {
                     data-row-index={i}
                     className={rowClass}
                     onClick={() => commit(row)}
+                    onMouseEnter={() => setActiveIndex(i)}
                 >
                     <span className="text-2 text-caption">
                         在{DOMAIN_TARGET[row.domain].label}中查看全部 {row.total} 条
@@ -251,7 +257,7 @@ const GlobalSearchModal: React.FC = () => {
     return (
         <Modal
             title={null}
-            open={isOpen}
+            open
             onCancel={close}
             footer={null}
             width={640}
@@ -285,7 +291,22 @@ const GlobalSearchModal: React.FC = () => {
 
                     {!hasQuery && !loading && (
                         <div className="px-4 py-6 text-center text-caption text-3">
-                            <div className="mb-2">{emptyHint}</div>
+                            <div className="mb-2 flex items-center justify-center gap-1">
+                                <span>{emptyHint}</span>
+                                {!assetLibraryPath && (
+                                    <Button
+                                        type="link"
+                                        size="small"
+                                        className="px-1"
+                                        onClick={() => {
+                                            close();
+                                            openLibraryPathSettings();
+                                        }}
+                                    >
+                                        去设置
+                                    </Button>
+                                )}
+                            </div>
                             <div className="tabular-nums">
                                 车型资产 {totalCounts.assets} · 公告记录 {totalCounts.announcements} · 法规标准 {totalCounts.regulations}
                             </div>
@@ -305,6 +326,16 @@ const GlobalSearchModal: React.FC = () => {
             </div>
         </Modal>
     );
+};
+
+/**
+ * 全局搜索面板（⌘K）外壳：常驻挂载 MainLayout 监听快捷键，打开时才挂载内容与订阅数据。
+ */
+const GlobalSearchModal: React.FC = () => {
+    useGlobalSearchHotkey();
+    const isOpen = useGlobalSearchStore(s => s.isOpen);
+    if (!isOpen) return null;
+    return <GlobalSearchContent />;
 };
 
 export default GlobalSearchModal;

@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Result, Button } from 'antd';
+import { formatErrorMessage } from '../utils/errorMessage';
 
 interface Props {
     children?: ReactNode;
@@ -29,8 +30,8 @@ class ErrorBoundary extends Component<Props, State> {
                 <div className="p-8 flex justify-center items-center h-screen">
                     <Result
                         status="500"
-                        title="应用程序遇到错误"
-                        subTitle={`抱歉，发生了一些意外情况: ${this.state.error?.message}`}
+                        title="页面暂时无法正常显示"
+                        subTitle={formatErrorMessage('发生意外错误', this.state.error, '请刷新页面重试')}
                         extra={<Button type="primary" onClick={() => window.location.reload()}>刷新页面</Button>}
                     />
                 </div>

@@ -8,6 +8,7 @@ import { message, Tooltip, Input } from 'antd';
 import { useShallow } from 'zustand/react/shallow';
 import { useVehicleStore } from '../../../store/vehicleStore';
 import FileManager from '../FileManager';
+import { invalidateAssetScanCache } from '../../../utils/assetManager';
 import { FACET_NONE, countFacetValues, type FacetSelection, type FacetDim } from '../../../utils/facetFilters';
 import type { FacetVocab, ResolvedFacets } from '../../../utils/assetFacets';
 
@@ -282,7 +283,7 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
                 <NavItem
                     icon={<ReloadOutlined />}
                     label="刷新资产库"
-                    onClick={() => { bumpAssetVersion(); message.success('正在刷新资产库…'); onAction?.(); }}
+                    onClick={() => { invalidateAssetScanCache(); bumpAssetVersion(); message.success('正在刷新资产库…'); onAction?.(); }}
                 />
                 <NavItem
                     icon={<AuditOutlined />}

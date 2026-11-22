@@ -74,9 +74,10 @@ export function useContextMenu() {
         };
     }, [state.visible, close]);
 
-    const onContextMenu = useCallback((items: ContextMenuItem[]) => {
+    const onContextMenu = useCallback((itemsOrFactory: ContextMenuItem[] | (() => ContextMenuItem[])) => {
         return (e: React.MouseEvent) => {
             e.preventDefault();
+            const items = typeof itemsOrFactory === 'function' ? itemsOrFactory() : itemsOrFactory;
             const x = e.clientX;
             const y = e.clientY;
             const left = Math.min(x, window.innerWidth - MENU_WIDTH);

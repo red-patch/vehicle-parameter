@@ -8,6 +8,7 @@ import {
     SettingOutlined,
 } from '@ant-design/icons';
 import { useRegulationStore } from '../../store/regulationStore';
+import { formatErrorMessage } from '../../utils/errorMessage';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { extractHints } from '../../utils/regulationIO';
 import {
@@ -59,7 +60,14 @@ const RegulationLibrary: React.FC = () => {
     const [importOpen, setImportOpen] = React.useState(false);
     const [selected, setSelected] = React.useState<RegulationRecord | null>(null);
     const [vocabOpen, setVocabOpen] = React.useState(false);
+    const [draftDomains, setDraftDomains] = React.useState<string[]>([]);
     const [newDomain, setNewDomain] = React.useState('');
+
+    const openVocabModal = () => {
+        setDraftDomains([...sidecar.vocab.domains]);
+        setNewDomain('');
+        setVocabOpen(true);
+    };
 
     // 视口钉高（设计 2026-10-23-列表页表头固定 §2）：页面不再整页滚动，
     // 表头固定、只有表体内部滚动。外壳 MainLayout 是整页滚动，高度链在 Content 处断开，
@@ -129,34 +137,38 @@ const RegulationLibrary: React.FC = () => {
         }
     };
 
-    /** 对刚登记的文件抓首页线索并补进记录（抽不到就跳过） */
+    /** 对刚登记的文件抓首页线索并补进记录（抽不到就跳过；4 并发分块加速大批量导入） */
     const enrichWithHints = async (fileNames: string[]) => {
-        if (!rootPath) return;
+        if (!rootPath || fileNames.length === 0) return;
         let changed = false;
-        for (const fileName of fileNames) {
-            const rec = useRegulationStore
-                .getState()
-                .sidecar.records.find(r => r.fileName === fileName);
-            if (!rec) continue;
-            try {
-                const { join } = await import('@tauri-apps/api/path');
-                const full = await join(rootPath, fileName);
-                const hints = await extractHints(full);
-                if (!hints) continue;
-                const next = applyHints(rec, hints);
-                if (
-                    next.publishedAt !== rec.publishedAt ||
-                    next.effectiveAt !== rec.effectiveAt ||
-                    next.status !== rec.status ||
-                    next.textLayer !== rec.textLayer ||
-                    next.replaces.join() !== rec.replaces.join()
-                ) {
-                    upsertRecord(next);
-                    changed = true;
+        const { join } = await import('@tauri-apps/api/path');
+        const CHUNK = 4;
+        for (let i = 0; i < fileNames.length; i += CHUNK) {
+            const slice = fileNames.slice(i, i + CHUNK);
+            await Promise.all(slice.map(async fileName => {
+                const rec = useRegulationStore
+                    .getState()
+                    .sidecar.records.find(r => r.fileName === fileName);
+                if (!rec) return;
+                try {
+                    const full = await join(rootPath, fileName);
+                    const hints = await extractHints(full);
+                    if (!hints) return;
+                    const next = applyHints(rec, hints);
+                    if (
+                        next.publishedAt !== rec.publishedAt ||
+                        next.effectiveAt !== rec.effectiveAt ||
+                        next.status !== rec.status ||
+                        next.textLayer !== rec.textLayer ||
+                        next.replaces.join() !== rec.replaces.join()
+                    ) {
+                        upsertRecord(next);
+                        changed = true;
+                    }
+                } catch {
+                    // 单份失败不影响其余
                 }
-            } catch {
-                // 单份失败不影响其余
-            }
+            }));
         }
         if (changed) {
             try {
@@ -165,6 +177,15 @@ const RegulationLibrary: React.FC = () => {
             } catch (e) {
                 console.error('写回首页预填失败', e);
             }
+        }
+    };
+
+    const handleSaveAll = async () => {
+        try {
+            await persistSidecar();
+            message.success('已保存法规记录');
+        } catch (e) {
+            message.error(formatErrorMessage('保存失败', e));
         }
     };
 
@@ -185,11 +206,11 @@ const RegulationLibrary: React.FC = () => {
     const handleAddDomain = () => {
         const d = newDomain.trim();
         if (!d) return;
-        if (sidecar.vocab.domains.includes(d)) {
+        if (draftDomains.includes(d)) {
             message.info('该主题域已存在');
             return;
         }
-        setVocab({ domains: [...sidecar.vocab.domains, d] });
+        setDraftDomains(prev => [...prev, d]);
         setNewDomain('');
     };
 
@@ -257,7 +278,7 @@ const RegulationLibrary: React.FC = () => {
                     <ListToolbar title="法规标准">
                         <GuideEmpty
                             title="还没有指定法规标准库目录"
-                            description="选一个放着标准 PDF 的目录即可开始。文件仍留在原处，本工具只登记元数据。"
+                            description="选择存放法规标准 PDF 的目录即可开始，原文件保留在原处不动。"
                             action={<Button onClick={() => void handlePick()}>选择法规标准库目录</Button>}
                         />
                     </ListToolbar>
@@ -297,11 +318,11 @@ const RegulationLibrary: React.FC = () => {
                                 <>
                                     {/* §5.1：primary 只给产出/终点动作；本页主任务是浏览与治理，
                                         选择目录/刷新/保存/设置都是过程动作，一律 default */}
-                                    <Tooltip title="把当前记录写回库目录下的 _regulations.json">
+                                    <Tooltip title="保存当前法规记录的修改">
                                         <Button
                                             icon={<SaveOutlined />}
                                             loading={saving}
-                                            onClick={() => void persistSidecar()}
+                                            onClick={() => void handleSaveAll()}
                                         >
                                             保存
                                         </Button>
@@ -316,7 +337,7 @@ const RegulationLibrary: React.FC = () => {
                                             ],
                                             onClick: ({ key }) => {
                                                 if (key === 'pick') void handlePick();
-                                                else setVocabOpen(true);
+                                                else openVocabModal();
                                             },
                                         }}
                                     >
@@ -361,6 +382,9 @@ const RegulationLibrary: React.FC = () => {
                                 fill
                                 records={filtered}
                                 loading={loading}
+                                hasFilters={filtersDirty}
+                                onResetFilters={resetFilters}
+                                resetPageKey={`${filters.levels.join(',')}|${filters.domains.join(',')}|${filters.statuses.join(',')}|${filters.query}`}
                                 onOpen={rec => setSelected(rec)}
                             />
                         </ListToolbar>
@@ -390,36 +414,41 @@ const RegulationLibrary: React.FC = () => {
                 onClose={() => setSelected(null)}
             />
 
-            {/* 主题域词表：种子值来自设计 §4.3，用户可增补；写入旁路文件随库同步 */}
+            {/* 主题域词表：使用局部草稿态，点「保存」才写入 store 并落盘，取消不残留脏状态 */}
             <Modal
                 open={vocabOpen}
                 title="主题域词表"
-                onCancel={() => setVocabOpen(false)}
+                onCancel={() => { if (!saving) setVocabOpen(false); }}
+                confirmLoading={saving}
                 onOk={async () => {
+                    const prevDomains = sidecar.vocab.domains;
                     try {
+                        setVocab({ domains: draftDomains });
                         await persistSidecar();
                         setVocabOpen(false);
                         message.success('已保存词表');
                     } catch (e) {
-                        message.error(e instanceof Error ? e.message : '保存失败');
+                        setVocab({ domains: prevDomains });
+                        message.error(formatErrorMessage('保存失败', e));
                     }
                 }}
                 okText="保存"
-                cancelText="关闭"
+                cancelText="取消"
+                destroyOnHidden
             >
                 <Space direction="vertical" size={10} style={{ width: '100%' }}>
                     <Text type="secondary" style={{ fontSize: 'var(--fs-aux)' }}>
-                        主题域是受控词表主题（不是受控属性——层级才是），可多值。词表跟着库走（写在库目录的旁路文件里），换机器也生效。
+                        每条法规记录可勾选多个主题域，词表随当前法规库同步。
                     </Text>
                     <Space wrap>
-                        {sidecar.vocab.domains.map(d => (
+                        {draftDomains.map(d => (
                             <Tag
                                 key={d}
                                 closable
                                 color="geekblue"
                                 onClose={e => {
                                     e.preventDefault();
-                                    setVocab({ domains: sidecar.vocab.domains.filter(x => x !== d) });
+                                    setDraftDomains(prev => prev.filter(x => x !== d));
                                 }}
                             >
                                 {d}

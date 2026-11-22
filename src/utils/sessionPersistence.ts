@@ -83,10 +83,42 @@ export const flushSessionToDisk = async (): Promise<void> => {
 
 let debounceTimer: number | null = null;
 let lastSerialized: string | null = null;
+let lastPersistedRefs: {
+    uploadedFiles: SheetData[];
+    selectedProductNames: string[];
+    confirmedProducts: string[];
+    excludedProducts: string[];
+    ignoredProductNames: string[];
+} | null = null;
 
-/** store 变更后调用：debounce 1s 后在空闲期落盘（序列化只在落盘时做一次） */
+const hasPersistedFieldsChanged = (): boolean => {
+    const s = useVehicleStore.getState();
+    if (!lastPersistedRefs) return true;
+    return (
+        !Object.is(s.uploadedFiles, lastPersistedRefs.uploadedFiles) ||
+        !Object.is(s.selectedProductNames, lastPersistedRefs.selectedProductNames) ||
+        !Object.is(s.confirmedProducts, lastPersistedRefs.confirmedProducts) ||
+        !Object.is(s.excludedProducts, lastPersistedRefs.excludedProducts) ||
+        !Object.is(s.ignoredProductNames, lastPersistedRefs.ignoredProductNames)
+    );
+};
+
+const snapshotRefs = () => {
+    const s = useVehicleStore.getState();
+    lastPersistedRefs = {
+        uploadedFiles: s.uploadedFiles,
+        selectedProductNames: s.selectedProductNames,
+        confirmedProducts: s.confirmedProducts,
+        excludedProducts: s.excludedProducts,
+        ignoredProductNames: s.ignoredProductNames,
+    };
+};
+
+/** store 变更后调用：先按引用浅比较 5 个持久化字段，无关状态变化零序列化开销；有变化时 debounce 1s 落盘 */
 export const scheduleSessionPersist = (): void => {
     if (!isTauri()) return;
+    if (!hasPersistedFieldsChanged()) return;
+    snapshotRefs();
     if (debounceTimer !== null) window.clearTimeout(debounceTimer);
     debounceTimer = window.setTimeout(() => {
         debounceTimer = null;

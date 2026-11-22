@@ -316,7 +316,7 @@ const ConfigManagerView: React.FC = () => {
             return;
         }
         if (!editingKey.trim()) {
-            message.warning('字典主键不能为空');
+            message.warning('字段名称不能为空');
             return;
         }
         try {
@@ -331,7 +331,7 @@ const ConfigManagerView: React.FC = () => {
             const enumPath = await join(assetLibraryPath, 'custom_enums.json');
             await writeTextFile(enumPath, JSON.stringify(enumDict, null, 2));
 
-            message.success('词典更新成功！已持久化并执行热重载。');
+            message.success('词表已更新');
             setEditModalVisible(false);
 
             setLoading(true);
@@ -339,7 +339,7 @@ const ConfigManagerView: React.FC = () => {
             setLoading(false);
         } catch (e) {
             console.error(e);
-            message.error('字典保存失败');
+            message.error('词表保存失败');
         }
     };
 
@@ -351,7 +351,7 @@ const ConfigManagerView: React.FC = () => {
         try {
             await saveFieldGroups(assetLibraryPath, fieldGroups, exportFormats);
 
-            message.success('字段规则更新成功！已持久化并执行热重载。');
+            message.success('字段规则已更新');
             await reloadCustomFields(assetLibraryPath);
             bumpFieldGroupsVersion();
         } catch (e) {
@@ -377,7 +377,7 @@ const ConfigManagerView: React.FC = () => {
             });
             await reloadCustomAssetTagGroups(assetLibraryPath);
             bumpAssetTagGroupsVersion();
-            message.success('标签分组规则更新成功！已持久化并立即生效。');
+            message.success('标签分组规则已更新');
         } catch (e) {
             console.error(e);
             message.error('标签分组规则保存失败');
@@ -584,8 +584,8 @@ const ConfigManagerView: React.FC = () => {
                                         items: [
                                             { key: 'copy-required', icon: <CopyOutlined />, label: '复制必填字段名' },
                                             { type: 'divider' as const },
-                                            { key: 'enums', icon: <FileTextOutlined />, label: '打开枚举字典' },
-                                            { key: 'enum-meta', icon: <FileTextOutlined />, label: '打开枚举元数据' },
+                                            { key: 'enums', icon: <FileTextOutlined />, label: '打开枚举词表文件' },
+                                            { key: 'enum-meta', icon: <FileTextOutlined />, label: '打开字段说明文件' },
                                             { key: 'active-filter', label: '激活配置' },
                                         ],
                                         onClick: ({ key }) => {
@@ -946,20 +946,21 @@ const ConfigManagerView: React.FC = () => {
             ]} />
 
             <Modal
-                title={isCreatingNewEnum ? '新增枚举字典项' : `编辑枚举: ${editingKey}`}
+                title={isCreatingNewEnum ? '新增枚举词表项' : `编辑枚举：${editingKey}`}
                 open={editModalVisible}
                 onOk={handleSaveEnum}
                 onCancel={() => setEditModalVisible(false)}
-                okText="保存并使之生效"
+                okText="保存"
+                cancelText="取消"
                 width={640}
-                destroyOnClose
+                destroyOnHidden
             >
                 <div className="flex flex-col gap-4 mt-4">
                     {isCreatingNewEnum && (
                         <div>
-                            <Text strong className="mb-1 block">新字典属性名称:</Text>
+                            <Text strong className="mb-1 block">新字段名称：</Text>
                             <Input
-                                placeholder="例如: 轮辋材质"
+                                placeholder="例如：轮辋材质"
                                 value={editingKey}
                                 onChange={e => setEditingKey(e.target.value)}
                             />
@@ -981,7 +982,7 @@ const ConfigManagerView: React.FC = () => {
                 }}
                 onCancel={() => setFieldCreateModal({ open: false, value: '' })}
                 okText="创建并加入"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input
                     autoFocus
@@ -1078,7 +1079,7 @@ const ConfigManagerView: React.FC = () => {
                 }}
                 onCancel={() => setFieldBatchModal({ open: false, value: '' })}
                 okText="导入并去重"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input.TextArea
                     rows={6}
@@ -1112,7 +1113,7 @@ const ConfigManagerView: React.FC = () => {
                 }}
                 onCancel={() => setFieldGroupModal({ open: false, mode: 'create', value: '' })}
                 okText="确认"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input
                     autoFocus

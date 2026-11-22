@@ -231,6 +231,9 @@ export const invalidateAssetScanCache = (): void => {
     scanCacheVersion += 1;
 };
 
+/** 供上层快照缓存感知扫描缓存失效版本（同步失效，避免读到旧快照） */
+export const getAssetScanCacheVersion = (): number => scanCacheVersion;
+
 /**
  * 遍历并轻量解析资产库的所有文件，获得核心元信息和概览统计
  *
@@ -795,6 +798,36 @@ export const setAssetAlias = async (
         meta[fileName] = { ...(existing || {}), alias: trimmed };
     }
     await saveAssetMeta(libraryPath, meta);
+};
+
+/**
+ * 批量设置/清除实例级显示别名：一次读盘 + 一次写盘，替代循环调用 setAssetAlias 的 N×2 次全量 IO。
+ */
+export const batchSetAssetAlias = async (
+    libraryPath: string,
+    entries: Array<{ fileName: string; alias: string | null | undefined }>,
+): Promise<void> => {
+    if (entries.length === 0) return;
+    const meta = await loadAssetMeta(libraryPath);
+    let changed = false;
+    for (const { fileName, alias } of entries) {
+        const existing = meta[fileName];
+        const trimmed = (alias ?? '').trim();
+        if (!trimmed) {
+            if (!existing || existing.alias === undefined) continue;
+            const { alias: _drop, ...rest } = existing;
+            void _drop;
+            if (Object.keys(rest).length === 0) delete meta[fileName];
+            else meta[fileName] = rest;
+            changed = true;
+        } else if (existing?.alias !== trimmed) {
+            meta[fileName] = { ...(existing || {}), alias: trimmed };
+            changed = true;
+        }
+    }
+    if (changed) {
+        await saveAssetMeta(libraryPath, meta);
+    }
 };
 
 /** 重命名资产时同步迁移治理元数据（与标签同步同款逻辑） */

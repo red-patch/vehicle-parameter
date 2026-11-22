@@ -3,6 +3,7 @@ import { Tabs, Skeleton } from 'antd';
 import { DatabaseOutlined, DiffOutlined, FormOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import AssetPoolLayout from './AssetPool/AssetPoolLayout';
 import { useViewportPaneHeight } from '../../hooks/useViewportPaneHeight';
+import { useModuleActive } from '../../hooks/useModuleActive';
 import AssetDataSynchronizer from './AssetDataSynchronizer';
 import type { RepairSourceModule } from '../../types';
 
@@ -32,12 +33,12 @@ interface ParameterWorkbenchProps {
  * 外壳 MainLayout 是 min-h-screen 整页滚动，高度链在 Content 处断开；
  * 这里把面板钉在视口内，让“筛选条/列表头固定、仅列表内部滚动”成立。
  */
-const PoolPane: React.FC<{ onGoCompare: () => void }> = React.memo(({ onGoCompare }) => {
+const PoolPane: React.FC<{ active: boolean; onGoCompare: () => void }> = React.memo(({ active, onGoCompare }) => {
     const paneRef = useRef<HTMLDivElement>(null);
     const paneHeight = useViewportPaneHeight(paneRef);
     return (
         <div ref={paneRef} className="h-full" style={paneHeight ? { height: paneHeight } : undefined}>
-            <AssetPoolLayout onGoCompare={onGoCompare} />
+            <AssetPoolLayout active={active} onGoCompare={onGoCompare} />
         </div>
     );
 });
@@ -67,8 +68,10 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
 }) => {
     const [innerActiveTab, setInnerActiveTab] = useState<WorkbenchTabKey>('pool');
     const [mountedTabs, setMountedTabs] = useState<Set<string>>(new Set(['pool'])); // 懒挂载：只渲染激活过的 tab
+    const moduleActive = useModuleActive();
 
     const activeTab = controlledActiveTab ?? innerActiveTab;
+    const isPoolActive = moduleActive && activeTab === 'pool';
     // useCallback 稳定引用：下游 items/pane 的 memo 依赖链才不会每次 render 失效
     const setActiveTab = useCallback((next: WorkbenchTabKey) => {
         onTabChange?.(next);
@@ -91,7 +94,7 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
         {
             key: 'pool',
             label: <span className="flex items-center gap-1.5"><DatabaseOutlined /> 车型资产</span>,
-            children: <PoolPane onGoCompare={handleGoCompare} />
+            children: <PoolPane active={isPoolActive} onGoCompare={handleGoCompare} />
         },
         {
             key: 'compare',
@@ -108,8 +111,8 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
             label: <span className="flex items-center gap-1.5"><SafetyCertificateOutlined /> 数据体检与修复</span>,
             children: <PurifyPane onReturnToSource={handleReturnToModule} onGoPool={handleGoPool} />
         }
-        // 注意：不依赖 activeTab——切换 tab 不应重建任何 pane 的元素树
-    ], [handleGoRepair, handleReturnToModule, handleGoCompare, handleGoPool]);
+        // 注意：只让 PoolPane 感知 isPoolActive（其余 pane memo 依赖保持稳定，不随切页重建）
+    ], [isPoolActive, handleGoRepair, handleReturnToModule, handleGoCompare, handleGoPool]);
 
     // 懒挂载：激活过的 tab 才渲染，之后保活
     React.useEffect(() => {

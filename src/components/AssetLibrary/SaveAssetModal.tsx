@@ -56,8 +56,9 @@ const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSav
     }, [visible, defaultName, defaultTags, assetLibraryPath]);
 
     const handleSave = async () => {
+        if (loading) return;
         if (!fileName.trim()) {
-            message.warning('请输入文件名');
+            message.warning('请输入资产名称');
             return;
         }
         
@@ -71,9 +72,9 @@ const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSav
             const exists = await checkAssetExists(assetLibraryPath, fileName.trim());
             if (exists) {
                 Modal.confirm({
-                    title: '覆盖警告',
-                    content: `资产库中已存在同名数据文件，是否强制覆盖更新？`,
-                    okText: '确认覆盖',
+                    title: '替换已有资产？',
+                    content: '资产库中已存在同名资产，继续将替换其内容。',
+                    okText: '确认替换',
                     cancelText: '取消',
                     okButtonProps: { danger: true },
                     onOk: async () => { await performSave(); },
@@ -110,33 +111,35 @@ const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSav
 
     return (
         <Modal
-            title="📥 保存车型至资产库"
+            title="保存车型至资产库"
             open={visible}
-            onCancel={onClose}
+            closable={!loading}
+            maskClosable={!loading}
+            keyboard={!loading}
+            onCancel={() => { if (!loading) onClose(); }}
             onOk={handleSave}
             confirmLoading={loading}
-            okText="保存并加入待分析"
+            okText="保存并加入工作集"
             cancelText="取消"
-            destroyOnClose
+            destroyOnHidden
             width={480}
         >
             <div className="py-4 space-y-5">
-                {/* 文件名 */}
+                {/* 资产名称 */}
                 <div className="flex flex-col gap-1.5">
-                    <label className="font-medium text-2 text-sm">资产文件名</label>
+                    <label className="font-medium text-2 text-sm">资产名称</label>
                     <Input 
                         ref={inputRef}
                         value={fileName} 
                         onChange={(e) => setFileName(e.target.value)} 
-                        placeholder="例如: 红旗EH7_长续航版_2026定稿"
-                        addonAfter=".json"
+                        placeholder="例如：红旗EH7_长续航版_2026定稿"
                         onPressEnter={handleSave}
                     />
                 </div>
 
                 {/* 标签选择 */}
                 <div className="flex flex-col gap-1.5">
-                    <label className="font-medium text-2 text-sm">资产标签 <span className="text-3 font-normal">(可选)</span></label>
+                    <label className="font-medium text-2 text-sm">资产标签 <span className="text-3 font-normal">（可选）</span></label>
                     <TagSelector
                         selected={selectedTags}
                         availableTags={allAvailableTags}

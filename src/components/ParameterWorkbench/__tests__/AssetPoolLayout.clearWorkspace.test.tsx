@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 /**
  * 浮动购物车「一键清空」回归（用户反馈：清理工作集要点两次）。
@@ -64,6 +64,8 @@ const keyOf = (fileName: string, productName: string) =>
     buildVehicleInstanceKey('asset', fileName, productName);
 
 describe('浮动购物车一键清空', () => {
+    afterEach(() => cleanup());
+
     beforeEach(() => {
         seed();
         vi.clearAllMocks();

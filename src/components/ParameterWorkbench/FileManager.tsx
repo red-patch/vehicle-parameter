@@ -7,9 +7,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { openWorkbookAsync, parseHandleAsync, releaseWorkbookHandle } from '../../utils/excelParserAsync';
 import type { SheetData, SheetPreview, SheetParseConfig } from '../../types';
 import ExcelPreviewDialog from './ExcelPreviewDialog';
-import AssetListDrawer from '../AssetLibrary/AssetListDrawer';
 import ImportDiffModal from '../AssetLibrary/ImportDiffModal';
 import SheetPickerModal from './SheetPickerModal';
+import { formatErrorMessage } from '../../utils/errorMessage';
 import { loadAssetTags, saveAssetTags, getAssetFilesWithInfo, loadAssetMeta, saveAssetMeta, loadAssetFile, saveAssetsBatch } from '../../utils/assetManager';
 import { compareSheets } from '../../utils/comparator';
 import { buildImportCandidate, classifyImportBatch, defaultDecisionFor } from '../../utils/assetImportDedup';
@@ -167,12 +167,19 @@ const FileManager: React.FC<FileManagerProps> = () => {
       // 组装批量项：replace → 固定文件名；save/keep-new → 基名。
       // 整批一次 IPC 交给 Rust（save_assets_batch）：唯一名解析（批内重名由已占用
       // 集合保证不互覆）+ N 个文件写盘都在线程池完成，主线程只发一次请求。
+      const paramsByProduct = new Map<string, import('../../types').VehicleParameter[]>();
+      for (const p of pendingProductData) {
+        const key = p.productName || pendingPendingFileName;
+        const list = paramsByProduct.get(key);
+        if (list) list.push(p);
+        else paramsByProduct.set(key, [p]);
+      }
       const planned = selected.map(prod => ({
         prod,
         decision: prod.decision ?? defaultDecisionFor(prod.verdict ?? 'new'),
       }));
       const items = planned.map(({ prod, decision }) => {
-        const params = pendingProductData.filter(p => (p.productName || pendingPendingFileName) === prod.name);
+        const params = paramsByProduct.get(prod.name) ?? [];
         if (decision === 'replace' && prod.matchedFiles && prod.matchedFiles.length > 0) {
           // 替换旧版内容：写入命中文件本身，文件名不变（用户显式选择）
           const targetBase = prod.matchedFiles[0].replace(/\.json$/i, '');
@@ -282,20 +289,24 @@ const FileManager: React.FC<FileManagerProps> = () => {
   const openDiff = async (prod: { name: string; customName?: string; matchedFiles?: string[] }) => {
     const matched = prod.matchedFiles?.[0];
     if (!assetLibraryPath || !matched) return;
-    const base = await loadAssetFile(assetLibraryPath, matched);
-    const params = pendingProductData.filter(p => (p.productName || pendingPendingFileName) === prod.name);
-    const target: SheetData = {
-      fileName: `${prod.customName || prod.name}.json`,
-      data: params,
-      rawHeaders: ['参数分组', '参数名称', '参数值'],
-    };
-    setDiffState({
-      open: true,
-      baseFileName: matched,
-      targetName: prod.customName || prod.name,
-      base,
-      target,
-    });
+    try {
+      const base = await loadAssetFile(assetLibraryPath, matched);
+      const params = pendingProductData.filter(p => (p.productName || pendingPendingFileName) === prod.name);
+      const target: SheetData = {
+        fileName: `${prod.customName || prod.name}.json`,
+        data: params,
+        rawHeaders: ['参数分组', '参数名称', '参数值'],
+      };
+      setDiffState({
+        open: true,
+        baseFileName: matched,
+        targetName: prod.customName || prod.name,
+        base,
+        target,
+      });
+    } catch (e) {
+      message.error(formatErrorMessage('读取对比资产失败', e));
+    }
   };
   const [pendingProductData, setPendingProductData] = useState<import('../../types').VehicleParameter[]>([]);
   const [pendingPendingFileName, setPendingPendingFileName] = useState('');
@@ -312,7 +323,6 @@ const FileManager: React.FC<FileManagerProps> = () => {
       }).catch(() => {});
     }
   }, [confirmModalVisible, assetLibraryPath]);
-  const [assetDrawerVisible, setAssetDrawerVisible] = useState(false);
 
   // 三分类统计（统计条点击即筛选）
   const verdictCounts = useMemo(() => ({
@@ -342,29 +352,42 @@ const FileManager: React.FC<FileManagerProps> = () => {
     if (targets.length === 0) return;
     let cancelled = false;
     (async () => {
-      const results = await Promise.all(targets.map(async p => {
-        try {
-          if (!p.matchedFiles?.length) return null;
-          const base = await loadAssetFile(assetLibraryPath, p.matchedFiles[0]);
-          if (!base) return null;
-          const params = pendingProductData.filter(x => (x.productName || pendingPendingFileName) === p.name);
-          const targetSheet: SheetData = {
-            fileName: `${p.customName || p.name}.json`,
-            data: params,
-            rawHeaders: ['参数分组', '参数名称', '参数值'],
-          };
-          const diff = compareSheets(base, targetSheet, 'content');
-          const substantive = diff.modified.length
-            + diff.removed.length
-            + diff.added.filter(a => String(a.value ?? '').trim() !== '').length;
-          return substantive === 0 ? p.name : null;
-        } catch {
-          return null;
-        }
-      }));
-      if (cancelled) return;
-      const identicalNames = new Set(results.filter(Boolean));
-      if (identicalNames.size === 0) return;
+      // 一次 O(V×P) 建索引 + 分块并发（每次 8 个），避免 500×250k 二次过滤和无界并发卡死主线程
+      const paramsByProduct = new Map<string, import('../../types').VehicleParameter[]>();
+      for (const x of pendingProductData) {
+        const key = x.productName || pendingPendingFileName;
+        const list = paramsByProduct.get(key);
+        if (list) list.push(x);
+        else paramsByProduct.set(key, [x]);
+      }
+      const identicalNames = new Set<string>();
+      const CHUNK = 8;
+      for (let i = 0; i < targets.length; i += CHUNK) {
+        if (cancelled) return;
+        const slice = targets.slice(i, i + CHUNK);
+        const batchResults = await Promise.all(slice.map(async p => {
+          try {
+            if (!p.matchedFiles?.length) return null;
+            const base = await loadAssetFile(assetLibraryPath, p.matchedFiles[0]);
+            if (!base) return null;
+            const params = paramsByProduct.get(p.name) ?? [];
+            const targetSheet: SheetData = {
+              fileName: `${p.customName || p.name}.json`,
+              data: params,
+              rawHeaders: ['参数分组', '参数名称', '参数值'],
+            };
+            const diff = compareSheets(base, targetSheet, 'content');
+            const substantive = diff.modified.length
+              + diff.removed.length
+              + diff.added.filter(a => String(a.value ?? '').trim() !== '').length;
+            return substantive === 0 ? p.name : null;
+          } catch {
+            return null;
+          }
+        }));
+        batchResults.forEach(name => { if (name) identicalNames.add(name); });
+      }
+      if (cancelled || identicalNames.size === 0) return;
       setPendingProducts(prev => prev.map(p => (
         identicalNames.has(p.name) && p.verdict === 'updated' && p.decision === 'keep-new'
           ? { ...p, identical: true, decision: 'skip', reason: '内容与现有资产一致（仅空模板字段差异），已自动改为跳过' }
@@ -417,7 +440,10 @@ const FileManager: React.FC<FileManagerProps> = () => {
           open={confirmModalVisible}
           title="确认导入车型"
           width={980}
-          onCancel={handleConfirmModalCancel}
+          closable={!importSaving.active}
+          maskClosable={!importSaving.active}
+          keyboard={!importSaving.active}
+          onCancel={() => { if (!importSaving.active) handleConfirmModalCancel(); }}
           footer={[
             <Button key="cancel" disabled={importSaving.active}
               onClick={handleConfirmModalCancel}>取消</Button>,
@@ -607,12 +633,11 @@ const FileManager: React.FC<FileManagerProps> = () => {
             ]}
           />
           <div className="mt-2 text-aux text-3">
-            仅保存至资产库，不自动加入待分析工作区（需要分析时在资产面板筛选后「⚡新增到工作区」）；处理方式为「跳过」的不会保存。
+            仅保存至资产库，不自动加入工作集（可在车型资产中筛选后加入工作集）；处理方式为「跳过」的不会保存。
           </div>
         </Modal>
       )}
 
-      <AssetListDrawer visible={assetDrawerVisible} onClose={() => setAssetDrawerVisible(false)} />
       <ImportDiffModal
         open={diffState.open}
         baseFileName={diffState.baseFileName}
