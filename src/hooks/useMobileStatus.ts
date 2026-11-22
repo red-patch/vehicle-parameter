@@ -13,6 +13,7 @@ export interface MobileDeviceInfo {
 export interface RelayStatus {
     configured: boolean;
     enabled: boolean;
+    hasRegisterKey?: boolean;
     url: string | null;
     publicUrl: string | null;
     /** idle / connecting / connected / error / disabled */

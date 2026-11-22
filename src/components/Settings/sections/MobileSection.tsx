@@ -59,6 +59,7 @@ const MobileSection: React.FC = () => {
     const [remainingSec, setRemainingSec] = useState(0);
 
     const [relayDraft, setRelayDraft] = useState('');
+    const [relayKeyDraft, setRelayKeyDraft] = useState('');
     const [relayBusy, setRelayBusy] = useState(false);
     const [urlDraft, setUrlDraft] = useState('');
     const [portDraft, setPortDraft] = useState<number>(17890);
@@ -174,8 +175,15 @@ const MobileSection: React.FC = () => {
             if (!status?.running) {
                 await invoke<number>('start_mobile_server', { libraryPath: assetLibraryPath });
             }
-            await invoke('set_mobile_relay', { url, libraryPath: assetLibraryPath });
-            message.success('已保存中继地址，正在建立出站连接');
+            // 注册密钥留空时传 null（保持已保存密钥不变，换 quick tunnel 域名免重填）
+            const trimmedKey = relayKeyDraft.trim();
+            await invoke('set_mobile_relay', {
+                url,
+                registerKey: trimmedKey ? trimmedKey : null,
+                libraryPath: assetLibraryPath,
+            });
+            setRelayKeyDraft('');
+            message.success('已保存中继配置，正在建立出站连接');
             await refresh();
         } catch (e) {
             message.error(formatErrorMessage('连接中继失败', e));
@@ -188,7 +196,11 @@ const MobileSection: React.FC = () => {
         setRelayBusy(true);
         try {
             const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('set_mobile_relay', { url: null, libraryPath: assetLibraryPath ?? null });
+            await invoke('set_mobile_relay', {
+                url: null,
+                registerKey: null,
+                libraryPath: assetLibraryPath ?? null,
+            });
             message.success('已断开自建中继');
             await refresh();
         } catch (e) {
@@ -395,6 +407,24 @@ const MobileSection: React.FC = () => {
                     )}
                 </Space.Compact>
 
+                {!status?.relay.enabled && (
+                    <Input.Password
+                        placeholder={
+                            status?.relay.hasRegisterKey
+                                ? '已保存注册密钥（留空沿用原密钥，填写新值将覆盖）'
+                                : '注册密钥（可选，中继启用注册鉴权时填写）'
+                        }
+                        value={relayKeyDraft}
+                        onChange={(e) => setRelayKeyDraft(e.target.value)}
+                    />
+                )}
+
+                {status?.relay.hasRegisterKey && status.relay.enabled && (
+                    <Text type="secondary" className="block text-caption">
+                        已启用注册密钥鉴权（断开换域名时自动沿用，无需重复粘贴）
+                    </Text>
+                )}
+
                 {status?.relay.enabled && status.relay.message && (
                     <Text type="secondary" className="block text-caption">
                         {status.relay.message}
@@ -405,8 +435,11 @@ const MobileSection: React.FC = () => {
                     <div className="rounded-md border border-default surface-inset px-3 py-2 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                             <div className="text-caption text-3">手机访问地址</div>
-                            <Text copyable={{ text: status.publicUrl }} className="text-aux break-all">
-                                {status.publicUrl}
+                            <Text
+                                copyable={{ text: `${status.publicUrl}/` }}
+                                className="text-aux break-all"
+                            >
+                                {status.publicUrl}/
                             </Text>
                         </div>
                         <Button size="small" danger type="text" onClick={rotateRelayToken}>

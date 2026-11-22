@@ -39,6 +39,7 @@ const mockStatus = {
     relay: {
         configured: true,
         enabled: true,
+        hasRegisterKey: true,
         url: 'https://relay.example.com',
         publicUrl: 'https://relay.example.com/c/tok123',
         state: 'connected',
@@ -78,6 +79,7 @@ describe('MobileSection（手机查看 2.0 设置页）', () => {
             expect(screen.getByText(/127\.0\.0\.1:17890/)).toBeInTheDocument();
         });
         expect(screen.getByText('已连接')).toBeInTheDocument();
+        expect(screen.getByText(/已启用注册密钥鉴权/)).toBeInTheDocument();
         expect(screen.getByText('Ethan 的 iPhone')).toBeInTheDocument();
         expect(listenMock).toHaveBeenCalledWith('mobile-status-changed', expect.any(Function));
 

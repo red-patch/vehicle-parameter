@@ -47,6 +47,9 @@ struct RelayConfig {
     url: String,
     /// 路由令牌：只把 sha256 发给中继，手机从二维码里拿到原值
     token: String,
+    /// 可选：自建中继启用 `RELAY_REGISTRATION_KEY` / `RELAY_TOKEN_SECRET` 时的注册密钥
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    register_key: Option<String>,
     #[serde(default)]
     enabled: bool,
 }
@@ -57,6 +60,8 @@ struct RelayConfig {
 pub struct RelayStatus {
     pub configured: bool,
     pub enabled: bool,
+    /// 是否已保存注册密钥（绝不回显明文密钥）
+    pub has_register_key: bool,
     pub url: Option<String>,
     /// 中继对外地址（`{url}/c/{token}`），启用后替代手填的公网地址
     pub public_url: Option<String>,
@@ -165,6 +170,7 @@ pub fn status() -> RelayStatus {
         Some(c) => RelayStatus {
             configured: true,
             enabled: c.enabled,
+            has_register_key: c.register_key.as_deref().map(|s| !s.is_empty()).unwrap_or(false),
             public_url: c.enabled.then(|| public_url_of(&c)),
             url: Some(c.url),
             state: if c.enabled { state } else { "disabled".to_string() },
@@ -173,6 +179,7 @@ pub fn status() -> RelayStatus {
         None => RelayStatus {
             configured: false,
             enabled: false,
+            has_register_key: false,
             url: None,
             public_url: None,
             state: "idle".to_string(),
@@ -220,8 +227,12 @@ pub fn load_and_start(dir: &Path, port: u16) {
 
 fn start_agent(cfg: &RelayConfig, port: u16) {
     stop_agent();
-    let (base, token) = (cfg.url.clone(), cfg.token.clone());
-    let handle = tokio::spawn(async move { agent_loop(base, token, port).await });
+    let (base, token, register_key) = (
+        cfg.url.clone(),
+        cfg.token.clone(),
+        cfg.register_key.clone(),
+    );
+    let handle = tokio::spawn(async move { agent_loop(base, token, register_key, port).await });
     if let Ok(mut t) = runtime().task.lock() {
         *t = Some(handle);
     }
@@ -251,8 +262,16 @@ fn resolve_dir(hint: Option<String>) -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "请先在「路径与位置」设置资产库目录".to_string())
 }
 
-/// 保存并（启用时）连接中继；`None` = 断开并停用（保留令牌，重新启用无需重配对）
-pub fn apply(url: Option<String>, library_path: Option<String>) -> Result<RelayStatus, String> {
+/// 保存并（启用时）连接中继；`url = None` 表示断开并停用（保留令牌与注册密钥，重连免重配）。
+/// `register_key`：
+/// - `None`：保持已存密钥不变（便于 quick tunnel 换域名时免重填密钥）
+/// - `Some("")`：清除已存密钥
+/// - `Some(non_empty)`：保存并立即用于注册鉴权
+pub fn apply(
+    url: Option<String>,
+    register_key: Option<String>,
+    library_path: Option<String>,
+) -> Result<RelayStatus, String> {
     let dir = resolve_dir(library_path)?;
     let rt = runtime();
 
@@ -267,10 +286,19 @@ pub fn apply(url: Option<String>, library_path: Option<String>) -> Result<RelayS
                 .unwrap_or_else(|| RelayConfig {
                     url: url.clone(),
                     token: String::new(),
+                    register_key: None,
                     enabled: true,
                 });
             if cfg.token.is_empty() {
                 cfg.token = new_token()?;
+            }
+            if let Some(raw_key) = register_key {
+                let trimmed = raw_key.trim();
+                cfg.register_key = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                };
             }
             cfg.url = url;
             cfg.enabled = true;
@@ -328,9 +356,10 @@ pub fn regenerate_token(library_path: Option<String>) -> Result<RelayStatus, Str
 #[tauri::command]
 pub async fn set_mobile_relay(
     url: Option<String>,
+    register_key: Option<String>,
     library_path: Option<String>,
 ) -> Result<RelayStatus, String> {
-    apply(url, library_path)
+    apply(url, register_key, library_path)
 }
 
 #[tauri::command]
@@ -366,13 +395,13 @@ impl AgentError {
     }
 }
 
-async fn agent_loop(base: String, token: String, port: u16) {
+async fn agent_loop(base: String, token: String, register_key: Option<String>, port: u16) {
     let client = build_client();
     let mut backoff = 1u64;
     loop {
         set_state("connecting", None);
         let started = Instant::now();
-        match run_once(&base, &token, port, &client).await {
+        match run_once(&base, &token, register_key.as_deref(), port, &client).await {
             Ok(()) => set_state("error", Some("中继连接已断开".to_string())),
             Err(e) => {
                 set_state("error", Some(e.message));
@@ -390,12 +419,21 @@ async fn agent_loop(base: String, token: String, port: u16) {
     }
 }
 
+fn ensure_tls_provider() {
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 async fn run_once(
     base: &str,
     token: &str,
+    register_key: Option<&str>,
     port: u16,
     client: &HttpClient,
 ) -> Result<(), AgentError> {
+    ensure_tls_provider();
     let hash = hex_sha256(token);
     let url = format!("{}/agent?th={}", base.replacen("http", "ws", 1), hash);
     let (ws, _) = connect_async(&url)
@@ -412,16 +450,16 @@ async fn run_once(
         }
     });
 
-    send_frame(
-        &tx,
-        json!({
-            "t": "register",
-            "tokenHash": hash,
-            "name": "vpw-desktop",
-            "ver": env!("CARGO_PKG_VERSION"),
-        }),
-    )
-    .await;
+    let mut reg_frame = json!({
+        "t": "register",
+        "tokenHash": hash,
+        "name": "vpw-desktop",
+        "ver": env!("CARGO_PKG_VERSION"),
+    });
+    if let Some(key) = register_key.map(str::trim).filter(|k| !k.is_empty()) {
+        reg_frame["key"] = json!(key);
+    }
+    send_frame(&tx, reg_frame).await;
 
     let cancels: Arc<Mutex<HashMap<String, AbortHandle>>> = Arc::new(Mutex::new(HashMap::new()));
     let mut outcome: Result<(), AgentError> = Ok(());
@@ -658,6 +696,7 @@ mod tests {
         let cfg = RelayConfig {
             url: "https://relay.example.com".to_string(),
             token: "abcDEF_-123".to_string(),
+            register_key: None,
             enabled: true,
         };
         assert_eq!(
@@ -685,6 +724,7 @@ mod tests {
         status: u16,
         headers: serde_json::Map<String, Value>,
         body: String,
+        register_key: Option<String>,
     }
 
     /// 假中继：等 agent 注册后发一条 `hreq`，把回的帧收成一次响应
@@ -703,6 +743,7 @@ mod tests {
                 serde_json::from_str(first.to_text().expect("文本帧")).expect("register 是 JSON");
             assert_eq!(register["t"], "register");
             assert_eq!(register["tokenHash"].as_str().map(str::len), Some(64));
+            let register_key = register["key"].as_str().map(str::to_string);
 
             ws.send(Message::Text(json!({ "t": "registered" }).to_string().into()))
                 .await
@@ -739,7 +780,7 @@ mod tests {
                     _ => {}
                 }
             }
-            Probe { status, headers, body }
+            Probe { status, headers, body, register_key }
         });
 
         (format!("http://127.0.0.1:{relay_port}"), relay)
@@ -749,7 +790,7 @@ mod tests {
         let (base, relay) = start_fake_relay(path).await;
         let client = build_client();
         let agent = tokio::spawn(async move {
-            let _ = run_once(&base, "test-token", backend_port, &client).await;
+            let _ = run_once(&base, "test-token", None, backend_port, &client).await;
         });
         let probe = tokio::time::timeout(Duration::from_secs(10), relay)
             .await
@@ -808,7 +849,7 @@ mod tests {
         );
     }
 
-    /// 启用中继这条链路：落盘配置、派生公网地址、agent 真的连上并转发。
+    /// 启用中继这条链路：落盘配置、派生公网地址、传递注册密钥，agent 真的连上并转发。
     #[tokio::test]
     async fn apply_persists_and_derives_public_url() {
         let dir = tmp_dir("apply");
@@ -817,9 +858,11 @@ mod tests {
         crate::mobile::remember_library_path(&dir);
 
         let (base, relay) = start_fake_relay("/api/health").await;
-        let status = apply(Some(base.clone()), None).expect("应能启用中继");
+        let status = apply(Some(base.clone()), Some("secret-key-42".to_string()), None)
+            .expect("应能启用中继");
 
         assert!(status.enabled);
+        assert!(status.has_register_key, "状态应标记已存注册密钥");
         let public = status.public_url.clone().expect("应派生公网地址");
         assert!(public.starts_with(&format!("{base}/c/")), "实际 {public}");
         assert!(dir.join(RELAY_FILE).exists(), "配置应落盘");
@@ -829,6 +872,11 @@ mod tests {
             .expect("中继侧应超时前完成")
             .expect("中继任务不应 panic");
         assert_eq!(probe.status, 200, "agent 应已连上并转发");
+        assert_eq!(
+            probe.register_key.as_deref(),
+            Some("secret-key-42"),
+            "register 帧必须携带注册密钥"
+        );
 
         stop_agent();
         let _ = std::fs::remove_dir_all(&dir);
@@ -841,13 +889,169 @@ mod tests {
         let cfg = RelayConfig {
             url: "https://relay.example.com".to_string(),
             token: "tok".to_string(),
+            register_key: Some("reg-key".to_string()),
             enabled: true,
         };
         save(&dir, &cfg).unwrap();
         let back = load(&dir).expect("应能读回");
         assert_eq!(back.url, cfg.url);
         assert_eq!(back.token, cfg.token);
+        assert_eq!(back.register_key.as_deref(), Some("reg-key"));
         assert!(back.enabled);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 真实中继端到端冒烟测试（需要环境变量 `VPW_E2E_RELAY_URL` 与可选 `VPW_E2E_RELAY_KEY`）。
+    /// 运行方式：
+    /// `VPW_E2E_RELAY_URL=https://... VPW_E2E_RELAY_KEY=... cargo test -- --ignored --nocapture live_relay_end_to_end_smoke`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore]
+    async fn live_relay_end_to_end_smoke() {
+        let Ok(relay_url) = std::env::var("VPW_E2E_RELAY_URL") else {
+            eprintln!("跳过：未设置 VPW_E2E_RELAY_URL");
+            return;
+        };
+        let relay_key = std::env::var("VPW_E2E_RELAY_KEY").ok();
+        let dir = tmp_dir("live-e2e");
+
+        // 写一条示例资产用于公网端到端校验
+        let asset_doc = json!({
+            "version": "1.0",
+            "productName": "E2E 验证车型 X1",
+            "createdAt": "2026-11-22T00:00:00.000Z",
+            "updatedAt": "2026-11-22T09:00:00.000Z",
+            "parameters": [
+                {"id": "1", "group": "基本", "name": "车辆型号", "value": "VPW-E2E-01"},
+                {"id": "2", "group": "三电", "name": "动力电池包电量（kWh）", "value": "100.07"}
+            ]
+        });
+        std::fs::write(dir.join("e2e_car.json"), asset_doc.to_string()).unwrap();
+
+        let port = crate::mobile::start_mobile_server(dir.to_string_lossy().to_string())
+            .await
+            .expect("启动本机只读服务");
+        eprintln!("[E2E] 本机只读服务已启动: 127.0.0.1:{port}");
+
+        let st = apply(Some(relay_url), relay_key, Some(dir.to_string_lossy().to_string()))
+            .expect("应用自建中继配置");
+        let public_url = st.public_url.expect("应生成公网访问地址");
+        eprintln!("[E2E] 派生公网地址已生成（长度 {}）", public_url.len());
+
+        // 等待 agent 注册成功（最多 20 秒）
+        let mut connected = false;
+        for _ in 0..40 {
+            let cur = status();
+            if cur.state == "connected" {
+                connected = true;
+                break;
+            }
+            if cur.state == "error" {
+                eprintln!("[E2E] 中继状态 error: {:?}", cur.message);
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        assert!(connected, "agent 应成功注册到真实中继，当前状态: {:?}", status().message);
+        eprintln!("[E2E] ✅ WSS 出站注册成功 (state=connected)");
+
+        // 生成一次性配对码
+        let pair_info = crate::mobile::create_mobile_pairing_code()
+            .await
+            .expect("生成配对码");
+
+        // 用系统 curl 走真实公网 HTTPS 验证完整闭环（含 Cookie、gzip、只读 405）
+        let cookie_jar = dir.join("cookies.txt");
+
+        let run_curl = |args: &[&str]| -> (u16, String) {
+            let out = std::process::Command::new("curl")
+                .args(args)
+                .output()
+                .expect("执行 curl");
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            let (body, code_str) = text.rsplit_once('\n').unwrap_or((&text, "0"));
+            let code = code_str.trim().parse::<u16>().unwrap_or(0);
+            (code, body.to_string())
+        };
+
+        // 1. 首页 HTML 外壳
+        let (c_home, b_home) = run_curl(&[
+            "-sS", "--max-time", "15", "-w", "\n%{http_code}",
+            &format!("{public_url}/"),
+        ]);
+        eprintln!("[E2E] GET / -> {c_home} (len={})", b_home.len());
+        assert_eq!(c_home, 200, "首页应 200，响应: {b_home}");
+        assert!(b_home.contains("手机查看"), "应为内嵌移动端 HTML 外壳");
+        assert!(!b_home.contains("VPW-E2E-01"), "静态外壳绝不得泄露业务参数");
+
+        // 2. 健康检查
+        let (c_health, b_health) = run_curl(&[
+            "-sS", "--max-time", "15", "-w", "\n%{http_code}",
+            &format!("{public_url}/api/health"),
+        ]);
+        eprintln!("[E2E] GET /api/health -> {c_health} {b_health}");
+        assert_eq!(c_health, 200);
+        assert!(b_health.contains("\"hasMobileUi\":true"));
+
+        // 3. 未认证拦截 401
+        let (c_unauth, _) = run_curl(&[
+            "-sS", "--max-time", "15", "-w", "\n%{http_code}",
+            &format!("{public_url}/api/assets"),
+        ]);
+        eprintln!("[E2E] GET /api/assets (unauth) -> {c_unauth}");
+        assert_eq!(c_unauth, 401, "未配对访问资产列表必须 401");
+
+        // 4. 配对换 Cookie（并检查 Set-Cookie 的 Path 收窄）
+        let pair_body = json!({"code": pair_info.code, "name": "E2E 实测手机"}).to_string();
+        let (c_pair, b_pair) = run_curl(&[
+            "-sS", "--max-time", "15", "-D", "-",
+            "-c", cookie_jar.to_str().unwrap(),
+            "-X", "POST",
+            "-H", "Content-Type: application/json",
+            "-d", &pair_body,
+            "-w", "\n%{http_code}",
+            &format!("{public_url}/api/pair"),
+        ]);
+        eprintln!("[E2E] POST /api/pair -> {c_pair}");
+        assert_eq!(c_pair, 200, "公网配对必须 200，实际: {b_pair}");
+        assert!(b_pair.to_ascii_lowercase().contains("httponly"), "Cookie 必须带 HttpOnly");
+        assert!(b_pair.contains("Path=/c/"), "经中继配对 Cookie Path 必须收窄到 /c/<token>");
+
+        // 5. 带 Cookie + gzip 拉取资产列表
+        let (c_assets, b_assets) = run_curl(&[
+            "-sS", "--max-time", "15", "--compressed",
+            "-b", cookie_jar.to_str().unwrap(),
+            "-w", "\n%{http_code}",
+            &format!("{public_url}/api/assets"),
+        ]);
+        eprintln!("[E2E] GET /api/assets (authed+gzip) -> {c_assets} (len={})", b_assets.len());
+        assert_eq!(c_assets, 200);
+        assert!(b_assets.contains("E2E 验证车型 X1"), "应返回真实资产列表");
+
+        // 6. 带 Cookie 拉取单资产详情
+        let (c_detail, b_detail) = run_curl(&[
+            "-sS", "--max-time", "15", "--compressed",
+            "-b", cookie_jar.to_str().unwrap(),
+            "-w", "\n%{http_code}",
+            &format!("{public_url}/api/assets/e2e_car.json"),
+        ]);
+        eprintln!("[E2E] GET /api/assets/e2e_car.json -> {c_detail}");
+        assert_eq!(c_detail, 200);
+        assert!(b_detail.contains("VPW-E2E-01"));
+
+        // 7. 带 Cookie 尝试写操作 → 必须 405
+        let (c_write, _) = run_curl(&[
+            "-sS", "--max-time", "15",
+            "-b", cookie_jar.to_str().unwrap(),
+            "-X", "POST",
+            "-H", "Content-Type: application/json",
+            "-d", "{}",
+            "-w", "\n%{http_code}",
+            &format!("{public_url}/api/assets"),
+        ]);
+        eprintln!("[E2E] POST /api/assets (authed write) -> {c_write}");
+        assert_eq!(c_write, 405, "公网写请求必须 405 只读拦截");
+
+        stop_agent();
+        let _ = std::fs::remove_dir_all(&dir);
+        eprintln!("[E2E] ✅ 全部 7 项公网端到端闭环验证通过！");
     }
 }
