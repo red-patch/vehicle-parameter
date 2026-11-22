@@ -384,6 +384,16 @@ describe('文案与框架卫生护栏（R17–R20）', () => {
                 exemptFile: 'AnnouncementQuery/AnnouncementQuery.tsx',
                 fix: '应用内提示统一使用 Antd message / Modal，禁止原生 alert()',
             },
+            {
+                id: 'R21',
+                re: /\b(?:bg|text|border|ring)-primary-(?:50|100|200|300|400|500|600|700|800|900)\b/g,
+                fix: '历史默认蓝 primary-* 已退役，请改用曜蓝语义 token（brand / bg-brand-fill / bg-brand-weak）',
+            },
+            {
+                id: 'R22',
+                re: /\bz-\[(?:999\d*|[2-9]\d{3,})\]|zIndex:\s*(?:999\d*|[2-9]\d{3,})\b/g,
+                fix: '禁止野生超高 z-index 魔法数，请使用 index.css 定义的 --z-* 层级 token',
+            },
         ];
 
         const offenders: string[] = [];

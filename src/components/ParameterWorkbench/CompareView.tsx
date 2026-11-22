@@ -12,6 +12,8 @@ import DiffLegend from '../common/DiffLegend';
 import DataTable from '../common/DataTable';
 import ReportExportDropdown from '../common/ReportExportDropdown';
 import ListToolbar from '../common/ListToolbar';
+import CollapsibleContextBar from '../common/CollapsibleContextBar';
+import GuideEmpty from '../common/GuideEmpty';
 import SearchInput from '../common/SearchInput';
 import { FilterItem } from '../common/ListToolbar';
 import StatusDot from '../common/StatusDot';
@@ -409,23 +411,36 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         }
     };
 
+    const compareSummary = useMemo(() => {
+        if (localSelection.length === 0) return '尚未选择对比车型';
+        const preview = localSelection
+            .slice(0, 3)
+            .map((key) => selectionDisplayLabels.get(key)?.shortLabel || getVehicleProductName(key))
+            .join('、');
+        return localSelection.length > 3
+            ? `${preview} 等 ${localSelection.length} 款`
+            : preview;
+    }, [localSelection, selectionDisplayLabels]);
+
     return (
-        <div className="flex flex-col gap-3 h-full">
+        <div className="flex flex-col gap-3 h-full min-h-0">
             {selectedProductNames.length === 0 && (
                 <SelectVehiclesHint onGoPool={onGoPool} />
             )}
-            
-            {/* Selection Area - Unified UI */}
-            {/* 选择区与结果区同一种面板外壳（列表区设计语言 §4）：标题 14/600 无图标、
-                计数是标题后的三级文字——此前这里是 15px 粗体 + 图标 + 蓝色「已选 N 款」Tag。
-                导出入口唯一保留在结果工具条（§5.1 同动作一屏一次）。 */}
-            <ListToolbar title="对比车型" count={localSelection.length}>
+
+            {/* 上下文选车区：跨页统一可折叠，收起后释放 40% 表格可视高度 */}
+            <CollapsibleContextBar
+                storageKey="compare"
+                title="对比车型"
+                count={localSelection.length}
+                summary={compareSummary}
+            >
                 <ProductSourceSelector
                     value={localSelection}
                     onChange={names => setLocalSelection(Array.isArray(names) ? names : names ? [names] : [])}
                     placeholder="从已选车型中选择进行对比…"
                 />
-            </ListToolbar>
+            </CollapsibleContextBar>
 
             {/* Results Area
                maxHeight + isolation：结果表在自己的卡片内滚动，不让整页滚动。
@@ -532,14 +547,26 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                             />
                         )}
                         <div ref={tableWrapRef} className="flex-1 min-h-0">
-                            <DataTable
-                                dataSource={filteredData}
-                                columns={columns}
-                                rowKey="key"
-                                rowClassName={(record: CompareRow) => record.hasDiff ? 'diff-row' : ''}
-                                scrollY={tableBodyHeight}
-                                resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${mergeByFieldName}|${deferredSearchText}`}
-                            />
+                            {filteredData.length === 0 && filtersActive ? (
+                                <GuideEmpty
+                                    title="没有匹配的对比参数"
+                                    description="试试调整搜索词或清除筛选条件"
+                                    action={
+                                        <Button onClick={() => { setDiffFilter('all'); setRequiredBaselineGroupId(null); setSearchText(''); }}>
+                                            清除筛选
+                                        </Button>
+                                    }
+                                />
+                            ) : (
+                                <DataTable
+                                    dataSource={filteredData}
+                                    columns={columns}
+                                    rowKey="key"
+                                    rowClassName={(record: CompareRow) => record.hasDiff ? 'diff-row' : ''}
+                                    scrollY={tableBodyHeight}
+                                    resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${mergeByFieldName}|${deferredSearchText}`}
+                                />
+                            )}
                         </div>
                     </>
                 ) : pendingSelectionCount > 0 ? (

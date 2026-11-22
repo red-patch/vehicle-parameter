@@ -256,8 +256,8 @@ const RegulationLibrary: React.FC = () => {
     return (
         <div
             ref={paneRef}
-            className="p-4 flex flex-col"
-            style={paneHeight ? { height: paneHeight } : { height: '100%' }}
+            className="h-full min-h-0 flex flex-col"
+            style={paneHeight ? { height: paneHeight } : undefined}
         >
             {/* 纵向 flex 链：告警条按内容高、列表外壳吃掉剩余高度（fill 的前提） */}
             <div className="flex flex-col gap-3 flex-1 min-h-0">

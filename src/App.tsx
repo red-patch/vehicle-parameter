@@ -50,10 +50,10 @@ const MemoConfigManager = React.memo(() => <ConfigManagerView />);
 const MemoVehicleDesigner = React.memo(({ active }: { active: boolean }) => <VehicleDesigner active={active} />);
 
 /**
- * 页面外边距：工作台与法规标准的根容器自带 p-4，这里给其余顶层页补齐同一档，
- * 让 8 个页面的内容区与窗口边缘距离一致（此前 5 页 32px、3 页 16px）。
+ * 页面外边距已统一收口至 MainLayout `<main>` 的单层 `12px`（--shell-gutter），
+ * 各顶层页容器只需 `h-full min-h-0 flex flex-col` 透传视口高度链，不再重复叠加 `p-4`。
  */
-const PAGE_GUTTER = 'p-4';
+const PAGE_PANE_CLASS = 'vp-fade-in h-full min-h-0 flex flex-col';
 
 const App: React.FC = () => {
   const { baseFile, targetFile, setDiffResult, compareMode, pendingGlobalSearch } = useVehicleStore(useShallow(state => ({
@@ -145,7 +145,7 @@ const App: React.FC = () => {
               按视口/容器取高度的 hook 据此在切页时重量。 */}
           <React.Suspense fallback={<Skeleton active />}>
             <ModuleActiveContext.Provider value={WORKBENCH_TABS.includes(activeTab as WorkbenchTab)}>
-              <div className="vp-fade-in" style={{ display: WORKBENCH_TABS.includes(activeTab as WorkbenchTab) ? undefined : 'none' }}>
+              <div className={PAGE_PANE_CLASS} style={{ display: WORKBENCH_TABS.includes(activeTab as WorkbenchTab) ? undefined : 'none' }}>
                 <MemoWorkbench activeTab={workbenchTab} onTabChange={handleTabChange} />
               </div>
             </ModuleActiveContext.Provider>
@@ -154,7 +154,7 @@ const App: React.FC = () => {
           {/* Legacy Tabs (Hidden from Menu but logic kept for safety) */}
           {mountedTopTabs.has('diff') && (
             <React.Suspense fallback={<Skeleton active />}>
-              <div className="vp-fade-in" style={{ display: activeTab === 'diff' ? undefined : 'none' }}>
+              <div className={`${PAGE_PANE_CLASS} overflow-y-auto`} style={{ display: activeTab === 'diff' ? undefined : 'none' }}>
                 <LegacyDiffPanel />
               </div>
             </React.Suspense>
@@ -163,7 +163,7 @@ const App: React.FC = () => {
           {mountedTopTabs.has('announcement') && (
             <React.Suspense fallback={<Skeleton active />}>
               <ModuleActiveContext.Provider value={activeTab === 'announcement'}>
-                <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'announcement' ? undefined : 'none' }}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'announcement' ? undefined : 'none' }}>
                   <MemoAnnouncement onOpenWorkbench={handleOpenWorkbench} />
                 </div>
               </ModuleActiveContext.Provider>
@@ -173,7 +173,7 @@ const App: React.FC = () => {
           {mountedTopTabs.has('regulation') && (
             <React.Suspense fallback={<Skeleton active />}>
               <ModuleActiveContext.Provider value={activeTab === 'regulation'}>
-                <div className="vp-fade-in" style={{ display: activeTab === 'regulation' ? undefined : 'none' }}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'regulation' ? undefined : 'none' }}>
                   <MemoRegulationLibrary />
                 </div>
               </ModuleActiveContext.Provider>
@@ -182,7 +182,7 @@ const App: React.FC = () => {
 
           {mountedTopTabs.has('dict') && (
             <React.Suspense fallback={<Skeleton active />}>
-              <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'dict' ? undefined : 'none' }}>
+              <div className={`${PAGE_PANE_CLASS} overflow-y-auto`} style={{ display: activeTab === 'dict' ? undefined : 'none' }}>
                 <MemoConfigManager />
               </div>
             </React.Suspense>
@@ -190,7 +190,7 @@ const App: React.FC = () => {
 
           {mountedTopTabs.has('designer') && (
             <React.Suspense fallback={<Skeleton active />}>
-              <div className={`vp-fade-in ${PAGE_GUTTER}`} style={{ display: activeTab === 'designer' ? undefined : 'none' }}>
+              <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'designer' ? undefined : 'none' }}>
                 <MemoVehicleDesigner active={activeTab === 'designer'} />
               </div>
             </React.Suspense>

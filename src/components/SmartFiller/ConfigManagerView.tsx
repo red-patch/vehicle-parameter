@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Table, Input, Tag, Skeleton, Empty, Typography, Tabs, Button, message, Modal, AutoComplete, Select, Switch, Dropdown, Checkbox, Radio } from 'antd';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import type { ColumnsType } from 'antd/es/table';
-import { SearchOutlined, SaveOutlined, EditOutlined, PlusOutlined, FileExcelOutlined, FileTextOutlined, CopyOutlined, DeleteOutlined, MoreOutlined } from '@ant-design/icons';
+import { SearchOutlined, SaveOutlined, EditOutlined, PlusOutlined, FileExcelOutlined, FileTextOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, DownOutlined } from '@ant-design/icons';
 import ListToolbar from '../common/ListToolbar';
 import SearchInput from '../common/SearchInput';
 import StatusDot from '../common/StatusDot';
@@ -738,31 +738,65 @@ const ConfigManagerView: React.FC = () => {
                                                 <Button icon={<FileTextOutlined />} onClick={() => openConfigFile('custom_fields.json')}>配置文件</Button>
                                             </div>
 
-                                            {/* 加字段工具条：这里的输入是「要新增的字段」，不是筛选 */}
+                                            {/* 加字段工具条：高频留「加入字段」，低频批量与模板动作收进下拉（消除 8 按钮平铺噪声） */}
                                             <div className="flex flex-wrap gap-2 mb-3">
                                                 <AutoComplete
                                                     value={fieldSearch}
                                                     onChange={setFieldSearch}
                                                     options={candidateFields.map((field) => ({ value: field }))}
                                                     placeholder="输入要加入本组的字段名"
-                                                    className="flex-1 min-w-[320px]"
+                                                    className="flex-1 min-w-[260px]"
                                                 >
                                                     <Input prefix={<SearchOutlined className="text-3" />} />
                                                 </AutoComplete>
                                                 <Button onClick={() => { addFieldToSelectedGroup(fieldSearch); setFieldSearch(''); }}>加入字段</Button>
-                                                <Button onClick={() => setFieldCreateModal({ open: true, value: '' })} icon={<PlusOutlined />}>新建字段</Button>
-                                                <Button onClick={() => setFieldBatchModal({ open: true, value: '' })}>批量导入</Button>
-                                                <Button onClick={() => setRequiredModalOpen(true)}>批量设必填</Button>
-                                                <Button
-                                                    icon={<FileExcelOutlined />}
-                                                    onClick={() => setImportModalOpen(true)}
+                                                <Dropdown
+                                                    trigger={['click']}
+                                                    menu={{
+                                                        items: [
+                                                            {
+                                                                key: 'create',
+                                                                icon: <PlusOutlined />,
+                                                                label: '新建字段',
+                                                                onClick: () => setFieldCreateModal({ open: true, value: '' }),
+                                                            },
+                                                            {
+                                                                key: 'batch',
+                                                                label: '批量导入',
+                                                                onClick: () => setFieldBatchModal({ open: true, value: '' }),
+                                                            },
+                                                            {
+                                                                key: 'required',
+                                                                label: '批量设必填',
+                                                                onClick: () => setRequiredModalOpen(true),
+                                                            },
+                                                            { type: 'divider' },
+                                                            {
+                                                                key: 'excel',
+                                                                icon: <FileExcelOutlined />,
+                                                                label: '从 Excel 更新',
+                                                                onClick: () => setImportModalOpen(true),
+                                                            },
+                                                            {
+                                                                key: 'reorder',
+                                                                label: '按模板重排',
+                                                                onClick: () => setReorderModalOpen(true),
+                                                            },
+                                                            { type: 'divider' },
+                                                            {
+                                                                key: 'clear',
+                                                                icon: <DeleteOutlined />,
+                                                                danger: true,
+                                                                label: '清空本组',
+                                                                onClick: clearSelectedFieldGroup,
+                                                            },
+                                                        ],
+                                                    }}
                                                 >
-                                                    从 Excel 更新
-                                                </Button>
-                                                <Button onClick={() => setReorderModalOpen(true)}>
-                                                    按模板重排
-                                                </Button>
-                                                <Button danger onClick={clearSelectedFieldGroup}>清空本组</Button>
+                                                    <Button>
+                                                        批量与模板 <DownOutlined />
+                                                    </Button>
+                                                </Dropdown>
                                             </div>
 
                                             {/* 表格筛选：需要「只看必填」「只看未匹配」这类视图时用，与上面的加字段输入无关 */}

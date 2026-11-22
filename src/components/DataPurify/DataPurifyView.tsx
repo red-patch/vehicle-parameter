@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useMemo, useEffect, useRef, useSyncExternalStore, useDeferredValue } from 'react';
-import { Select, Button, Input, Modal, Tooltip, message, Alert } from 'antd';
+import { Select, Button, Input, Modal, Tooltip, message, Alert, Popover, Dropdown, Space } from 'antd';
 import { formatErrorMessage } from '../../utils/errorMessage';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import { FilterItem } from '../common/ListToolbar';
@@ -7,8 +7,9 @@ import ListToolbar from '../common/ListToolbar';
 import SearchInput from '../common/SearchInput';
 import FacetChips from '../common/FacetChips';
 import DataTable from '../common/DataTable';
+import GuideEmpty from '../common/GuideEmpty';
 import RowActions from '../common/RowActions';
-import { SaveOutlined, WarningOutlined, DeleteOutlined, PlusOutlined, EditOutlined, ProfileOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { SaveOutlined, WarningOutlined, DeleteOutlined, PlusOutlined, EditOutlined, ProfileOutlined, InfoCircleOutlined, DownOutlined } from '@ant-design/icons';
 import SelectVehiclesHint from '../common/SelectVehiclesHint';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -263,6 +264,7 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
 
     /** 新增行：参数名只能取自受控词表，不允许自由造名 */
     const [newParamName, setNewParamName] = useState('');
+    const [addParamPopoverOpen, setAddParamPopoverOpen] = useState(false);
 
     const handleAddParam = () => {
         const name = newParamName.trim();
@@ -277,6 +279,7 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
             updatedAt: nowStr
         };
         setNewParamName('');
+        setAddParamPopoverOpen(false);
         setPurifyParams(prev => [newParam, ...prev]);
         setIsDirty(true);
         if (filterGroup && filterGroup !== '新增参数') {
@@ -729,7 +732,7 @@ type PurifyRow = VehicleParameter & {
     ], [handleUpdateParam, manualValueRows, handleDeleteParam, handleSyncParam, diffById, editingCell, openCell, closeCell, muteNameFlags]);
 
     return (
-        <div className="h-full flex flex-col gap-3">
+        <div className="h-full min-h-0 flex flex-col gap-3">
             {selectedProductNames.length === 0 && <SelectVehiclesHint onGoPool={onGoPool} />}
             {selectedProductState?.status === 'pending' && (
                 <Alert
@@ -764,9 +767,10 @@ type PurifyRow = VehicleParameter & {
             {dictHint && (
                 <Alert type="info" showIcon closable message={dictHint} />
             )}
-            {/* 列表页外壳统一走 ListToolbar 三段（设计语言 §4.1/§4.3）：
-                此前是 FilterBar 的「筛选在左 + 操作在右，挤同一行」。 */}
+            {/* 列表页外壳统一走 ListToolbar 三段 + fill 自动表体滚动，消灭 calc(100vh - 360px) 魔法数 */}
             <ListToolbar
+                className="flex-1 min-h-0"
+                fill
                 title="体检参数"
                 count={{ shown: displayedParams.length, total: purifyParams.length }}
                 subtitle={isDirty ? <span className="text-warning-text">有未保存修改</span> : undefined}
@@ -778,63 +782,103 @@ type PurifyRow = VehicleParameter & {
                                 onSyncAll={() => handleSyncParam(new Set(diffById.keys()), diffById)}
                             />
                         )}
-                        {/* 新增行的名字只能从字段词表选：自由造名正是本页要杜绝的同义重复来源 */}
-                        <Select
-                            size="small"
-                            style={{ width: 200 }}
-                            showSearch
-                            value={newParamName || undefined}
-                            onChange={setNewParamName}
-                            options={addParamNameOptions}
-                            placeholder={dictReady ? '从字段词表选参数名' : '未配置字段词表'}
-                            disabled={!dictReady}
-                            optionFilterProp="label"
-                        />
-                        <Button
-                            icon={<PlusOutlined />}
-                            onClick={handleAddParam}
-                            disabled={!dictReady || !newParamName.trim()}
-                        >
-                            手动新增参数
-                        </Button>
-                        <Button
-                            icon={<SaveOutlined />}
-                            disabled={!selectedProduct || purifyParams.length === 0}
-                            onClick={() => {
-                                if (!assetLibraryPath) {
-                                    warnLibraryPathMissing('error');
-                                    return;
-                                }
-                                setSaveModalVisible(true);
+                        {/* 新增参数收进轻量 Popover：既遵守「词表受控」，又避免 200px 下拉常驻顶栏导致折行 */}
+                        {!dictReady && (
+                            <span className="text-aux text-3 whitespace-nowrap">未配置字段词表</span>
+                        )}
+                        <Popover
+                            trigger="click"
+                            placement="bottomRight"
+                            open={dictReady && addParamPopoverOpen}
+                            onOpenChange={(open) => {
+                                if (dictReady) setAddParamPopoverOpen(open);
                             }}
+                            content={
+                                <div className="w-[260px] flex flex-col gap-2">
+                                    <div className="text-aux text-2">从字段词表选择要新增的参数</div>
+                                    <Select
+                                        size="small"
+                                        className="w-full"
+                                        showSearch
+                                        value={newParamName || undefined}
+                                        onChange={setNewParamName}
+                                        options={addParamNameOptions}
+                                        placeholder="搜索或选择标准参数名"
+                                        optionFilterProp="label"
+                                    />
+                                    <div className="flex justify-end gap-1.5">
+                                        <Button size="small" onClick={() => setAddParamPopoverOpen(false)}>取消</Button>
+                                        <Button
+                                            size="small"
+                                            type="primary"
+                                            disabled={!newParamName.trim()}
+                                            onClick={handleAddParam}
+                                        >
+                                            确认新增
+                                        </Button>
+                                    </div>
+                                </div>
+                            }
                         >
-                            单独保存（另存为）
-                        </Button>
-                        {/* §5.1 Q19：本页的产出/终点动作是「把改好的数据落盘」，故保留 1 个 primary。
-                            覆盖是风险动作，用 danger 表达（与 AssetUpgradeModal 同一处理）；
-                            此前用 className 硬改 bg-orange-500/bg-green-600，绕过曜蓝 token，
-                            暗色下不翻转，且违反「色彩是信号不是填充」的设计系统铁律。 */}
-                        <Button
-                            type="primary"
-                            danger={isExistingAsset}
-                            data-hotkey="save"
-                            icon={<SaveOutlined />}
-                            loading={saving}
-                            disabled={!selectedProduct || purifyParams.length === 0}
-                            onClick={() => {
-                                if (!assetLibraryPath) {
-                                    warnLibraryPathMissing('error');
-                                    return;
-                                }
-                                if (isExistingAsset) {
-                                    handleQuickSave();
-                                } else {
-                                    setSaveModalVisible(true);
-                                }
-                            }}
-                        >
-                            {isExistingAsset ? '覆盖原资产' : '保存至资产库'}
-                        </Button>
+                            <Button
+                                icon={<PlusOutlined />}
+                                disabled={!dictReady}
+                            >
+                                手动新增参数
+                            </Button>
+                        </Popover>
+                        {/* 主保存 + 另存为合并为组合按钮：减少顶栏控件数，保留终点动作单一 primary */}
+                        <Space.Compact>
+                            <Button
+                                type="primary"
+                                danger={isExistingAsset}
+                                data-hotkey="save"
+                                icon={<SaveOutlined />}
+                                loading={saving}
+                                disabled={!selectedProduct || purifyParams.length === 0}
+                                onClick={() => {
+                                    if (!assetLibraryPath) {
+                                        warnLibraryPathMissing('error');
+                                        return;
+                                    }
+                                    if (isExistingAsset) {
+                                        handleQuickSave();
+                                    } else {
+                                        setSaveModalVisible(true);
+                                    }
+                                }}
+                            >
+                                {isExistingAsset ? '覆盖原资产' : '保存至资产库'}
+                            </Button>
+                            <Dropdown
+                                trigger={['click']}
+                                disabled={!selectedProduct || purifyParams.length === 0 || saving}
+                                menu={{
+                                    items: [
+                                        {
+                                            key: 'save-as',
+                                            icon: <SaveOutlined />,
+                                            label: '单独保存（另存为）',
+                                            onClick: () => {
+                                                if (!assetLibraryPath) {
+                                                    warnLibraryPathMissing('error');
+                                                    return;
+                                                }
+                                                setSaveModalVisible(true);
+                                            },
+                                        },
+                                    ],
+                                }}
+                            >
+                                <Button
+                                    type="primary"
+                                    danger={isExistingAsset}
+                                    aria-label="更多保存选项"
+                                    icon={<DownOutlined />}
+                                    disabled={!selectedProduct || purifyParams.length === 0 || saving}
+                                />
+                            </Dropdown>
+                        </Space.Compact>
                     </>
                 }
                 filters={
@@ -932,15 +976,22 @@ type PurifyRow = VehicleParameter & {
                 }
                 padded={false}
             >
-                <div className="flex-1 overflow-auto">
+                {purifyParams.length > 0 && displayedParams.length === 0 && filtersActive ? (
+                    <GuideEmpty
+                        title="没有匹配的体检参数"
+                        description="试试调整搜索词或清除筛选条件"
+                        action={<Button onClick={resetFilters}>清除筛选</Button>}
+                    />
+                ) : (
                     <DataTable
+                        fill
                         columns={columns}
                         dataSource={displayedParams}
                         rowKey="id"
-                        scrollY="calc(100vh - 360px)"
+                        resetPageKey={`${quickFilter}|${filterGroup ?? ''}|${fieldGroupFilter}|${deferredParamSearch}`}
                         rowClassName={(record: PurifyRow) => targetFieldName && record.name === targetFieldName ? 'bg-brand-weak' : ''}
                     />
-                </div>
+                )}
             </ListToolbar>
 
             <SaveAssetModal 

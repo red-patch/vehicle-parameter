@@ -3,8 +3,8 @@
 // 行 = 投标目标字段（规则），列 = 车型；支持多来源组合（如 外扩尺寸 = 长×宽×高）、
 // 逐来源候选手选、单元格手工修正，最终导出 CSV / Excel
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Dropdown, Empty, Input, Popover, Select, Space, Spin, Tag } from 'antd';
-import { ClearOutlined, DownloadOutlined, DownOutlined, EditOutlined, ExportOutlined, FileExcelOutlined, SettingOutlined } from '@ant-design/icons';
+import { Alert, Button, Empty, Select, Spin, Tag, Tooltip } from 'antd';
+import { ClearOutlined, DownloadOutlined, FileExcelOutlined, SettingOutlined, UndoOutlined } from '@ant-design/icons';
 import { useShallow } from 'zustand/react/shallow';
 import * as XLSX from 'xlsx';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -18,6 +18,9 @@ import ProductSourceSelector from './ProductSourceSelector';
 import BidMappingDrawer from './BidMappingDrawer';
 import DataTable from '../common/DataTable';
 import ListToolbar from '../common/ListToolbar';
+import CollapsibleContextBar from '../common/CollapsibleContextBar';
+import ExportActionButton from '../common/ExportActionButton';
+import CellText from '../common/CellText';
 import GuideEmpty from '../common/GuideEmpty';
 import RepairableValue from '../common/RepairableValue';
 import ColumnTitle from '../common/ColumnTitle';
@@ -41,67 +44,55 @@ interface VehicleData {
     candidates: { id: string; group: string; name: string; value: string | number }[];
 }
 
-/** 单元格手工修正编辑器（Popover 内输入终稿值；保存/恢复自动关闭气泡，支持 ⌘/Ctrl+Enter 提交） */
-const CellEditor: React.FC<{
+/** 单元格就地修正（对齐全应用 CellText 交互语法：点击即改、Enter/失焦保存、Esc 取消；已修正时附带行内恢复图标） */
+const InlineBidCell: React.FC<{
     value: string;
     overridden: boolean;
+    placeholder?: string;
     onSave: (value: string) => void;
     onReset: () => void;
-}> = ({ value, overridden, onSave, onReset }) => {
-    const [open, setOpen] = useState(false);
+}> = ({ value, overridden, placeholder = '点击输入修正值', onSave, onReset }) => {
+    const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(value);
-    const handleSave = () => {
-        onSave(draft.trim());
-        setOpen(false);
+
+    const handleStartEdit = () => {
+        setDraft(value);
+        setEditing(true);
     };
-    const handleReset = () => {
-        onReset();
-        setOpen(false);
+
+    const handleEndEdit = () => {
+        setEditing(false);
+        const trimmed = draft.trim();
+        if (trimmed !== value.trim()) {
+            onSave(trimmed);
+        }
     };
+
     return (
-        <Popover
-            trigger="click"
-            placement="left"
-            open={open}
-            onOpenChange={(nextOpen) => {
-                setOpen(nextOpen);
-                if (nextOpen) setDraft(value);
-            }}
-            content={
-                <div className="w-64">
-                    <Input.TextArea
-                        rows={2}
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                                e.preventDefault();
-                                handleSave();
-                            }
-                        }}
-                        placeholder="输入终稿值（留空视为未修正，⌘/Ctrl+Enter 保存）"
+        <div className="flex items-center gap-1 min-w-0 flex-1">
+            <CellText
+                value={editing ? draft : value}
+                editing={editing}
+                placeholder={placeholder}
+                empty="—"
+                className="text-1"
+                onChange={setDraft}
+                onStartEdit={handleStartEdit}
+                onEndEdit={handleEndEdit}
+            />
+            {overridden && !editing && (
+                <Tooltip title="恢复自动取数结果">
+                    <Button
+                        size="small"
+                        type="text"
+                        aria-label="恢复自动"
+                        className="!w-[24px] !h-[24px] !min-w-0 !p-0 shrink-0 text-3 hover:text-1"
+                        icon={<UndoOutlined />}
+                        onClick={onReset}
                     />
-                    <div className="mt-2 flex justify-between">
-                        <Button
-                            size="small"
-                            disabled={!overridden}
-                            onClick={handleReset}
-                        >
-                            恢复自动
-                        </Button>
-                        <Button
-                            size="small"
-                            type="primary"
-                            onClick={handleSave}
-                        >
-                            保存修正
-                        </Button>
-                    </div>
-                </div>
-            }
-        >
-            <Button size="small" type="text" aria-label="手工修正" icon={<EditOutlined className="text-3" />} />
-        </Popover>
+                </Tooltip>
+            )}
+        </div>
     );
 };
 
@@ -321,10 +312,11 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
             ellipsis: true,
             render: (_: unknown, record: PullRow) => {
                 const { override, composed } = cellInfo(record.rule, v.name);
-                const editButton = (
-                    <CellEditor
+                const inlineEditor = (
+                    <InlineBidCell
                         value={override ?? composed.text}
                         overridden={override !== undefined}
+                        placeholder={composed.text || '点击输入修正值'}
                         onSave={(value) => setOverride(record.rule.id, v.name, value)}
                         onReset={() => setOverride(record.rule.id, v.name, '')}
                     />
@@ -336,8 +328,7 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                     return (
                         <div className="flex items-center gap-1.5 min-w-0">
                             <StatusDot tone="info">已修正</StatusDot>
-                            <span className="flex-1 min-w-0 truncate" title={override}>{override}</span>
-                            {editButton}
+                            {inlineEditor}
                         </div>
                     );
                 }
@@ -350,9 +341,8 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                     const isCombined = record.rule.sources.length > 1;
                     return (
                         <div className="flex items-center gap-1.5 min-w-0">
-                            {isCombined && <Tag className="m-0">组合</Tag>}
-                            <span className="flex-1 min-w-0 truncate" title={composed.text}>{composed.text}</span>
-                            {editButton}
+                            {isCombined && <Tag className="m-0 shrink-0">组合</Tag>}
+                            {inlineEditor}
                         </div>
                     );
                 }
@@ -360,8 +350,7 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                 return (
                     <div className="flex items-center gap-1.5 min-w-0">
                         <StatusDot tone="warning">缺 {composed.missingCount} 项</StatusDot>
-                        <span className="flex-1 min-w-0 truncate text-3" title={composed.text}>{composed.text || '—'}</span>
-                        {editButton}
+                        {inlineEditor}
                     </div>
                 );
             },
@@ -477,9 +466,10 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
 
     const hasOverrides = Object.keys(overrides).length > 0;
     const hasResult = evaluation.rows.length > 0 && vehicles.length > 0;
+    const bidConfigSummary = `${activeScheme ? `方案：${activeScheme.name}（${activeScheme.rules.length} 项）` : '未选方案'} · 已选 ${localSelection.length} 款车型`;
 
     return (
-        <div className="flex flex-col gap-3 h-full">
+        <div className="flex flex-col gap-3 flex-1 min-h-0">
             {pendingSelectionCount > 0 && (
                 <Alert
                     type="info"
@@ -488,43 +478,44 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                 />
             )}
 
-            <Card className="flex-shrink-0" size="small">
-                <Space direction="vertical" className="w-full">
-                    <div className="flex items-start gap-4">
-                        <div className="flex-1 min-w-[220px]">
-                            <div className="mb-2 font-medium flex items-center gap-2">
-                                1. 字段关联方案
-                                <Button size="small" icon={<SettingOutlined />} onClick={() => setDrawerOpen(true)}>
-                                    管理方案
-                                </Button>
-                            </div>
-                            <Select
-                                className="w-full"
-                                value={activeScheme?.id}
-                                onChange={(id) => setBidPullSchemeId(id)}
-                                options={schemes.map((scheme) => ({
-                                    value: scheme.id,
-                                    label: `${scheme.name}（${scheme.rules.length} 项）`,
-                                }))}
-                                placeholder="选择方案"
-                            />
+            <CollapsibleContextBar
+                storageKey="bid-pull"
+                title="取数配置"
+                summary={bidConfigSummary}
+                extra={
+                    <Button size="small" icon={<SettingOutlined />} onClick={() => setDrawerOpen(true)}>
+                        管理方案
+                    </Button>
+                }
+            >
+                <div className="flex flex-wrap items-start gap-4">
+                    <div className="flex-1 min-w-[220px]">
+                        <div className="mb-2 text-body font-medium text-1">
+                            1. 已选车型 <span className="text-3 text-aux font-normal tabular-nums">{localSelection.length}</span>
                         </div>
-                        <div className="flex-[1.4] min-w-[220px]">
-                            <div className="mb-2 font-medium">
-                                2. 已选车型 <span className="text-3 text-aux font-normal tabular-nums">{localSelection.length}</span>
-                            </div>
-                            <ProductSourceSelector
-                                value={localSelection}
-                                onChange={names => setLocalSelection(Array.isArray(names) ? names : names ? [names] : [])}
-                                placeholder="选择要取数的车型"
-                            />
-                        </div>
+                        <ProductSourceSelector
+                            value={localSelection}
+                            onChange={names => setLocalSelection(Array.isArray(names) ? names : names ? [names] : [])}
+                            placeholder="选择要取数的车型"
+                        />
                     </div>
-                </Space>
-            </Card>
+                    <div className="flex-1 min-w-[220px]">
+                        <div className="mb-2 text-body font-medium text-1">2. 字段关联方案</div>
+                        <Select
+                            className="w-full"
+                            value={activeScheme?.id}
+                            onChange={(id) => setBidPullSchemeId(id)}
+                            options={schemes.map((scheme) => ({
+                                value: scheme.id,
+                                label: `${scheme.name}（${scheme.rules.length} 项）`,
+                            }))}
+                            placeholder="选择方案"
+                        />
+                    </div>
+                </div>
+            </CollapsibleContextBar>
 
-            {/* 结果区走列表外壳（列表区设计语言 §4）：导出从输入卡移到结果标题行——
-                动作跟着它作用的对象走；导出是本页的产出动作，故为唯一 primary（§5.1）。 */}
+            {/* 结果区走列表外壳（列表区设计语言 §4）：统一 ExportActionButton + fill 表体自动测高 */}
             <ListToolbar
                 className="flex-1 min-h-0"
                 fill
@@ -538,41 +529,34 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                                 清除修正
                             </Button>
                         )}
-                        <Dropdown
-                            trigger={['click']}
+                        <ExportActionButton
                             disabled={!hasResult}
-                            menu={{
-                                items: [
-                                    { key: 'csv', icon: <DownloadOutlined />, label: 'CSV' },
-                                    { key: 'xlsx', icon: <FileExcelOutlined />, label: 'Excel' },
-                                ],
-                                onClick: ({ key }) => (key === 'csv' ? handleExportCsv() : handleExportExcel()),
-                            }}
-                        >
-                            <Button type="primary" icon={<ExportOutlined />} disabled={!hasResult}>
-                                导出 <DownOutlined />
-                            </Button>
-                        </Dropdown>
+                            items={[
+                                { key: 'xlsx', icon: <FileExcelOutlined />, label: '导出 Excel', onClick: handleExportExcel },
+                                { key: 'csv', icon: <DownloadOutlined />, label: '导出 CSV', onClick: handleExportCsv },
+                            ]}
+                        />
                     </>
                 }
             >
-                <Spin spinning={isCalculating} tip="正在按关联方案取数…">
-                    {hasResult ? (
-                        <DataTable
-                            columns={columns}
-                            dataSource={evaluation.rows}
-                            rowKey="key"
-                            className="custom-organized-table"
-                            scrollY="calc(100vh - 460px)"
-                            expandable={{
-                                expandedRowRender: renderExpanded,
-                                rowExpandable: (record) => record.rule.sources.length > 0,
-                            }}
-                            locale={{
-                                emptyText: <Empty description="暂无取数结果" />,
-                            }}
-                        />
-                    ) : (
+                {hasResult ? (
+                    <DataTable
+                        fill
+                        loading={isCalculating}
+                        columns={columns}
+                        dataSource={evaluation.rows}
+                        rowKey="key"
+                        className="custom-organized-table"
+                        expandable={{
+                            expandedRowRender: renderExpanded,
+                            rowExpandable: (record) => record.rule.sources.length > 0,
+                        }}
+                        locale={{
+                            emptyText: <Empty description="暂无取数结果" />,
+                        }}
+                    />
+                ) : (
+                    <Spin spinning={isCalculating} tip="正在按关联方案取数…">
                         <GuideEmpty
                             title={
                                 !activeScheme || activeScheme.rules.length === 0
@@ -585,8 +569,8 @@ const BidPullView: React.FC<BidPullViewProps> = ({ onGoRepair }) => {
                                     : undefined
                             }
                         />
-                    )}
-                </Spin>
+                    </Spin>
+                )}
             </ListToolbar>
 
             <BidMappingDrawer

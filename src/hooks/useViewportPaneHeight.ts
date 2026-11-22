@@ -2,12 +2,9 @@ import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 import { useModuleActive } from './useModuleActive';
 
 /**
- * 把面板高度钉在视口内（设计文档 2026-10-01-asset-panel-layout-redesign §3.1）。
- *
- * 外壳 MainLayout 是 min-h-screen + 整页滚动，高度链在 Content 处断开，
- * 这里按实测计算可用高度：视口高 − 面板顶部距离 − Footer 高 − 两层 p-4 下内边距。
+ * 把面板高度钉在视口内（设计文档 2026-10-01 §3.1；v4.2 桌面壳已统一为单层 12px 边距且取消底栏）。
  */
-const DEFAULT_BOTTOM_PADDING = 32; // Content p-4 下 16 + ParameterWorkbench 根 p-4 下 16
+const DEFAULT_BOTTOM_PADDING = 12; // MainLayout <main> 单层 --shell-gutter (12px)
 const MIN_HEIGHT = 240;
 
 /**

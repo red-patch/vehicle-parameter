@@ -123,7 +123,7 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
     }, [activeTab]);
 
     return (
-        <div className="h-full surface-layout p-4">
+        <div className="h-full min-h-0 flex flex-col surface-layout">
             <AssetDataSynchronizer />
             {showTabs ? (
                 <>
@@ -139,9 +139,9 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
                     />
                 </>
             ) : (
-                // 子模块嵌入模式：懒挂载，首次激活后保活
+                // 子模块嵌入模式：懒挂载，首次激活后保活；h-full min-h-0 flex flex-col 延续完整高度链
                 items.map(item => mountedTabs.has(item.key) ? (
-                    <div key={item.key} className="h-full vp-fade-in" style={{ display: item.key === activeTab ? undefined : 'none' }}>
+                    <div key={item.key} className="h-full min-h-0 flex flex-col vp-fade-in" style={{ display: item.key === activeTab ? undefined : 'none' }}>
                         {item.children}
                     </div>
                 ) : null)

@@ -11,15 +11,37 @@
 
 /* ---- 语义变量（单一源，与 themeConfig.ts 的 Palette 同值同步） ---- */
 :root {
-  /* 表面 · 岩灰三层（明色：越往内层越深，表达"凹陷/嵌入"） */
+  /* 表面 · 岩灰三层 + 侧栏/交互态（明色：越往内层越深，表达"凹陷/嵌入"） */
+  --surface-sidebar: #F2F4F8; /* 侧边导航第二中性层（略冷于画布，拉开桌面纵深） */
   --surface-1: #F7F8FA;      /* layout */
   --surface-2: #FFFFFF;      /* container / 卡片 */
-  --surface-3: #F1F3F6;      /* inset / 表头 / hover */
+  --surface-3: #F1F3F6;      /* inset / 表头 */
+  --surface-hover: #EEF1F6;  /* 交互悬停态（独立于表头，避免层次发平） */
+  --surface-active: #E6EAF2; /* 交互按压/轻选中态 */
   --surface-elevated: #FFFFFF; /* popover / dropdown / tooltip 抬高层 */
   --border-default: #E4E7EC; /* 层间分隔（装饰性，不承担控件可辨性） */
   --border-strong: #CCD1D9;  /* 装饰性强调 */
+  --border-hover: #B8C0CE;   /* 可交互边界悬停提亮 */
   --border-control: #CCD1D9; /* 控件描边（浅色靠白底填充差，1.5:1 即可） */
   --border-popover: #E4E7EC;
+  --elevation-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.70);
+
+  /* ===== 桌面工作台骨架 / 圆角 / 动效 / 层级 token（v4.2） ===== */
+  --shell-gutter: 12px;
+  --panel-gap: 12px;
+  --topbar-height: 40px;
+  --sidebar-width: 192px;
+  --sidebar-rail-width: 56px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --z-sticky: 20;
+  --z-sidebar: 40;
+  --z-topbar: 50;
+  --z-popover: 1050;
+  --z-context-menu: 1200;
 
   /* 文字四级 */
   --text-1: #1A1D26;         /* 16.8:1 */
@@ -158,14 +180,19 @@
    ③ 语义降纯抬明；④ 每个 token 与 :root 一一对应，不允许只定义一半。
    ==================================================================== */
 .dark {
+  --surface-sidebar: #12161E;
   --surface-1: #0E1116;
   --surface-2: #161B23;
   --surface-3: #202734;
+  --surface-hover: #1C2330;
+  --surface-active: #252E3E;
   --surface-elevated: #202734;
   --border-default: #2C3442;   /* 装饰性分隔：1.4:1，刻意低对比 */
   --border-strong: #3A4354;    /* 装饰性强调：1.7:1 */
+  --border-hover: #4B566B;     /* 可交互边界悬停提亮 */
   --border-control: #5B6684;   /* 控件描边：3.0:1（v4.1 D-02，暗色无填充差可用） */
   --border-popover: #333C4D;   /* 弹层描边：替代阴影承担抬升感 */
+  --elevation-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
   --text-1: #E6E9EF;           /* 14.2:1 */
   --text-2: #AAB2C0;           /*  8.1:1 */
@@ -263,11 +290,32 @@
 }
 
 /* ---- 语义工具类（组件里引用这些，不直接写死颜色） ---- */
+.surface-sidebar  { background-color: var(--surface-sidebar); }
 .surface-layout   { background-color: var(--surface-1); }
 .surface-container{ background-color: var(--surface-2); }
 .surface-inset    { background-color: var(--surface-3); }
 .surface-brand    { background-color: var(--brand); }
 .surface-success  { background-color: var(--success); }
+
+/* 精致键帽（⌘K / ⌘\ / 快捷键提示统一用此原语） */
+.vp-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elevation-top-highlight);
+  white-space: nowrap;
+}
 
 .bg-brand-weak   { background-color: var(--brand-weak); }
 /* 实色品牌填充（白字）：暗色下 --brand 是浅色文字色，直接当底色会让白字看不清，填充一律走 --brand-fill */
@@ -314,7 +362,7 @@
   border-radius: 4px;
   transition: background-color 0.12s var(--ease-ui);
 }
-.cell-edit-text:hover { background-color: var(--surface-3); }
+.cell-edit-text:hover { background-color: var(--surface-hover); }
 .cell-edit-text:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 1px; }
 
 /* 表内纯文本展示列（参考值等）：与行内控件同一字号，避免大小不一 */
@@ -407,11 +455,11 @@ body {
   background: var(--selection-bg);
 }
 
-/* 弹层表面：抬升 = 更亮表面 + 描边，阴影仅补充（暗色六禁④） */
+/* 弹层表面：抬升 = 更亮表面 + 描边 + 暗色顶缘微光，阴影仅补充 */
 .popover-surface {
   background: var(--surface-elevated);
   border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
 }
 
 /* ====================================================================
@@ -519,10 +567,15 @@ body {
   color: var(--danger);
   background-color: var(--danger-weak);
 }
+/* 键盘焦点不被吸顶表头遮挡（WCAG 2.4.11 / H41） */
+.ant-table-wrapper .ant-table-body {
+  scroll-padding-top: var(--table-head-h);
+}
+
 /* 表格行 hover：瞬时不渐变——行 hover 是全应用最高频交互，
    渐变写在 :hover 内还会造成「渐入瞬出」不对称 */
 .ant-table-tbody > tr:hover > td {
-  background-color: var(--table-row-hover) !important;
+  background-color: var(--surface-hover) !important;
 }
 
 /* 必填缺失："待办"信号 = 白底 + 左缘红条；仅 hover 叠加浅红瞬态提示 */
@@ -605,14 +658,35 @@ img, a { -webkit-user-drag: none; }
   border-radius: 4px;
 }
 
-/* 顶栏即拖拽区 */
-.app-header { -webkit-app-region: drag; }
-.app-header button, .app-header .ant-menu, .app-header input, .app-header [role="button"] {
+/* 顶栏与侧栏头部即窗口拖拽区；交互控件排除拖拽 */
+.app-header,
+.vp-sidebar-head { -webkit-app-region: drag; }
+.app-header button,
+.app-header input,
+.app-header [role="button"],
+.vp-sidebar-head button {
   -webkit-app-region: no-drag;
 }
 
-/* macOS 红绿灯避让 */
-.is-macos .app-header { padding-left: 84px; }
+/* macOS 红绿灯避让：
+   - 侧栏头部上方留出 34px 拖拽带，红绿灯自然落入左上角
+   - 当侧栏折叠为 56px 图标轨时，绿灯右侧略探入顶栏左缘，由 vp-topbar-after-rail 补 32px 避让 */
+.is-macos .vp-sidebar-head {
+  padding-top: 34px;
+  padding-bottom: 8px;
+}
+.is-macos .vp-topbar-after-rail {
+  padding-left: 32px;
+}
+
+/* 顶栏胶囊暗色顶缘微光（光学层次，无装饰阴影） */
+.vp-topbar-pill {
+  box-shadow: var(--elevation-top-highlight);
+}
+.vp-topbar-pill:active,
+.vp-nav-item:active {
+  transform: scale(0.985);
+}
 
 /* ====================================================================
    弹层动效调教
@@ -646,17 +720,17 @@ img, a { -webkit-user-drag: none; }
 
 .vp-context-menu {
   position: fixed;
-  z-index: 99999;
+  z-index: var(--z-context-menu);
   min-width: 160px;
   padding: 4px 0;
   background: var(--surface-elevated);
   border: 1px solid var(--border-popover);
-  border-radius: 8px;
-  box-shadow: var(--shadow-popover);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
   font-size: var(--fs-body);
   color: var(--text-1);
   user-select: none;
-  animation: vp-menu-in 0.15s var(--ease-ui) both;
+  animation: vp-menu-in var(--duration-fast) var(--ease-ui) both;
 }
 
 .vp-context-menu__item {
@@ -666,10 +740,10 @@ img, a { -webkit-user-drag: none; }
   padding: 5px 12px;
   cursor: default;
   color: var(--text-1);
-  transition: background-color 0.15s ease;
+  transition: background-color var(--duration-fast) ease;
 }
 
-.vp-context-menu__item:hover { background: var(--surface-3); }
+.vp-context-menu__item:hover { background: var(--surface-hover); }
 
 .vp-context-menu__item--danger { color: var(--danger-text); }
 .vp-context-menu__item--disabled { color: var(--text-4); pointer-events: none; }

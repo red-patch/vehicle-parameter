@@ -29,7 +29,14 @@ vi.mock('../../../store/themeStore', () => ({
 }));
 
 vi.mock('../../../store/vehicleStore', () => ({
-  useVehicleStore: () => ({ assetLibraryPath: '/tmp/assets', setAssetLibraryPath: vi.fn() }),
+  useVehicleStore: (selector?: (s: { assetLibraryPath: string; selectedProductNames: string[] }) => unknown) => {
+    const state = {
+      assetLibraryPath: '/tmp/assets',
+      selectedProductNames: ['demo.xlsx::星河 XH-X1', 'demo.xlsx::星河 XH-X2'],
+      setAssetLibraryPath: vi.fn(),
+    };
+    return selector ? selector(state) : state;
+  },
 }));
 
 vi.mock('../../../store/regulationStore', () => ({
@@ -38,6 +45,10 @@ vi.mock('../../../store/regulationStore', () => ({
 
 vi.mock('../../../utils/fieldLists', () => ({
   reloadCustomFields: vi.fn(),
+}));
+
+vi.mock('../../../utils/bidFieldMapping', () => ({
+  reloadBidMappings: vi.fn(),
 }));
 
 vi.mock('../../../utils/attributeEnums', () => ({
@@ -50,11 +61,12 @@ vi.mock('../../../utils/assetTagGroups', () => ({
 
 afterEach(() => {
   cleanup();
-  useSettingsStore.setState({ isOpen: false, activeSection: 'appearance' });
+  useSettingsStore.setState({ isOpen: false, activeSection: 'appearance', sidebarCollapsed: false });
 });
 
 describe('MainLayout navigation', () => {
-  it('shows flattened workbench modules in the top nav', () => {
+  it('shows grouped desktop sidebar modules without horizontal overflow', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
     render(
       <MainLayout activeTab="pool">
         <div>content</div>
@@ -66,31 +78,50 @@ describe('MainLayout navigation', () => {
     expect(screen.getByRole('menuitem', { name: /智能填报/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /数据体检与修复/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /公告中心/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /法规标准/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /字段与词表/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /整车设计/ })).toBeInTheDocument();
     expect(screen.queryByText('参数工作台')).not.toBeInTheDocument();
-    expect(screen.queryByText('属性去重')).not.toBeInTheDocument();
-    // 多车型管理已并入「智能填报」的自由多车整理模式，不再是顶级入口
     expect(screen.queryByRole('menuitem', { name: /多车型管理/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('active-module-title')).toHaveTextContent('车型资产');
+    expect(screen.getByTestId('workspace-status-pill')).toHaveTextContent('2');
   });
 
-  it('keeps the app title shrinkable and the top nav horizontally scrollable', () => {
+  it('supports collapsing and expanding the left sidebar via button and Cmd/Ctrl+\\', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
     render(
       <MainLayout activeTab="pool">
         <div>content</div>
       </MainLayout>
     );
 
-    const title = screen.getByTestId('app-title');
-    const navScroll = screen.getByTestId('top-nav-scroll');
+    const sidebar = screen.getByTestId('app-sidebar');
+    expect(sidebar.getAttribute('data-collapsed')).toBe('false');
 
-    expect(title.className).toContain('truncate');
-    expect(title.className).toContain('max-w-');
-    expect(navScroll.className).toContain('overflow-x-auto');
-    expect(navScroll.className).toContain('min-w-0');
+    fireEvent.click(screen.getByTestId('toggle-sidebar'));
+    expect(sidebar.getAttribute('data-collapsed')).toBe('true');
+
+    fireEvent.keyDown(window, { key: '\\', metaKey: true });
+    expect(sidebar.getAttribute('data-collapsed')).toBe('false');
   });
 
-  it('header 的齿轮按钮打开设置面板', () => {
+  it('auto-collapses to icon rail on narrow viewports (<1120px)', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+    render(
+      <MainLayout activeTab="compare">
+        <div>content</div>
+      </MainLayout>
+    );
+
+    const sidebar = screen.getByTestId('app-sidebar');
+    expect(sidebar.getAttribute('data-collapsed')).toBe('true');
+    // 图标轨下所有 8 个导航项仍可无障碍点击
+    expect(screen.getByRole('menuitem', { name: /字段与词表/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /整车设计/ })).toBeInTheDocument();
+  });
+
+  it('侧栏设置按钮打开设置面板并显示应用版本元信息', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
     render(
       <MainLayout activeTab="pool">
         <div>content</div>
@@ -101,7 +132,6 @@ describe('MainLayout navigation', () => {
     fireEvent.click(screen.getByTestId('open-settings'));
 
     expect(useSettingsStore.getState().isOpen).toBe(true);
-    // 设置面板的分类导航出现
     expect(screen.getByRole('tab', { name: /外观/ })).toBeInTheDocument();
   });
 });

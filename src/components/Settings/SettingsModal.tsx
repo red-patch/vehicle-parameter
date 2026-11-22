@@ -1,5 +1,7 @@
 import React from 'react';
 import { Modal } from 'antd';
+import { version } from '../../../package.json';
+import { APP_NAME } from '../../constants/app';
 import { useSettingsStore } from '../../store/settingsStore';
 import { SETTINGS_SECTIONS } from './sections';
 import { useSettingsHotkey } from './useSettingsHotkey';
@@ -49,28 +51,34 @@ const SettingsModal: React.FC = () => {
                 <nav
                     role="tablist"
                     aria-label="设置分类"
-                    className="w-40 shrink-0 border-r border-default py-2"
+                    className="w-40 shrink-0 border-r border-default py-2 px-2 flex flex-col justify-between surface-sidebar"
                 >
-                    {SETTINGS_SECTIONS.map(section => {
-                        const active = section.key === activeSection;
-                        return (
-                            <button
-                                key={section.key}
-                                type="button"
-                                role="tab"
-                                aria-selected={active}
-                                onClick={() => setActiveSection(section.key)}
-                                className={`w-full flex items-center gap-2 px-4 py-2 text-left text-body transition-colors border-l-2 ${
-                                    active
-                                        ? 'text-1 font-medium surface-inset border-l-[var(--brand)]'
-                                        : 'text-2 border-l-transparent hover:text-1'
-                                }`}
-                            >
-                                <span className="text-3">{section.icon}</span>
-                                {section.label}
-                            </button>
-                        );
-                    })}
+                    <div className="flex flex-col gap-1">
+                        {SETTINGS_SECTIONS.map(section => {
+                            const active = section.key === activeSection;
+                            return (
+                                <button
+                                    key={section.key}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={active}
+                                    onClick={() => setActiveSection(section.key)}
+                                    className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-left text-body transition-colors ${
+                                        active
+                                            ? 'text-1 font-medium bg-brand-weak'
+                                            : 'text-2 hover:text-1 hover:bg-surface-hover'
+                                    }`}
+                                >
+                                    <span className={active ? 'text-brand' : 'text-3'}>{section.icon}</span>
+                                    {section.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <div className="px-2 pt-3 mt-3 border-t border-default text-caption text-3 flex flex-col gap-1">
+                        <div className="truncate font-medium text-2" title={APP_NAME}>{APP_NAME}</div>
+                        <div className="font-mono tabular-nums">v{version} · © {new Date().getFullYear()} 计皓琛</div>
+                    </div>
                 </nav>
                 <div className="flex-1 min-w-0 overflow-y-auto px-5 py-4 max-h-[70vh]">
                     {content}

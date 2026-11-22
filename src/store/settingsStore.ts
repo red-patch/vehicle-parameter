@@ -30,10 +30,17 @@ interface SettingsState {
     isOpen: boolean;
     activeSection: SettingsSection;
     fontSize: FontScale;
+    /** 左侧导航栏是否手动折叠为 56px 图标轨（宽屏默认展开，记住用户偏好） */
+    sidebarCollapsed: boolean;
+    /** 各工作页顶部上下文配置条的折叠记忆（按模块 key 存储，保护日常心流） */
+    collapsedContextBars: Record<string, boolean>;
     open: (section?: SettingsSection) => void;
     close: () => void;
     setActiveSection: (section: SettingsSection) => void;
     setFontSize: (size: FontScale) => void;
+    setSidebarCollapsed: (collapsed: boolean) => void;
+    toggleSidebar: () => void;
+    setContextBarCollapsed: (key: string, collapsed: boolean) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -42,6 +49,8 @@ export const useSettingsStore = create<SettingsState>()(
             isOpen: false,
             activeSection: 'appearance',
             fontSize: 'medium',
+            sidebarCollapsed: false,
+            collapsedContextBars: {},
             open: (section) =>
                 set((s) => ({
                     isOpen: true,
@@ -50,12 +59,22 @@ export const useSettingsStore = create<SettingsState>()(
             close: () => set({ isOpen: false }),
             setActiveSection: (activeSection) => set({ activeSection }),
             setFontSize: (fontSize) => set({ fontSize }),
+            setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
+            toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+            setContextBarCollapsed: (key, collapsed) =>
+                set((s) => ({
+                    collapsedContextBars: { ...s.collapsedContextBars, [key]: collapsed },
+                })),
         }),
         {
             name: 'settings-storage',
             // isOpen / activeSection 是会话态，不该跨启动恢复——重开应用时不应该
-            // 弹着一个设置面板。只持久化字号。
-            partialize: (s) => ({ fontSize: s.fontSize }),
+            // 弹着一个设置面板。持久化字号、侧栏折展与各页配置条折叠偏好。
+            partialize: (s) => ({
+                fontSize: s.fontSize,
+                sidebarCollapsed: s.sidebarCollapsed,
+                collapsedContextBars: s.collapsedContextBars,
+            }),
         }
     )
 );

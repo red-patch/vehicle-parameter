@@ -55,6 +55,7 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
     { id: 'global.escape', scope: 'global', combo: 'escape', description: '关闭最顶层的弹窗 / 抽屉' },
     { id: 'global.settings', scope: 'global', combo: 'mod+,', description: '打开设置面板' },
     { id: 'global.global-search', scope: 'global', combo: 'mod+k', description: '打开全局搜索面板' },
+    { id: 'global.toggle-sidebar', scope: 'global', combo: 'mod+\\', description: '折叠 / 展开左侧导航栏' },
 
     // ── 车型资产池（useAssetPoolHotkeys，仅资产面板可见时生效） ──
     { id: 'pool.save-view', scope: 'assetPool', combo: 'mod+shift+s', description: '保存当前视图' },

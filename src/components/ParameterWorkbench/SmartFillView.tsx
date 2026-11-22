@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Card, Button, Input, message, Segmented, Space, Alert, Upload, Select } from 'antd';
+import { Button, Input, message, Segmented, Alert, Upload, Select } from 'antd';
 import { ClearOutlined, UploadOutlined } from '@ant-design/icons';
 import SelectVehiclesHint from '../common/SelectVehiclesHint';
+import CollapsibleContextBar from '../common/CollapsibleContextBar';
+import { getVehicleProductName } from '../../utils/vehicleInstance';
 import { getFieldGroupsSync, getExportFormatsSync, type ExportFormat, type FieldGroupConfigItem } from '../../utils/fieldLists';
 import { readFirstSheetRowsAsync } from '../../utils/excelParserAsync';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -169,9 +171,22 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
         [uploadedFiles, assetFiles],
     );
 
+    const requirementLineCount = useMemo(
+        () => requirementsText.split('\n').map(l => l.trim()).filter(Boolean).length,
+        [requirementsText],
+    );
+
+    const singleConfigSummary = useMemo(() => {
+        const parts: string[] = [];
+        parts.push(referenceProduct ? `参考车：${getVehicleProductName(referenceProduct)}` : '未选参考车');
+        parts.push(requirementLineCount > 0 ? `需求 ${requirementLineCount} 项` : '未填需求');
+        if (activeGroup) parts.push(`字段组：${activeGroup.name}`);
+        return parts.join(' · ');
+    }, [referenceProduct, requirementLineCount, activeGroup]);
+
     return (
-        <div className="flex flex-col gap-3 h-full">
-            <div className="flex justify-between items-center gap-3 flex-shrink-0">
+        <div className="flex flex-col gap-3 h-full min-h-0">
+            <div className="flex justify-between items-center gap-3 shrink-0">
                 <Segmented
                     value={smartFillMode}
                     onChange={(value) => setSmartFillMode(value as 'single' | 'bidPull' | 'freeMulti')}
@@ -181,12 +196,6 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                         { label: '自由多车整理', value: 'freeMulti' },
                     ]}
                 />
-                {smartFillMode === 'single' && (
-                    <span className="text-aux text-3">多车取数：先在方案里把投标字段关联到系统字段，再一键拉取多车型参数</span>
-                )}
-                {smartFillMode === 'freeMulti' && (
-                    <span className="text-aux text-3">粘贴目标字段即可横向整理多车型参数，无需预先配置方案</span>
-                )}
             </div>
             {smartFillMode === 'bidPull' ? (
                 <BidPullView onGoRepair={onGoRepair} />
@@ -205,87 +214,89 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
                     showIcon
                 />
             )}
-            
-            <Card className="flex-shrink-0" size="small">
-                <Space direction="vertical" className="w-full">
-                    <div className="flex items-start gap-4">
-                        <div className="flex-1">
-                            <div className="mb-2 font-medium">1. 选择参考车型（数据来源）</div>
-                            <ProductSourceSelector 
-                                mode="single"
-                                value={referenceProduct}
-                                onChange={v => setReferenceProduct((Array.isArray(v) ? v[0] : v) ?? null)}
-                                placeholder={selectedProductNames.length > 0 ? '选择参考车型' : '暂无可选车型'}
-                                showTags={false}
-                            />
-                        </div>
-                        <div className="flex-[2]">
-                            <div className="mb-2 font-medium flex items-center gap-3">
-                                2. 输入需求参数列表（每行一个）
-                                <a
-                                    className="text-aux font-normal text-brand"
-                                    onClick={() => setRequirementsText("整备质量\n最高车速\n轴距\n外形尺寸长\n外形尺寸宽\n外形尺寸高\n轮胎规格\n发动机型号")}
-                                >
-                                    填入示例
-                                </a>
-                                <Select
-                                    size="small"
-                                    value={selectedFieldGroupId}
-                                    onChange={handleApplyFieldGroup}
-                                    options={fieldGroupOptions}
-                                    placeholder="字段配置组"
-                                    allowClear
-                                    className="min-w-[180px]"
-                                />
-                                <Select
-                                    size="small"
-                                    value={selectedFormatId ?? undefined}
-                                    onChange={handleApplyFormat}
-                                    options={exportFormats.map(f => ({ value: f.id, label: f.name }))}
-                                    placeholder={exportFormats.length ? '导出格式' : '未配置导出格式'}
-                                    allowClear
-                                    className="min-w-[160px]"
-                                />
-                                <Upload
-                                    accept=".xlsx,.xls,.csv"
-                                    showUploadList={false}
-                                    beforeUpload={async (file) => {
-                                        try {
-                                            const buffer = await file.arrayBuffer();
-                                            const { rows } = await readFirstSheetRowsAsync(buffer);
-                                            if (rows.length < 2) { message.error('文件为空'); return false; }
-                                            const headers = rows[0];
-                                            let nameIdx = headers.findIndex(h => h && typeof h === 'string' && 
-                                                (h.includes('名称') || h.includes('参数') || h.includes('字段') || h.includes('项目')));
-                                            if (nameIdx === -1) nameIdx = 0;
-                                            const fields = rows.slice(1).map(r => r[nameIdx] ? String(r[nameIdx]).trim() : '').filter(Boolean);
-                                            if (fields.length === 0) { message.error('未提取到字段名'); return false; }
-                                            setRequirementsText(fields.join('\n'));
-                                            message.success(`已导入 ${fields.length} 个字段`);
-                                        } catch (err) { message.error(`导入失败: ${(err as Error).message}`); }
-                                        return false;
-                                    }}
-                                >
-                                    <a className="text-aux font-normal text-brand"><UploadOutlined /> 从文件导入</a>
-                                </Upload>
-                            </div>
-                            <TextArea 
-                                rows={3} 
-                                value={requirementsText}
-                                onChange={e => setRequirementsText(e.target.value)}
-                                placeholder="粘贴参数名列表，例如：&#10;整备质量&#10;最高车速&#10;..." 
-                            />
-                        </div>
-                        <div className="flex flex-col gap-2 mt-8">
-                            <Button icon={<ClearOutlined />} onClick={handleClear}>
-                                清空内容
-                            </Button>
-                        </div>
-                    </div>
-                </Space>
-            </Card>
 
-            <div className="flex-1 overflow-auto">
+            <CollapsibleContextBar
+                storageKey="smart-fill-single"
+                title="填报配置"
+                summary={singleConfigSummary}
+                extra={
+                    <Button size="small" icon={<ClearOutlined />} onClick={handleClear}>
+                        清空内容
+                    </Button>
+                }
+            >
+                <div className="flex flex-wrap items-start gap-4">
+                    <div className="flex-1 min-w-[220px]">
+                        <div className="mb-2 text-body font-medium text-1">1. 参考车型（数据来源）</div>
+                        <ProductSourceSelector 
+                            mode="single"
+                            value={referenceProduct}
+                            onChange={v => setReferenceProduct((Array.isArray(v) ? v[0] : v) ?? null)}
+                            placeholder={selectedProductNames.length > 0 ? '选择参考车型' : '暂无可选车型'}
+                            showTags={false}
+                        />
+                    </div>
+                    <div className="flex-[2] min-w-[280px]">
+                        <div className="mb-2 text-body font-medium text-1 flex flex-wrap items-center gap-2">
+                            <span>2. 需求参数列表（每行一个）</span>
+                            <a
+                                className="text-aux font-normal text-brand"
+                                onClick={() => setRequirementsText("整备质量\n最高车速\n轴距\n外形尺寸长\n外形尺寸宽\n外形尺寸高\n轮胎规格\n发动机型号")}
+                            >
+                                填入示例
+                            </a>
+                            <Select
+                                size="small"
+                                value={selectedFieldGroupId}
+                                onChange={handleApplyFieldGroup}
+                                options={fieldGroupOptions}
+                                placeholder="字段配置组"
+                                allowClear
+                                className="min-w-[160px]"
+                            />
+                            <Select
+                                size="small"
+                                value={selectedFormatId ?? undefined}
+                                onChange={handleApplyFormat}
+                                options={exportFormats.map(f => ({ value: f.id, label: f.name }))}
+                                placeholder={exportFormats.length ? '导出格式' : '未配置导出格式'}
+                                allowClear
+                                className="min-w-[140px]"
+                            />
+                            <Upload
+                                accept=".xlsx,.xls,.csv"
+                                showUploadList={false}
+                                beforeUpload={async (file) => {
+                                    try {
+                                        const buffer = await file.arrayBuffer();
+                                        const { rows } = await readFirstSheetRowsAsync(buffer);
+                                        if (rows.length < 2) { message.error('文件为空'); return false; }
+                                        const headers = rows[0];
+                                        let nameIdx = headers.findIndex(h => h && typeof h === 'string' && 
+                                            (h.includes('名称') || h.includes('参数') || h.includes('字段') || h.includes('项目')));
+                                        if (nameIdx === -1) nameIdx = 0;
+                                        const fields = rows.slice(1).map(r => r[nameIdx] ? String(r[nameIdx]).trim() : '').filter(Boolean);
+                                        if (fields.length === 0) { message.error('未提取到字段名'); return false; }
+                                        setRequirementsText(fields.join('\n'));
+                                        message.success(`已导入 ${fields.length} 个字段`);
+                                    } catch (err) { message.error(`导入失败: ${(err as Error).message}`); }
+                                    return false;
+                                }}
+                            >
+                                <a className="text-aux font-normal text-brand"><UploadOutlined /> 从文件导入</a>
+                            </Upload>
+                        </div>
+                        <TextArea 
+                            rows={3} 
+                            value={requirementsText}
+                            onChange={e => setRequirementsText(e.target.value)}
+                            placeholder="粘贴参数名列表，例如：&#10;整备质量&#10;最高车速&#10;..." 
+                        />
+                    </div>
+                </div>
+            </CollapsibleContextBar>
+
+            <div className="flex-1 min-h-0 flex flex-col overflow-auto">
                 {matchResults.length > 0 && (
                     <MatchResultTable
                         productName={referenceProduct}
