@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Table, Input, Tag, Skeleton, Empty, Typography, Tabs, Button, message, Modal, AutoComplete, Select, Switch, Dropdown, Checkbox, Radio } from 'antd';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import type { ColumnsType } from 'antd/es/table';
-import { SearchOutlined, SaveOutlined, EditOutlined, PlusOutlined, FileExcelOutlined, FileTextOutlined, CopyOutlined, DeleteOutlined, MoreOutlined } from '@ant-design/icons';
+import { SearchOutlined, SaveOutlined, EditOutlined, PlusOutlined, FileExcelOutlined, FileTextOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, DownOutlined } from '@ant-design/icons';
 import ListToolbar from '../common/ListToolbar';
 import SearchInput from '../common/SearchInput';
 import StatusDot from '../common/StatusDot';
@@ -316,7 +316,7 @@ const ConfigManagerView: React.FC = () => {
             return;
         }
         if (!editingKey.trim()) {
-            message.warning('字典主键不能为空');
+            message.warning('字段名称不能为空');
             return;
         }
         try {
@@ -331,7 +331,7 @@ const ConfigManagerView: React.FC = () => {
             const enumPath = await join(assetLibraryPath, 'custom_enums.json');
             await writeTextFile(enumPath, JSON.stringify(enumDict, null, 2));
 
-            message.success('词典更新成功！已持久化并执行热重载。');
+            message.success('词表已更新');
             setEditModalVisible(false);
 
             setLoading(true);
@@ -339,7 +339,7 @@ const ConfigManagerView: React.FC = () => {
             setLoading(false);
         } catch (e) {
             console.error(e);
-            message.error('字典保存失败');
+            message.error('词表保存失败');
         }
     };
 
@@ -351,7 +351,7 @@ const ConfigManagerView: React.FC = () => {
         try {
             await saveFieldGroups(assetLibraryPath, fieldGroups, exportFormats);
 
-            message.success('字段规则更新成功！已持久化并执行热重载。');
+            message.success('字段规则已更新');
             await reloadCustomFields(assetLibraryPath);
             bumpFieldGroupsVersion();
         } catch (e) {
@@ -377,7 +377,7 @@ const ConfigManagerView: React.FC = () => {
             });
             await reloadCustomAssetTagGroups(assetLibraryPath);
             bumpAssetTagGroupsVersion();
-            message.success('标签分组规则更新成功！已持久化并立即生效。');
+            message.success('标签分组规则已更新');
         } catch (e) {
             console.error(e);
             message.error('标签分组规则保存失败');
@@ -584,8 +584,8 @@ const ConfigManagerView: React.FC = () => {
                                         items: [
                                             { key: 'copy-required', icon: <CopyOutlined />, label: '复制必填字段名' },
                                             { type: 'divider' as const },
-                                            { key: 'enums', icon: <FileTextOutlined />, label: '打开枚举字典' },
-                                            { key: 'enum-meta', icon: <FileTextOutlined />, label: '打开枚举元数据' },
+                                            { key: 'enums', icon: <FileTextOutlined />, label: '打开枚举词表文件' },
+                                            { key: 'enum-meta', icon: <FileTextOutlined />, label: '打开字段说明文件' },
                                             { key: 'active-filter', label: '激活配置' },
                                         ],
                                         onClick: ({ key }) => {
@@ -639,7 +639,7 @@ const ConfigManagerView: React.FC = () => {
                     children: (
                         <div className="p-4 flex flex-col gap-6">
                             <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-5">
-                                <div className="rounded-lg border border-default surface-container p-4">
+                                <div className="min-w-0 rounded-lg border border-default surface-container p-4">
                                     <div className="flex items-center justify-between gap-3 mb-3">
                                         <div className="text-title font-semibold text-1">字段配置组</div>
                                         <Button icon={<PlusOutlined />} onClick={() => setFieldGroupModal({ open: true, mode: 'create', value: '' })}>
@@ -651,26 +651,27 @@ const ConfigManagerView: React.FC = () => {
                                         {fieldGroups.map((group) => (
                                             <div
                                                 key={group.id}
-                                                className={`rounded-md px-3 py-2 border flex items-center justify-between gap-3 ${selectedFieldGroupId === group.id ? 'border-brand bg-brand-weak' : 'border-default hover:border-line'}`}
+                                                className={`rounded-md px-3 py-2 border flex flex-col gap-1.5 cursor-pointer transition-colors ${selectedFieldGroupId === group.id ? 'border-brand bg-brand-weak' : 'border-default hover:border-line-hover'}`}
                                                 onClick={() => setSelectedFieldGroupId(group.id)}
                                             >
-                                                <div className="min-w-0">
-                                                    <div className="font-semibold text-1 truncate">
+                                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                                    <div className="font-semibold text-body text-1 truncate" title={group.name}>
                                                         {group.name}
-                                                        {requiredBaselineGroupId === group.id && (
-                                                            <span className="ml-2 align-middle text-aux text-brand">必填基准</span>
-                                                        )}
                                                     </div>
-                                                    <div className="text-aux text-3">
-                                                        字段数 <span className="tabular-nums">{group.fields.length}</span>
-                                                        {' · '}必填 <span className="tabular-nums">{group.required?.length ?? 0}</span>
-                                                    </div>
+                                                    {requiredBaselineGroupId === group.id && (
+                                                        <span className="shrink-0 text-caption font-medium text-brand">必填基准</span>
+                                                    )}
                                                 </div>
-                                                <div className="flex items-center gap-1">
+                                                <div className="text-caption text-3 whitespace-nowrap">
+                                                    字段 <span className="tabular-nums">{group.fields.length}</span>
+                                                    {' · '}必填 <span className="tabular-nums">{group.required?.length ?? 0}</span>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-default">
                                                     {/* 必填基准：版本对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
                                                     <Button
                                                         type="link"
                                                         size="small"
+                                                        className="!px-0 !h-auto text-caption"
                                                         title="以本组勾选的「必填」作为全应用的必填判定基准；再点一次取消"
                                                         onClick={(event) => {
                                                             event.stopPropagation();
@@ -682,6 +683,7 @@ const ConfigManagerView: React.FC = () => {
                                                     <Button
                                                         type="link"
                                                         size="small"
+                                                        className="!px-0 !h-auto text-caption"
                                                         onClick={(event) => {
                                                             event.stopPropagation();
                                                             setSelectedFieldGroupId(group.id);
@@ -694,6 +696,7 @@ const ConfigManagerView: React.FC = () => {
                                                         type="link"
                                                         danger
                                                         size="small"
+                                                        className="!px-0 !h-auto text-caption"
                                                         disabled={fieldGroups.length <= 1}
                                                         onClick={(event) => {
                                                             event.stopPropagation();
@@ -714,7 +717,7 @@ const ConfigManagerView: React.FC = () => {
                                     </div>
                                 </div>
 
-                                <div className="rounded-lg border border-default surface-container p-4">
+                                <div className="min-w-0 rounded-lg border border-default surface-container p-4">
                                     {selectedFieldGroup ? (
                                         <>
                                             <div className="flex items-center justify-between gap-3 mb-3">
@@ -738,31 +741,65 @@ const ConfigManagerView: React.FC = () => {
                                                 <Button icon={<FileTextOutlined />} onClick={() => openConfigFile('custom_fields.json')}>配置文件</Button>
                                             </div>
 
-                                            {/* 加字段工具条：这里的输入是「要新增的字段」，不是筛选 */}
+                                            {/* 加字段工具条：高频留「加入字段」，低频批量与模板动作收进下拉（消除 8 按钮平铺噪声） */}
                                             <div className="flex flex-wrap gap-2 mb-3">
                                                 <AutoComplete
                                                     value={fieldSearch}
                                                     onChange={setFieldSearch}
                                                     options={candidateFields.map((field) => ({ value: field }))}
                                                     placeholder="输入要加入本组的字段名"
-                                                    className="flex-1 min-w-[320px]"
+                                                    className="flex-1 min-w-[180px]"
                                                 >
                                                     <Input prefix={<SearchOutlined className="text-3" />} />
                                                 </AutoComplete>
                                                 <Button onClick={() => { addFieldToSelectedGroup(fieldSearch); setFieldSearch(''); }}>加入字段</Button>
-                                                <Button onClick={() => setFieldCreateModal({ open: true, value: '' })} icon={<PlusOutlined />}>新建字段</Button>
-                                                <Button onClick={() => setFieldBatchModal({ open: true, value: '' })}>批量导入</Button>
-                                                <Button onClick={() => setRequiredModalOpen(true)}>批量设必填</Button>
-                                                <Button
-                                                    icon={<FileExcelOutlined />}
-                                                    onClick={() => setImportModalOpen(true)}
+                                                <Dropdown
+                                                    trigger={['click']}
+                                                    menu={{
+                                                        items: [
+                                                            {
+                                                                key: 'create',
+                                                                icon: <PlusOutlined />,
+                                                                label: '新建字段',
+                                                                onClick: () => setFieldCreateModal({ open: true, value: '' }),
+                                                            },
+                                                            {
+                                                                key: 'batch',
+                                                                label: '批量导入',
+                                                                onClick: () => setFieldBatchModal({ open: true, value: '' }),
+                                                            },
+                                                            {
+                                                                key: 'required',
+                                                                label: '批量设必填',
+                                                                onClick: () => setRequiredModalOpen(true),
+                                                            },
+                                                            { type: 'divider' },
+                                                            {
+                                                                key: 'excel',
+                                                                icon: <FileExcelOutlined />,
+                                                                label: '从 Excel 更新',
+                                                                onClick: () => setImportModalOpen(true),
+                                                            },
+                                                            {
+                                                                key: 'reorder',
+                                                                label: '按模板重排',
+                                                                onClick: () => setReorderModalOpen(true),
+                                                            },
+                                                            { type: 'divider' },
+                                                            {
+                                                                key: 'clear',
+                                                                icon: <DeleteOutlined />,
+                                                                danger: true,
+                                                                label: '清空本组',
+                                                                onClick: clearSelectedFieldGroup,
+                                                            },
+                                                        ],
+                                                    }}
                                                 >
-                                                    从 Excel 更新
-                                                </Button>
-                                                <Button onClick={() => setReorderModalOpen(true)}>
-                                                    按模板重排
-                                                </Button>
-                                                <Button danger onClick={clearSelectedFieldGroup}>清空本组</Button>
+                                                    <Button>
+                                                        批量与模板 <DownOutlined />
+                                                    </Button>
+                                                </Dropdown>
                                             </div>
 
                                             {/* 表格筛选：需要「只看必填」「只看未匹配」这类视图时用，与上面的加字段输入无关 */}
@@ -946,20 +983,21 @@ const ConfigManagerView: React.FC = () => {
             ]} />
 
             <Modal
-                title={isCreatingNewEnum ? '新增枚举字典项' : `编辑枚举: ${editingKey}`}
+                title={isCreatingNewEnum ? '新增枚举词表项' : `编辑枚举：${editingKey}`}
                 open={editModalVisible}
                 onOk={handleSaveEnum}
                 onCancel={() => setEditModalVisible(false)}
-                okText="保存并使之生效"
+                okText="保存"
+                cancelText="取消"
                 width={640}
-                destroyOnClose
+                destroyOnHidden
             >
                 <div className="flex flex-col gap-4 mt-4">
                     {isCreatingNewEnum && (
                         <div>
-                            <Text strong className="mb-1 block">新字典属性名称:</Text>
+                            <Text strong className="mb-1 block">新字段名称：</Text>
                             <Input
-                                placeholder="例如: 轮辋材质"
+                                placeholder="例如：轮辋材质"
                                 value={editingKey}
                                 onChange={e => setEditingKey(e.target.value)}
                             />
@@ -981,7 +1019,7 @@ const ConfigManagerView: React.FC = () => {
                 }}
                 onCancel={() => setFieldCreateModal({ open: false, value: '' })}
                 okText="创建并加入"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input
                     autoFocus
@@ -1078,7 +1116,7 @@ const ConfigManagerView: React.FC = () => {
                 }}
                 onCancel={() => setFieldBatchModal({ open: false, value: '' })}
                 okText="导入并去重"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input.TextArea
                     rows={6}
@@ -1112,7 +1150,7 @@ const ConfigManagerView: React.FC = () => {
                 }}
                 onCancel={() => setFieldGroupModal({ open: false, mode: 'create', value: '' })}
                 okText="确认"
-                destroyOnClose
+                destroyOnHidden
             >
                 <Input
                     autoFocus
@@ -1302,7 +1340,7 @@ const TagGroupsConfig: React.FC<TagGroupsConfigProps> = ({
     return (
         <div className="p-4 flex flex-col gap-6">
             <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-5">
-                <div className="rounded-md border border-default surface-container p-4">
+                <div className="min-w-0 rounded-md border border-default surface-container p-4">
                     <div className="flex items-center justify-between gap-3 mb-3">
                         <div className="text-title font-semibold text-1">标签分组</div>
                         <Button icon={<PlusOutlined />} onClick={onAddGroup}>新建分组</Button>
@@ -1344,7 +1382,7 @@ const TagGroupsConfig: React.FC<TagGroupsConfigProps> = ({
                     </div>
                 </div>
 
-                                <div className="rounded-md border border-default surface-container p-4">
+                                <div className="min-w-0 rounded-md border border-default surface-container p-4">
                     {selected ? (
                         selected.id === UNGROUPED_ID ? (
                             <>

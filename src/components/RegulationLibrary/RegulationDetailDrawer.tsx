@@ -2,7 +2,6 @@ import React from 'react';
 import {
     Alert,
     Button,
-    Descriptions,
     Divider,
     Drawer,
     Empty,
@@ -16,38 +15,62 @@ import {
     Typography,
     message,
 } from 'antd';
-import { DeleteOutlined, EditOutlined, ExportOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
+    CopyOutlined,
+    DeleteOutlined,
+    EditOutlined,
+    ExportOutlined,
+    FilePdfOutlined,
+    FolderOpenOutlined,
+    LinkOutlined,
+    SafetyCertificateOutlined,
+} from '@ant-design/icons';
+import { formatErrorMessage } from '../../utils/errorMessage';
+import { PLATFORM_COPY } from '../../constants/copy';
+import { verifyGbStandard } from '../../utils/regulationIO';
+import {
+    applyVerifyResult,
     baseNameOf,
     buildVersionChains,
     deriveStatus,
+    emptyRecord,
     formatSize,
+    isGbStandardNo,
     issueText,
     recordIssue,
+    regulationRecordKey,
     sitesForLevel,
     splitStandardNoYear,
     STATUS_VALUES,
+    type GbVerifyResult,
     type RegulationRecord,
     type RegulationVocab,
     type SiteTemplate,
 } from '../../utils/regulationTypes';
 import { STATUS_TONE } from './RegulationTable';
+import RegulationVerifyCard from './RegulationVerifyCard';
 import StatusDot from '../common/StatusDot';
 
 const { Text, Title } = Typography;
 
 interface Props {
     open: boolean;
+    /** true = 手工新建无 PDF 的法规记录（设计 Q8） */
+    creating?: boolean;
     record: RegulationRecord | null;
     allRecords: RegulationRecord[];
     sites: SiteTemplate[];
     vocab: RegulationVocab;
     /** 打开原件（系统默认应用；设计 Q17：无法定位到命中页） */
     onOpenFile: (record: RegulationRecord) => void;
+    /** 复制 PDF 文件引用进系统剪贴板 */
+    onCopyFile?: (record: RegulationRecord) => void;
+    /** 在文件管理器中定位该原件 */
+    onRevealFile?: (record: RegulationRecord) => void;
     /** 切到版本链里的另一版 */
     onSelectVersion: (record: RegulationRecord) => void;
-    /** 保存编辑（身份+版本 或 其它字段变更） */
-    onSave: (record: RegulationRecord) => Promise<void>;
+    /** 保存编辑或新建（previousKey 为编辑前的定位键，改号/改年份时替换旧条目） */
+    onSave: (record: RegulationRecord, previousKey?: string) => Promise<void>;
     /** 删除该记录（只删元数据，不动文件） */
     onDelete: (record: RegulationRecord) => Promise<void>;
     onClose: () => void;
@@ -84,18 +107,21 @@ const toForm = (r: RegulationRecord): FormValues => ({
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * 记录详情（设计 Q13/Q17）——同时是**唯一的编辑入口**。
+ * 记录详情与新建抽屉（设计 Q8/Q13/Q17 + 2026-11-22 §2.3/§2.4）。
  *
- * 承载：基本信息、版本链/替代关系、健康告警、权威查询入口、编辑与删除。
- * 「权威查询」是**跳转**（拼 URL 交系统浏览器）；带自动回填的「核验」是 P1（设计 §5.4）。
+ * 承载：基本信息、快捷文件操作（打开/复制/定位）、单条国标权威核验与人工确认回填、
+ * 版本链、手工新建与编辑删除。
  */
 const RegulationDetailDrawer: React.FC<Props> = ({
     open,
+    creating = false,
     record,
     allRecords,
     sites,
     vocab,
     onOpenFile,
+    onCopyFile,
+    onRevealFile,
     onSelectVersion,
     onSave,
     onDelete,
@@ -104,33 +130,113 @@ const RegulationDetailDrawer: React.FC<Props> = ({
     const [form] = Form.useForm<FormValues>();
     const [editing, setEditing] = React.useState(false);
     const [saving, setSaving] = React.useState(false);
+    const [verifying, setVerifying] = React.useState(false);
+    const [verifyResult, setVerifyResult] = React.useState<GbVerifyResult | null>(null);
+    const [verifyError, setVerifyError] = React.useState<string | null>(null);
+    const [applyingVerify, setApplyingVerify] = React.useState(false);
 
-    // 打开/切换记录时重置编辑态
+    const activeRecord = React.useMemo(
+        () => (creating ? emptyRecord({ level: vocab.levels[0] ?? '国标' }) : record),
+        [creating, record, vocab.levels],
+    );
+
+    // 打开/切换记录时重置编辑态与核验结果
     React.useEffect(() => {
-        setEditing(false);
-    }, [record?.standardNo, record?.year, open]);
+        setEditing(creating);
+        setVerifyResult(null);
+        setVerifyError(null);
+    }, [creating, record?.standardNo, record?.year, open]);
 
     React.useEffect(() => {
-        if (record) form.setFieldsValue(toForm(record));
-    }, [record, form]);
+        if (open && activeRecord) {
+            form.setFieldsValue(toForm(activeRecord));
+        }
+    }, [open, activeRecord, form]);
 
     const chain = React.useMemo(() => {
-        if (!record) return [];
+        if (!activeRecord || creating) return [];
         const chains = buildVersionChains(allRecords);
-        return chains.get(record.standardNo) ?? [record];
-    }, [record, allRecords]);
+        return chains.get(activeRecord.standardNo) ?? [activeRecord];
+    }, [activeRecord, creating, allRecords]);
 
-    if (!record) return null;
+    if (!activeRecord) return null;
 
-    const status = deriveStatus(record);
-    const issue = recordIssue(record);
-    const entries = sitesForLevel(sites, record.level);
+    const status = deriveStatus(activeRecord);
+    const issue = recordIssue(activeRecord);
+    const entries = sitesForLevel(sites, activeRecord.level);
+    const canVerify = !creating && isGbStandardNo(activeRecord.standardNo);
+    const hasAccessibleFile = Boolean(
+        activeRecord.fileName && !activeRecord.fileMissing && !activeRecord.notDownloaded,
+    );
+
+    const openExternalUrl = async (url: string) => {
+        try {
+            const { openUrl } = await import('@tauri-apps/plugin-opener');
+            await openUrl(url);
+        } catch (e) {
+            message.error(formatErrorMessage('打开权威站点失败', e));
+        }
+    };
 
     const openAuthority = async (site: SiteTemplate) => {
-        const { formatSiteUrl } = await import('../../utils/regulationTypes');
-        const url = formatSiteUrl(site.urlTemplate, record.standardNo);
-        const { openUrl } = await import('@tauri-apps/plugin-opener');
-        await openUrl(url);
+        try {
+            const { formatSiteUrl } = await import('../../utils/regulationTypes');
+            const url = formatSiteUrl(site.urlTemplate, activeRecord.standardNo);
+            await openExternalUrl(url);
+        } catch (e) {
+            message.error(formatErrorMessage('打开权威站点失败', e));
+        }
+    };
+
+    const handleVerifySingle = async () => {
+        setVerifying(true);
+        setVerifyError(null);
+        try {
+            const res = await verifyGbStandard(activeRecord.standardNo, activeRecord.year);
+            setVerifyResult(res);
+        } catch (e) {
+            setVerifyResult(null);
+            setVerifyError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setVerifying(false);
+        }
+    };
+
+    const handleApplySingleVerify = async () => {
+        const matched = verifyResult?.matched;
+        if (!matched) return;
+        setApplyingVerify(true);
+        try {
+            const next = applyVerifyResult(activeRecord, matched);
+            await onSave(next, regulationRecordKey(activeRecord));
+            message.success('已采纳权威信息并保存');
+            setVerifyResult(null);
+        } catch (e) {
+            message.error(formatErrorMessage('回填保存失败', e));
+        } finally {
+            setApplyingVerify(false);
+        }
+    };
+
+    const handleRequestClose = () => {
+        if (editing && form.isFieldsTouched()) {
+            Modal.confirm({
+                title: '放弃未保存的修改？',
+                content: creating
+                    ? '当前正在新建法规记录，关闭后填写的内容会丢失。'
+                    : '当前正在编辑法规记录，关闭后未保存的修改会丢失。',
+                okText: '放弃并关闭',
+                okType: 'danger',
+                cancelText: '继续编辑',
+                onOk: () => {
+                    setEditing(false);
+                    form.setFieldsValue(toForm(activeRecord));
+                    onClose();
+                },
+            });
+            return;
+        }
+        onClose();
     };
 
     const handleSave = async () => {
@@ -142,7 +248,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
         }
         const split = splitStandardNoYear(values.standardNo);
         const next: RegulationRecord = {
-            ...record,
+            ...activeRecord,
             standardNo: split.standardNo,
             year: values.year.trim() || split.year || null,
             title: values.title.trim(),
@@ -150,7 +256,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
             domains: values.domains ?? [],
             publishedAt: values.publishedAt.trim() || null,
             effectiveAt: values.effectiveAt.trim() || null,
-            status: values.status,
+            status: values.status ?? '',
             statusOverridden: values.statusOverridden,
             replaces: values.replacesText
                 .split(/[、,，\s]+/)
@@ -159,12 +265,14 @@ const RegulationDetailDrawer: React.FC<Props> = ({
             note: values.note,
         };
 
-        // 身份+版本若改动，可能撞上库里已有的另一条——必须显式确认（ADR-0002 永不静默覆盖）
-        const key = (r: Pick<RegulationRecord, 'standardNo' | 'year'>) =>
-            `${splitStandardNoYear(r.standardNo).standardNo}@${r.year ?? splitStandardNoYear(r.standardNo).year ?? ''}`;
-        const clash = allRecords.find(
-            r => r !== record && key(r) === key({ standardNo: next.standardNo, year: next.year }),
-        );
+        const prevKey = creating ? undefined : regulationRecordKey(activeRecord);
+        const nextKey = regulationRecordKey(next);
+
+        // 身份+版本若改动或新建撞上已有记录 → 必须显式确认（ADR-0002 永不静默覆盖）
+        const clash = allRecords.find(r => {
+            const k = regulationRecordKey(r);
+            return k === nextKey && k !== prevKey;
+        });
         if (clash) {
             const ok = await new Promise<boolean>(resolve => {
                 Modal.confirm({
@@ -181,11 +289,12 @@ const RegulationDetailDrawer: React.FC<Props> = ({
 
         setSaving(true);
         try {
-            await onSave(next);
+            await onSave(next, prevKey);
             setEditing(false);
-            message.success('已保存');
+            message.success(creating ? '已新建法规记录' : '已保存');
+            if (creating) onClose();
         } catch (e) {
-            message.error(e instanceof Error ? e.message : '保存失败');
+            message.error(formatErrorMessage('保存失败', e));
         } finally {
             setSaving(false);
         }
@@ -195,7 +304,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
         const ok = await new Promise<boolean>(resolve => {
             Modal.confirm({
                 title: '删除这条记录？',
-                content: '只删除库里的元数据登记，不会动 iCloud 里的 PDF 文件。',
+                content: '仅删除法规记录，不会改动原 PDF 文件。',
                 okText: '删除',
                 okButtonProps: { danger: true },
                 cancelText: '取消',
@@ -205,30 +314,44 @@ const RegulationDetailDrawer: React.FC<Props> = ({
         });
         if (!ok) return;
         try {
-            await onDelete(record);
+            await onDelete(activeRecord);
             message.success('已删除');
             onClose();
         } catch (e) {
-            message.error(e instanceof Error ? e.message : '删除失败');
+            message.error(formatErrorMessage('删除失败', e));
         }
     };
 
     return (
         <Drawer
             open={open}
-            onClose={onClose}
+            onClose={handleRequestClose}
             width={640}
             title={
-                <Space size={8} wrap>
-                    <Text strong>{record.standardNo || '（无标准号）'}</Text>
-                    {record.year && <Tag>{record.year}</Tag>}
-                    <StatusDot tone={STATUS_TONE[status] ?? 'neutral'}>{status}</StatusDot>
-                </Space>
+                creating ? (
+                    <Text strong>新建法规记录（无文件）</Text>
+                ) : (
+                    <Space size={8} wrap>
+                        <Text strong>{activeRecord.standardNo || '（无标准号）'}</Text>
+                        {activeRecord.year && <Tag>{activeRecord.year}</Tag>}
+                        <StatusDot tone={STATUS_TONE[status] ?? 'neutral'}>{status}</StatusDot>
+                    </Space>
+                )
             }
             extra={
                 editing ? (
                     <Space>
-                        <Button size="small" onClick={() => { setEditing(false); form.setFieldsValue(toForm(record)); }}>
+                        <Button
+                            size="small"
+                            onClick={() => {
+                                if (creating) {
+                                    handleRequestClose();
+                                } else {
+                                    setEditing(false);
+                                    form.setFieldsValue(toForm(activeRecord));
+                                }
+                            }}
+                        >
                             取消
                         </Button>
                         <Button size="small" type="primary" loading={saving} onClick={() => void handleSave()}>
@@ -248,7 +371,18 @@ const RegulationDetailDrawer: React.FC<Props> = ({
             }
         >
             {editing ? (
-                <Form form={form} layout="vertical" size="small" initialValues={toForm(record)}>
+                <Form
+                    form={form}
+                    layout="vertical"
+                    size="small"
+                    initialValues={toForm(activeRecord)}
+                    onValuesChange={(changed: Partial<FormValues>) => {
+                        // 选定「已被替代 / 废止」时自动开启锁定状态，防止保存后被日期推导覆盖回去
+                        if (changed.status === '已被替代' || changed.status === '废止') {
+                            form.setFieldValue('statusOverridden', true);
+                        }
+                    }}
+                >
                     <Form.Item
                         name="standardNo"
                         label="标准号（身份键）"
@@ -266,7 +400,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                         </Form.Item>
                     </Space>
                     <Form.Item name="title" label="名称" rules={[{ required: true, message: '请填名称' }]}>
-                        <Input />
+                        <Input placeholder="标准中文全称" />
                     </Form.Item>
                     <Form.Item name="domains" label="主题域（可多选）">
                         <Select
@@ -290,7 +424,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                                 },
                             ]}
                         >
-                            <Input placeholder="2024-08-23" />
+                            <Input placeholder="2024-08-23" allowClear />
                         </Form.Item>
                         <Form.Item
                             name="effectiveAt"
@@ -306,7 +440,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                                 },
                             ]}
                         >
-                            <Input placeholder="2026-01-01" />
+                            <Input placeholder="2026-01-01" allowClear />
                         </Form.Item>
                     </Space>
                     <Form.Item name="status" label="状态">
@@ -320,7 +454,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                         name="statusOverridden"
                         label="锁定状态（人工覆盖）"
                         valuePropName="checked"
-                        extra="开启后不再随日期自动推导。「已被替代 / 废止」无法从日期推出，需在此人工指定"
+                        extra="选择「已被替代 / 废止」时会自动开启，开启后不再随实施日期覆盖"
                     >
                         <Switch />
                     </Form.Item>
@@ -328,12 +462,14 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                         <Input placeholder="GB 1589-2016" />
                     </Form.Item>
                     <Form.Item name="note" label="备注">
-                        <Input.TextArea rows={2} />
+                        <Input.TextArea rows={3} placeholder="关键条款摘录、适用车型或待购说明" />
                     </Form.Item>
                 </Form>
             ) : (
                 <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                    <Text>{record.title || '（无名称）'}</Text>
+                    <Text className="text-body font-medium text-1">
+                        {activeRecord.title || '（无名称）'}
+                    </Text>
 
                     {issue && (
                         <Alert
@@ -343,49 +479,120 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                         />
                     )}
 
-                    <Descriptions size="small" column={1} bordered>
-                        <Descriptions.Item label="层级">
-                            {record.level ? <Tag>{record.level}</Tag> : '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="主题域">
-                            {record.domains?.length
-                                ? record.domains.map(d => (
-                                      <Tag key={d} color="geekblue">
-                                          {d}
-                                      </Tag>
-                                  ))
-                                : '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="发布日期">{record.publishedAt || '—'}</Descriptions.Item>
-                        <Descriptions.Item label="实施日期">{record.effectiveAt || '—'}</Descriptions.Item>
-                        <Descriptions.Item label="替代">
-                            {record.replaces?.length ? record.replaces.join('、') : '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="文件">
-                            {record.fileName ? (
-                                <Space direction="vertical" size={2}>
-                                    <Text style={{ fontSize: 'var(--fs-aux)' }}>{baseNameOf(record.fileName)}</Text>
-                                    <Text type="secondary" style={{ fontSize: 'var(--fs-aux)' }}>
-                                        {formatSize(record.fileSize)}
-                                        {record.textLayer === 'none' && ' · 扫描件（正文不可检索）'}
-                                    </Text>
-                                </Space>
-                            ) : (
-                                <Text type="secondary">未收录（仅有元数据）</Text>
-                            )}
-                        </Descriptions.Item>
-                        {record.note && <Descriptions.Item label="备注">{record.note}</Descriptions.Item>}
-                    </Descriptions>
+                    {/* 快捷动作条：打开 / 复制文件 / 定位文件 / 国标核验 */}
+                    <Space wrap size={8}>
+                        {activeRecord.fileName && !activeRecord.fileMissing && (
+                            <Button
+                                icon={<FilePdfOutlined />}
+                                onClick={() => onOpenFile(activeRecord)}
+                                disabled={activeRecord.notDownloaded}
+                            >
+                                {activeRecord.notDownloaded ? '文件未下载到本机' : '打开原件'}
+                            </Button>
+                        )}
+                        {onCopyFile && hasAccessibleFile && (
+                            <Button
+                                icon={<CopyOutlined />}
+                                onClick={() => onCopyFile(activeRecord)}
+                            >
+                                复制文件
+                            </Button>
+                        )}
+                        {onRevealFile && activeRecord.fileName && !activeRecord.fileMissing && (
+                            <Button
+                                icon={<FolderOpenOutlined />}
+                                onClick={() => onRevealFile(activeRecord)}
+                            >
+                                {PLATFORM_COPY.revealInFileManager}
+                            </Button>
+                        )}
+                        {canVerify && (
+                            <Button
+                                icon={<SafetyCertificateOutlined />}
+                                loading={verifying}
+                                onClick={() => void handleVerifySingle()}
+                            >
+                                核验国标状态
+                            </Button>
+                        )}
+                    </Space>
 
-                    {record.fileName && !record.fileMissing && (
-                        <Button
-                            icon={<ReloadOutlined />}
-                            onClick={() => onOpenFile(record)}
-                            disabled={record.notDownloaded}
-                        >
-                            {record.notDownloaded ? '文件未下载到本机' : '打开原件'}
-                        </Button>
-                    )}
+                    {/* 单条国标核验结果对比卡 */}
+                    <RegulationVerifyCard
+                        record={activeRecord}
+                        result={verifyResult}
+                        error={verifyError}
+                        applying={applyingVerify}
+                        onApply={() => void handleApplySingleVerify()}
+                        onDismissError={() => setVerifyError(null)}
+                        onDismissResult={() => setVerifyResult(null)}
+                    />
+
+                    <div className="rounded-lg border border-default surface-container divide-y divide-[var(--border-default)] overflow-hidden">
+                        <div className="flex items-start gap-3 px-3.5 py-2.5">
+                            <span className="w-16 shrink-0 text-aux text-3">层级</span>
+                            <div className="flex-1 min-w-0 text-body text-1">
+                                {activeRecord.level ? (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded surface-inset border border-default text-aux text-2">
+                                        {activeRecord.level}
+                                    </span>
+                                ) : (
+                                    <span className="text-3">—</span>
+                                )}
+                            </div>
+                        </div>
+                        <div className="flex items-start gap-3 px-3.5 py-2.5">
+                            <span className="w-16 shrink-0 text-aux text-3">主题域</span>
+                            <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
+                                {activeRecord.domains?.length
+                                    ? activeRecord.domains.map(d => (
+                                          <span
+                                              key={d}
+                                              className="inline-flex items-center px-2 py-0.5 rounded bg-brand-weak text-brand text-aux"
+                                          >
+                                              {d}
+                                          </span>
+                                      ))
+                                    : <span className="text-body text-3">—</span>}
+                            </div>
+                        </div>
+                        <div className="flex items-start gap-3 px-3.5 py-2.5">
+                            <span className="w-16 shrink-0 text-aux text-3">发布日期</span>
+                            <span className="flex-1 min-w-0 text-body text-1 tabular-nums">{activeRecord.publishedAt || '—'}</span>
+                        </div>
+                        <div className="flex items-start gap-3 px-3.5 py-2.5">
+                            <span className="w-16 shrink-0 text-aux text-3">实施日期</span>
+                            <span className="flex-1 min-w-0 text-body text-1 tabular-nums">{activeRecord.effectiveAt || '—'}</span>
+                        </div>
+                        <div className="flex items-start gap-3 px-3.5 py-2.5">
+                            <span className="w-16 shrink-0 text-aux text-3">替代</span>
+                            <span className="flex-1 min-w-0 text-body text-1">
+                                {activeRecord.replaces?.length ? activeRecord.replaces.join('、') : '—'}
+                            </span>
+                        </div>
+                        <div className="flex items-start gap-3 px-3.5 py-2.5">
+                            <span className="w-16 shrink-0 text-aux text-3">文件</span>
+                            <div className="flex-1 min-w-0">
+                                {activeRecord.fileName ? (
+                                    <div className="space-y-0.5">
+                                        <div className="text-aux text-1 break-all">{baseNameOf(activeRecord.fileName)}</div>
+                                        <div className="text-caption text-3 tabular-nums">
+                                            {formatSize(activeRecord.fileSize)}
+                                            {activeRecord.textLayer === 'none' && ' · 扫描件（正文不可检索）'}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <span className="text-aux text-3">未关联原件</span>
+                                )}
+                            </div>
+                        </div>
+                        {activeRecord.note && (
+                            <div className="flex items-start gap-3 px-3.5 py-2.5">
+                                <span className="w-16 shrink-0 text-aux text-3">备注</span>
+                                <span className="flex-1 min-w-0 text-body text-2 whitespace-pre-wrap">{activeRecord.note}</span>
+                            </div>
+                        )}
+                    </div>
 
                     <div>
                         <Title level={5} style={{ marginBottom: 6 }}>
@@ -411,7 +618,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                         )}
                         <div style={{ marginTop: 4 }}>
                             <Text type="secondary" style={{ fontSize: 'var(--fs-aux)' }}>
-                                在浏览器中打开权威站点核对版本与状态；本工具不发网络请求。
+                                在浏览器中打开对应权威站点核对版本与原文；国标也可直接点击上方「核验国标状态」自动查询。
                             </Text>
                         </div>
                     </div>
@@ -430,7 +637,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                             <Space direction="vertical" size={4} style={{ width: '100%' }}>
                                 {chain.map(v => {
                                     const vs = deriveStatus(v);
-                                    const current = v.year === record.year;
+                                    const current = v.year === activeRecord.year;
                                     return (
                                         <Space key={v.year ?? 'none'} size={8}>
                                             <Tag color={current ? 'blue' : 'default'}>{v.year ?? '无年份'}</Tag>
@@ -439,7 +646,7 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                                                 style={{
                                                     fontSize: 'var(--fs-aux)',
                                                     cursor: current ? 'default' : 'pointer',
-                                                    color: current ? undefined : '#1677ff',
+                                                    color: current ? undefined : 'var(--brand)',
                                                 }}
                                                 onClick={() => !current && onSelectVersion(v)}
                                             >
@@ -458,9 +665,9 @@ const RegulationDetailDrawer: React.FC<Props> = ({
                         <Title level={5} style={{ marginBottom: 6 }}>
                             知识卡
                         </Title>
-                        {record.knowledgeCards?.length ? (
+                        {activeRecord.knowledgeCards?.length ? (
                             <Space direction="vertical" size={2}>
-                                {record.knowledgeCards.map(c => (
+                                {activeRecord.knowledgeCards.map(c => (
                                     <Space key={c} size={4}>
                                         <LinkOutlined />
                                         <Text style={{ fontSize: 'var(--fs-aux)' }}>{baseNameOf(c)}</Text>

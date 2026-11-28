@@ -1,17 +1,32 @@
 import type { VehicleParams } from './types';
 
-export const parseTireSpec = (spec: string): number | null => {
+export interface TireDetails {
+  radius: number;
+  width: number;
+}
+
+/** 解析轮胎规格（如 215/75R16LT）→ 轮径（mm）与胎宽（mm） */
+export const parseTireDetails = (spec: string): TireDetails | null => {
   try {
     const match = spec.match(/(\d{3})\/(\d{2})[R|r](\d{2})/);
     if (match) {
-      const width = parseInt(match[1]);
-      const ratio = parseInt(match[2]);
-      const rim = parseInt(match[3]);
+      const width = parseInt(match[1], 10);
+      const ratio = parseInt(match[2], 10);
+      const rim = parseInt(match[3], 10);
       const diameter = rim * 25.4 + 2 * width * (ratio / 100);
-      return Math.round(diameter / 2);
+      return {
+        radius: Math.round(diameter / 2),
+        width,
+      };
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return null;
+};
+
+export const parseTireSpec = (spec: string): number | null => {
+  return parseTireDetails(spec)?.radius ?? null;
 };
 
 const PATTERNS = [
@@ -30,6 +45,13 @@ const PATTERNS = [
   { regex: /壁厚[=:：]\s*\d{1,3}/i },
   { regex: /间隙[=:：]\s*\d{1,3}/i },
   { regex: /轮胎[=:：]\s*[0-9]{3}\/[0-9]{2}[R|r][0-9]{2}[A-Za-z]*/i },
+  { regex: /电量[=:：]\s*\d{1,3}(?:\.\d+)?/i },
+  { regex: /载重[=:：]\s*\d{2,5}/i },
+  { regex: /车速[=:：]\s*\d{1,3}/i },
+  { regex: /转角[=:：]\s*\d{1,2}(?:\.\d)?/i },
+  { regex: /智驾功耗[=:：]\s*\d{2,4}/i },
+  { regex: /电机功率[=:：]\s*\d{1,3}(?:\.\d+)?/i },
+  { regex: /雷达下视[=:：]\s*\d{1,2}(?:\.\d)?/i },
 ];
 
 export const validateImportLines = (text: string): { validLines: Set<number>; errorLines: Set<number> } => {
@@ -82,6 +104,13 @@ export const parseConfigText = (text: string): { updates: Partial<VehicleParams>
     { key: 'departureAngle', regex: /离去角[=:：]\s*(\d{1,2}(?:\.\d)?)/i },
     { key: 'cargoWallThickness', regex: /壁厚[=:：]\s*(\d{1,3})/i },
     { key: 'cargoGap', regex: /间隙[=:：]\s*(\d{1,3})/i },
+    { key: 'batteryKwh', regex: /电量[=:：]\s*(\d{1,3}(?:\.\d+)?)/i },
+    { key: 'payloadKg', regex: /载重[=:：]\s*(\d{2,5})/i },
+    { key: 'cruiseSpeedKmh', regex: /车速[=:：]\s*(\d{1,3})/i },
+    { key: 'maxSteerAngleDeg', regex: /转角[=:：]\s*(\d{1,2}(?:\.\d)?)/i },
+    { key: 'autonomousPowerW', regex: /智驾功耗[=:：]\s*(\d{2,4})/i },
+    { key: 'motorPeakPowerKw', regex: /电机功率[=:：]\s*(\d{1,3}(?:\.\d+)?)/i },
+    { key: 'lidarVfovDownDeg', regex: /雷达下视[=:：]\s*(\d{1,2}(?:\.\d)?)/i },
   ];
   kvPatterns.forEach(({ key, regex }) => {
     const match = text.match(regex);
@@ -94,8 +123,11 @@ export const parseConfigText = (text: string): { updates: Partial<VehicleParams>
   const tireMatch = text.match(/轮胎[=:：]\s*([0-9]{3}\/[0-9]{2}[R|r][0-9]{2}[A-Za-z]*)/i);
   if (tireMatch) {
     updates.tireSpec = tireMatch[1];
-    const r = parseTireSpec(tireMatch[1]);
-    if (r) updates.wheelRadius = r;
+    const details = parseTireDetails(tireMatch[1]);
+    if (details) {
+      updates.wheelRadius = details.radius;
+      updates.tireWidth = details.width;
+    }
   }
 
   if (Object.keys(updates).length === 0) {

@@ -56,18 +56,12 @@ export interface CustomFieldsConfig {
 export const DEFAULT_SHEET_NAME = '产品准入导入模版';
 export const DEFAULT_FILE_NAME_PATTERN = '车上云系统导入_{车型}_{日期}';
 
-export const DEFAULT_FIELD_GROUPS: FieldGroupConfigItem[] = [
-    {
-        id: 'system-required',
-        name: '系统必填字段',
-        fields: [],
-    },
-    {
-        id: 'quality-check',
-        name: '质量验车字段',
-        fields: [],
-    },
-];
+/**
+ * 默认核心字段组（资产治理 2.0 清理）：
+ * 不再硬编码「系统必填字段」「质量验车字段」空壳分组，新库默认为空，
+ * 由用户在「字段与词表 → 核心字段配置」按实际业务自由建组并指定必填基准。
+ */
+export const DEFAULT_FIELD_GROUPS: FieldGroupConfigItem[] = [];
 
 let cachedFieldGroups: FieldGroupConfigItem[] = DEFAULT_FIELD_GROUPS;
 let cachedExportFormats: ExportFormat[] = [];
@@ -157,18 +151,17 @@ export const normalizeFieldGroupsConfig = (customConfig: CustomFieldsConfig | nu
             .filter((group) => group.id && group.name);
     }
 
-    return [
-        {
-            id: 'system-required',
-            name: '系统必填字段',
-            fields: normalizeFields(customConfig.systemRequired || []),
-        },
-        {
-            id: 'quality-check',
-            name: '质量验车字段',
-            fields: normalizeFields(customConfig.qualityCheck || []),
-        },
-    ];
+    // 兼容极早期仅含 systemRequired / qualityCheck 数组的旧配置文件（有非空内容才迁移，空数组不造空壳组）
+    const legacyGroups: FieldGroupConfigItem[] = [];
+    const sysReq = normalizeFields(customConfig.systemRequired || []);
+    if (sysReq.length > 0) {
+        legacyGroups.push({ id: 'system-required', name: '系统必填字段', fields: sysReq });
+    }
+    const qc = normalizeFields(customConfig.qualityCheck || []);
+    if (qc.length > 0) {
+        legacyGroups.push({ id: 'quality-check', name: '质量验车字段', fields: qc });
+    }
+    return legacyGroups;
 };
 
 /**
@@ -197,8 +190,6 @@ export const reloadCustomFields = async (libraryPath: string): Promise<void> => 
 export const getFieldGroupsSync = (): FieldGroupConfigItem[] => cachedFieldGroups;
 export const getFieldGroupByIdSync = (groupId: string): FieldGroupConfigItem | undefined =>
     cachedFieldGroups.find((group) => group.id === groupId);
-export const getSystemRequiredFieldsSync = (): string[] => cachedFieldGroups.find((group) => group.id === 'system-required')?.fields || [];
-export const getQualityCheckFieldsSync = (): string[] => cachedFieldGroups.find((group) => group.id === 'quality-check')?.fields || [];
 export const getExportFormatsSync = (): ExportFormat[] => cachedExportFormats;
 
 /** 保存字段组 + 导出格式（同一文件，供设置页与填报页共用） */

@@ -1,8 +1,11 @@
 import { writeTextFile, readTextFile, exists, readDir, remove, rename, mkdir } from '@tauri-apps/plugin-fs';
 import { join } from '@tauri-apps/api/path';
-import type { SheetData, VehicleParameter } from '../types';
+import type { AssetCommitSource, SheetData, VehicleParameter } from '../types';
 import { getAssetBaseName, toAssetFileName } from './assetNaming';
 import { buildBatchTagUpdates } from './assetTagBatch';
+import { computeParamsContentHash } from './assetIdentity';
+import { reconcileHistoryIndex, syncHistoryIndexOnDelete, syncHistoryIndexOnRename } from './assetHistory';
+import { loadFacetValues, saveFacetValues } from './assetFacets';
 
 /**
  * 结构化的资产文件格式
@@ -12,6 +15,14 @@ export interface AssetFileFormat {
     productName: string;
     createdAt: string;
     updatedAt: string;
+    /** 人工显式区分版型（资产治理 2.0，可选） */
+    variant?: string;
+    /** 活体累计修订次数（缺省 1） */
+    revisionCount?: number;
+    /** 最近一次提交来源 */
+    lastSource?: AssetCommitSource;
+    /** 最近一次关联导入批次 ID */
+    lastBatchId?: string;
     parameters: VehicleParameter[];
 }
 
@@ -209,8 +220,20 @@ export interface AssetFileInfo {
     capacityRaw?: string | null;
     /** 准入等级原文（产品等级标准） */
     admissionLevelRaw?: string | null;
-    /** 准入编号列表（ZR...；导入查重判别：同公告号不同准入编号=不同车） */
+    /** 准入编号列表（ZR...；流程关联属性，不再作身份键） */
     admissionNos?: string[];
+    /** 年款原文（年款 / 车型年款；两段式身份可选槽位 / 无公告车型必填维） */
+    modelYearRaw?: string | null;
+    /** 车型族群原文（参数「车型族群」，用于受控属性自动派生） */
+    vehicleFamilyRaw?: string | null;
+    /** 有效参数规范内容指纹（FNV-1a 64-bit hex，与 Rust scan_one 同算法） */
+    contentHash?: string;
+    /** 人工显式区分版型（可选） */
+    variant?: string | null;
+    /** 活体累计修订次数（缺省 1） */
+    revisionCount?: number;
+    /** 最近一次提交来源 */
+    lastSource?: AssetCommitSource | string | null;
 }
 
 /**
@@ -230,6 +253,9 @@ export const invalidateAssetScanCache = (): void => {
     scanCache = null;
     scanCacheVersion += 1;
 };
+
+/** 供上层快照缓存感知扫描缓存失效版本（同步失效，避免读到旧快照） */
+export const getAssetScanCacheVersion = (): number => scanCacheVersion;
 
 /**
  * 遍历并轻量解析资产库的所有文件，获得核心元信息和概览统计
@@ -308,6 +334,9 @@ const scanAssetFiles = async (libraryPath: string): Promise<AssetFileInfo[]> => 
                             .map(p => textOf(p))
                             .filter((v): v is string => !!v)
                     ));
+                    const modelYearRaw = firstOf(['年款', '车型年款', '年款/版本']);
+                    const vehicleFamilyRaw = firstOf(['车型族群']);
+                    const contentHash = computeParamsContentHash(params);
 
                     return {
                         fileName,
@@ -324,6 +353,12 @@ const scanAssetFiles = async (libraryPath: string): Promise<AssetFileInfo[]> => 
                         capacityRaw,
                         admissionLevelRaw,
                         admissionNos,
+                        modelYearRaw,
+                        vehicleFamilyRaw,
+                        contentHash,
+                        variant: parsed.variant?.trim() || null,
+                        revisionCount: Math.max(1, parsed.revisionCount ?? 1),
+                        lastSource: parsed.lastSource ?? null,
                     };
                 } catch (e) {
                     console.warn(`Failed to parse asset file ${fileName}`, e);
@@ -393,6 +428,11 @@ export const loadAssetFile = async (libraryPath: string, fileName: string): Prom
             // 文件级元数据（读-改-写保真：saveAssetFile 需要 productName，且不应重置 createdAt）
             productName: parsed.productName,
             createdAt: parsed.createdAt,
+            updatedAt: parsed.updatedAt,
+            variant: parsed.variant,
+            revisionCount: parsed.revisionCount,
+            lastSource: parsed.lastSource,
+            lastBatchId: parsed.lastBatchId,
         };
     } catch (error) {
         console.error("Failed to load asset file", error);
@@ -460,8 +500,10 @@ export const renameAssetFile = async (
             console.warn('Failed to sync tags during rename', e);
         }
 
-        // 同步治理元数据
+        // 同步治理元数据、受控属性覆盖与版本历史索引
         await syncMetaOnRename(libraryPath, finalOldName, finalNewName);
+        await syncFacetOverrideOnRename(libraryPath, finalOldName, finalNewName);
+        await syncHistoryIndexOnRename(libraryPath, finalOldName, finalNewName);
 
         invalidateAssetScanCache();
         return true;
@@ -517,8 +559,10 @@ export const renameAssetIdentity = async (
             console.warn('Failed to sync tags during unified asset rename', e);
         }
 
-        // 同步治理元数据
+        // 同步治理元数据、受控属性覆盖与版本历史索引
         await syncMetaOnRename(libraryPath, finalOldName, finalNewName);
+        await syncFacetOverrideOnRename(libraryPath, finalOldName, finalNewName);
+        await syncHistoryIndexOnRename(libraryPath, finalOldName, finalNewName);
 
         invalidateAssetScanCache();
         return {
@@ -589,8 +633,10 @@ export const deleteAssetFile = async (libraryPath: string, fileName: string): Pr
             console.warn('Failed to sync tags during delete', e);
         }
 
-        // 同步清除治理元数据
+        // 同步清除治理元数据、受控属性覆盖与版本历史索引
         await syncMetaOnDelete(libraryPath, finalFileName);
+        await syncFacetOverrideOnDelete(libraryPath, finalFileName);
+        await syncHistoryIndexOnDelete(libraryPath, finalFileName);
 
         invalidateAssetScanCache();
         return true;
@@ -632,6 +678,8 @@ export const archiveAssetFile = async (libraryPath: string, fileName: string): P
             console.warn('Failed to sync tags during archive', e);
         }
         await syncMetaOnDelete(libraryPath, finalFileName);
+        await syncFacetOverrideOnDelete(libraryPath, finalFileName);
+        await syncHistoryIndexOnDelete(libraryPath, finalFileName);
 
         invalidateAssetScanCache();
         return true;
@@ -639,6 +687,77 @@ export const archiveAssetFile = async (libraryPath: string, fileName: string): P
         console.error('Failed to archive asset file', error);
         return false;
     }
+};
+
+/**
+ * 批量彻底删除（归档至 _archive/）：一次读写清理全部标签/元数据/受控属性覆盖/历史索引，
+ * 避免循环调用 archiveAssetFile 造成 N×4 次全量旁路 IO。
+ */
+export const batchArchiveAssetFiles = async (
+    libraryPath: string,
+    fileNames: string[],
+): Promise<{ archived: string[]; failed: string[] }> => {
+    const normalized = Array.from(new Set(fileNames.map(n => (n.endsWith('.json') ? n : `${n}.json`))));
+    if (normalized.length === 0) return { archived: [], failed: [] };
+
+    const archiveDir = await join(libraryPath, ARCHIVE_DIR);
+    if (!await exists(archiveDir)) {
+        await mkdir(archiveDir, { recursive: true });
+    }
+
+    const archived: string[] = [];
+    const failed: string[] = [];
+    const stamp = Date.now();
+    for (let i = 0; i < normalized.length; i++) {
+        const name = normalized[i];
+        try {
+            const fullPath = await join(libraryPath, name);
+            if (!await exists(fullPath)) {
+                archived.push(name);
+                continue;
+            }
+            const targetPath = await join(archiveDir, `${stamp}_${i}_${name}`);
+            await rename(fullPath, targetPath);
+            archived.push(name);
+        } catch (e) {
+            console.error('批量归档失败', name, e);
+            failed.push(name);
+        }
+    }
+
+    if (archived.length > 0) {
+        const archivedSet = new Set(archived);
+        try {
+            const tags = await loadAssetTags(libraryPath);
+            let changed = false;
+            archivedSet.forEach(n => { if (tags[n]) { delete tags[n]; changed = true; } });
+            if (changed) await saveAssetTags(libraryPath, tags);
+        } catch (e) {
+            console.warn('批量归档同步标签失败', e);
+        }
+        try {
+            const meta = await loadAssetMeta(libraryPath);
+            let changed = false;
+            archivedSet.forEach(n => { if (meta[n]) { delete meta[n]; changed = true; } });
+            if (changed) await saveAssetMeta(libraryPath, meta);
+        } catch (e) {
+            console.warn('批量归档同步元数据失败', e);
+        }
+        try {
+            const facets = await loadFacetValues(libraryPath);
+            let changed = false;
+            archivedSet.forEach(n => { if (facets.assetLevel[n]) { delete facets.assetLevel[n]; changed = true; } });
+            if (changed) await saveFacetValues(libraryPath, facets);
+        } catch (e) {
+            console.warn('批量归档同步受控属性失败', e);
+        }
+        for (const n of archived) {
+            await syncHistoryIndexOnDelete(libraryPath, n);
+        }
+        invalidateAssetScanCache();
+    }
+
+    return { archived, failed };
 };
 
 // ==================== 标签管理 ====================
@@ -797,6 +916,36 @@ export const setAssetAlias = async (
     await saveAssetMeta(libraryPath, meta);
 };
 
+/**
+ * 批量设置/清除实例级显示别名：一次读盘 + 一次写盘，替代循环调用 setAssetAlias 的 N×2 次全量 IO。
+ */
+export const batchSetAssetAlias = async (
+    libraryPath: string,
+    entries: Array<{ fileName: string; alias: string | null | undefined }>,
+): Promise<void> => {
+    if (entries.length === 0) return;
+    const meta = await loadAssetMeta(libraryPath);
+    let changed = false;
+    for (const { fileName, alias } of entries) {
+        const existing = meta[fileName];
+        const trimmed = (alias ?? '').trim();
+        if (!trimmed) {
+            if (!existing || existing.alias === undefined) continue;
+            const { alias: _drop, ...rest } = existing;
+            void _drop;
+            if (Object.keys(rest).length === 0) delete meta[fileName];
+            else meta[fileName] = rest;
+            changed = true;
+        } else if (existing?.alias !== trimmed) {
+            meta[fileName] = { ...(existing || {}), alias: trimmed };
+            changed = true;
+        }
+    }
+    if (changed) {
+        await saveAssetMeta(libraryPath, meta);
+    }
+};
+
 /** 重命名资产时同步迁移治理元数据（与标签同步同款逻辑） */
 const syncMetaOnRename = async (libraryPath: string, oldName: string, newName: string): Promise<void> => {
     try {
@@ -824,9 +973,36 @@ const syncMetaOnDelete = async (libraryPath: string, fileName: string): Promise<
     }
 };
 
+/** 重命名资产时同步迁移受控属性覆盖（_facet_values.json assetLevel） */
+const syncFacetOverrideOnRename = async (libraryPath: string, oldName: string, newName: string): Promise<void> => {
+    try {
+        const facets = await loadFacetValues(libraryPath);
+        if (facets.assetLevel[oldName]) {
+            facets.assetLevel[newName] = facets.assetLevel[oldName];
+            delete facets.assetLevel[oldName];
+            await saveFacetValues(libraryPath, facets);
+        }
+    } catch (e) {
+        console.warn('Failed to sync facet overrides during rename', e);
+    }
+};
+
+/** 删除/归档资产时同步清除受控属性覆盖 */
+const syncFacetOverrideOnDelete = async (libraryPath: string, fileName: string): Promise<void> => {
+    try {
+        const facets = await loadFacetValues(libraryPath);
+        if (facets.assetLevel[fileName]) {
+            delete facets.assetLevel[fileName];
+            await saveFacetValues(libraryPath, facets);
+        }
+    } catch (e) {
+        console.warn('Failed to sync facet overrides during delete', e);
+    }
+};
+
 /**
- * 扫描对账：清理 _asset_tags.json / _asset_meta.json 中指向已不存在文件的悬空条目
- * （应用外手工删除/移动文件产生）。仅在发现悬空键时写盘。
+ * 扫描对账：清理 _asset_tags.json / _asset_meta.json / _facet_values.json / _history/_index.json
+ * 中指向已不存在文件的悬空条目（应用外手工删除/移动文件产生）。仅在发现悬空键时写盘。
  */
 export const reconcileSidecarEntries = async (
     libraryPath: string,
@@ -853,4 +1029,15 @@ export const reconcileSidecarEntries = async (
     } catch (e) {
         console.warn('Failed to reconcile asset meta', e);
     }
+    try {
+        const facets = await loadFacetValues(libraryPath);
+        const danglingFacets = Object.keys(facets.assetLevel).filter(k => !alive.has(k));
+        if (danglingFacets.length > 0) {
+            danglingFacets.forEach(k => delete facets.assetLevel[k]);
+            await saveFacetValues(libraryPath, facets);
+        }
+    } catch (e) {
+        console.warn('Failed to reconcile facet overrides', e);
+    }
+    await reconcileHistoryIndex(libraryPath, alive);
 };

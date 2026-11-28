@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useVehicleStore } from '../store/vehicleStore';
-import { getAssetFilesWithInfo, loadAssetMeta, loadAssetTags, type AssetFileInfo, type AssetMetaMap } from '../utils/assetManager';
+import { getAssetFilesWithInfo, getAssetScanCacheVersion, loadAssetMeta, loadAssetTags, type AssetFileInfo, type AssetMetaMap } from '../utils/assetManager';
 import { buildGovernanceReport, extractBrandNames } from '../utils/assetGovernance';
 import { getAssetTagGroupsSync } from '../utils/assetTagGroups';
 
@@ -28,39 +28,81 @@ const EMPTY_SNAPSHOT: AssetLibrarySnapshot = {
     loading: false,
 };
 
+/** 稳定引用：加载态不再每次渲染新建对象导致下游 useMemo 失效 */
+const LOADING_SNAPSHOT: AssetLibrarySnapshot = {
+    ...EMPTY_SNAPSHOT,
+    loading: true,
+};
+
+/**
+ * 模块级共享快照缓存：按 `(assetLibraryPath, assetVersion)` 去重，
+ * 避免 AssetPoolLayout / AssetCart / GlobalSearch / AliasResolver 等多处消费者
+ * 同时重复读盘 _asset_meta.json / _asset_tags.json 并重复执行 buildGovernanceReport。
+ */
+let sharedCache: {
+    key: string;
+    snapshot: AssetLibrarySnapshot | null;
+    promise: Promise<AssetLibrarySnapshot>;
+} | null = null;
+
+function fetchSharedSnapshot(libraryPath: string, key: string): Promise<AssetLibrarySnapshot> {
+    if (sharedCache && sharedCache.key === key) {
+        return sharedCache.promise;
+    }
+    const promise = (async (): Promise<AssetLibrarySnapshot> => {
+        try {
+            const [infos, tags, meta] = await Promise.all([
+                getAssetFilesWithInfo(libraryPath),
+                loadAssetTags(libraryPath),
+                loadAssetMeta(libraryPath),
+            ]);
+            const brandNames = extractBrandNames(getAssetTagGroupsSync().groups);
+            const latestSet = new Set(buildGovernanceReport(
+                infos, meta, brandNames, info => info.announceNos || [],
+            ).latestFileNames);
+            const snap: AssetLibrarySnapshot = { infos, tags, meta, latestSet, loading: false };
+            if (sharedCache?.key === key) {
+                sharedCache.snapshot = snap;
+            }
+            return snap;
+        } catch (e) {
+            console.error('加载资产库快照失败', e);
+            if (sharedCache?.key === key) {
+                sharedCache = null;
+            }
+            return EMPTY_SNAPSHOT;
+        }
+    })();
+    sharedCache = { key, snapshot: null, promise };
+    return promise;
+}
+
 export function useAssetLibrarySnapshot(): AssetLibrarySnapshot {
     const { assetLibraryPath, assetVersion } = useVehicleStore(useShallow(state => ({
         assetLibraryPath: state.assetLibraryPath,
         assetVersion: state.assetVersion,
     })));
-    // 按加载键（路径+版本）存结果：键不匹配 = 还在加载（loading 由键派生，不在 effect 里同步写状态）
-    const [loaded, setLoaded] = useState<{ key: string; snapshot: AssetLibrarySnapshot } | null>(null);
-    const key = assetLibraryPath ? `${assetLibraryPath}\u0000${assetVersion}` : '';
+    const scanVer = getAssetScanCacheVersion();
+    const key = assetLibraryPath ? `${assetLibraryPath}\u0000${assetVersion}\u0000${scanVer}` : '';
+    // 按加载键（路径+版本）存结果：若模块缓存已命中同键快照则直接同步初始化
+    const [loaded, setLoaded] = useState<{ key: string; snapshot: AssetLibrarySnapshot } | null>(() =>
+        key && sharedCache?.key === key && sharedCache.snapshot
+            ? { key, snapshot: sharedCache.snapshot }
+            : null,
+    );
 
     useEffect(() => {
-        if (!assetLibraryPath) return;
+        if (!assetLibraryPath || !key) return;
+        if (sharedCache?.key === key && sharedCache.snapshot) return;
         let cancelled = false;
-        (async () => {
-            try {
-                const [infos, tags, meta] = await Promise.all([
-                    getAssetFilesWithInfo(assetLibraryPath),
-                    loadAssetTags(assetLibraryPath),
-                    loadAssetMeta(assetLibraryPath),
-                ]);
-                if (cancelled) return;
-                const brandNames = extractBrandNames(getAssetTagGroupsSync().groups);
-                const latestSet = new Set(buildGovernanceReport(
-                    infos, meta, brandNames, info => info.announceNos || [],
-                ).latestFileNames);
-                setLoaded({ key, snapshot: { infos, tags, meta, latestSet, loading: false } });
-            } catch (e) {
-                console.error('加载资产库快照失败', e);
-                if (!cancelled) setLoaded({ key, snapshot: EMPTY_SNAPSHOT });
-            }
-        })();
+        void fetchSharedSnapshot(assetLibraryPath, key).then(snapshot => {
+            if (!cancelled) setLoaded({ key, snapshot });
+        });
         return () => { cancelled = true; };
-    }, [assetLibraryPath, assetVersion, key]);
+    }, [assetLibraryPath, key]);
 
     if (!assetLibraryPath) return EMPTY_SNAPSHOT;
-    return loaded?.key === key ? loaded.snapshot : { ...EMPTY_SNAPSHOT, loading: true };
+    if (loaded?.key === key) return loaded.snapshot;
+    if (sharedCache?.key === key && sharedCache.snapshot) return sharedCache.snapshot;
+    return LOADING_SNAPSHOT;
 }

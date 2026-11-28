@@ -11,15 +11,40 @@
 
 /* ---- 语义变量（单一源，与 themeConfig.ts 的 Palette 同值同步） ---- */
 :root {
-  /* 表面 · 岩灰三层（明色：越往内层越深，表达"凹陷/嵌入"） */
+  /* 表面 · 岩灰三层 + 侧栏/交互态（明色：越往内层越深，表达"凹陷/嵌入"） */
+  --surface-sidebar: #F2F4F8; /* 侧边导航第二中性层（略冷于画布，拉开桌面纵深） */
   --surface-1: #F7F8FA;      /* layout */
   --surface-2: #FFFFFF;      /* container / 卡片 */
-  --surface-3: #F1F3F6;      /* inset / 表头 / hover */
+  --surface-3: #F1F3F6;      /* inset / 表头 */
+  --surface-hover: #EEF1F6;  /* 交互悬停态（独立于表头，避免层次发平） */
+  --surface-active: #E6EAF2; /* 交互按压/轻选中态 */
   --surface-elevated: #FFFFFF; /* popover / dropdown / tooltip 抬高层 */
   --border-default: #E4E7EC; /* 层间分隔（装饰性，不承担控件可辨性） */
   --border-strong: #CCD1D9;  /* 装饰性强调 */
+  --border-hover: #B8C0CE;   /* 可交互边界悬停提亮 */
   --border-control: #CCD1D9; /* 控件描边（浅色靠白底填充差，1.5:1 即可） */
   --border-popover: #E4E7EC;
+  --elevation-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.70);
+
+  /* ===== 桌面工作台骨架 / 圆角 / 动效 / 层级 token（v4.2） ===== */
+  --shell-gutter: 12px;
+  --panel-gap: 12px;
+  --topbar-height: 40px;
+  --sidebar-width: 204px;
+  --sidebar-rail-width: 56px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --duration-micro: 90ms;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-exit: 130ms;
+  --duration-emphasis: 1200ms;
+  --z-sticky: 20;
+  --z-sidebar: 40;
+  --z-topbar: 50;
+  --z-popover: 1050;
+  --z-context-menu: 1200;
 
   /* 文字四级 */
   --text-1: #1A1D26;         /* 16.8:1 */
@@ -107,6 +132,8 @@
 
   /* 动效 token：UI 统一曲线（强 ease-out，弹层/展开/淡入共用） */
   --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.38, 0.64, 1);
 
   --scrollbar-thumb: #CCD1D9;
   --scrollbar-hover: #8A91A0;
@@ -158,14 +185,19 @@
    ③ 语义降纯抬明；④ 每个 token 与 :root 一一对应，不允许只定义一半。
    ==================================================================== */
 .dark {
+  --surface-sidebar: #12161E;
   --surface-1: #0E1116;
   --surface-2: #161B23;
   --surface-3: #202734;
+  --surface-hover: #1C2330;
+  --surface-active: #252E3E;
   --surface-elevated: #202734;
   --border-default: #2C3442;   /* 装饰性分隔：1.4:1，刻意低对比 */
   --border-strong: #3A4354;    /* 装饰性强调：1.7:1 */
+  --border-hover: #4B566B;     /* 可交互边界悬停提亮 */
   --border-control: #5B6684;   /* 控件描边：3.0:1（v4.1 D-02，暗色无填充差可用） */
   --border-popover: #333C4D;   /* 弹层描边：替代阴影承担抬升感 */
+  --elevation-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
   --text-1: #E6E9EF;           /* 14.2:1 */
   --text-2: #AAB2C0;           /*  8.1:1 */
@@ -263,11 +295,32 @@
 }
 
 /* ---- 语义工具类（组件里引用这些，不直接写死颜色） ---- */
+.surface-sidebar  { background-color: var(--surface-sidebar); }
 .surface-layout   { background-color: var(--surface-1); }
 .surface-container{ background-color: var(--surface-2); }
 .surface-inset    { background-color: var(--surface-3); }
 .surface-brand    { background-color: var(--brand); }
 .surface-success  { background-color: var(--success); }
+
+/* 精致键帽（⌘K / ⌘\ / 快捷键提示统一用此原语） */
+.vp-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--elevation-top-highlight);
+  white-space: nowrap;
+}
 
 .bg-brand-weak   { background-color: var(--brand-weak); }
 /* 实色品牌填充（白字）：暗色下 --brand 是浅色文字色，直接当底色会让白字看不清，填充一律走 --brand-fill */
@@ -312,9 +365,9 @@
   cursor: text;
   padding: 1px 4px;
   border-radius: 4px;
-  transition: background-color 0.12s var(--ease-ui);
+  transition: background-color var(--duration-micro) var(--ease-ui);
 }
-.cell-edit-text:hover { background-color: var(--surface-3); }
+.cell-edit-text:hover { background-color: var(--surface-hover); }
 .cell-edit-text:focus-visible { outline: 2px solid var(--brand-ring); outline-offset: 1px; }
 
 /* 表内纯文本展示列（参考值等）：与行内控件同一字号，避免大小不一 */
@@ -358,11 +411,14 @@
   padding: 0 8px;
   border-radius: 6px;
   /* 未选中的 chip 是浅底浅描边，不加悬停反馈时「能不能点」完全靠猜；
-     与 .cell-edit-text 同一档过渡（0.12s） */
-  transition: color 0.12s var(--ease-ui), border-color 0.12s var(--ease-ui),
-              background-color 0.12s var(--ease-ui);
+     统一使用 --duration-micro / --duration-fast + --ease-ui，按下微缩给手感 */
+  transition: transform var(--duration-micro) var(--ease-ui),
+              color var(--duration-fast) var(--ease-ui),
+              border-color var(--duration-fast) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui);
 }
 .ant-tag.chip-md:not(.tag-checked):hover { background-color: var(--surface-2); }
+.ant-tag.chip-md:not(.cursor-not-allowed):active { transform: scale(0.97); }
 
 /* 差异图例色条（结果页常驻图例用） */
 .legend-bar { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
@@ -407,33 +463,28 @@ body {
   background: var(--selection-bg);
 }
 
-/* 弹层表面：抬升 = 更亮表面 + 描边，阴影仅补充（暗色六禁④） */
+/* 弹层表面：抬升 = 更亮表面 + 描边 + 暗色顶缘微光，阴影仅补充 */
 .popover-surface {
   background: var(--surface-elevated);
   border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
 }
 
-/* ====================================================================
-   瞬跳补动效：display:none → 渲染会重启 CSS animation，
-   借此给保活切换的内容加淡入，退场不拖泥带水（crisp）。
-   ==================================================================== */
-@keyframes vp-fade-in {
-  from { opacity: 0; }
+/* 全局 Modal / Drawer 桌面级精修：暗色下描边 + 顶缘微光提供清晰抬升边界 */
+.ant-modal-root .ant-modal-mask {
+  backdrop-filter: blur(2px);
 }
-
-.vp-fade-in { animation: vp-fade-in 0.18s ease-out; }
-
-/* 工具栏类「从上方落位」：位移 + 淡入解释它从哪来 */
-@keyframes vp-slide-down {
-  from { opacity: 0; transform: translateY(-6px); }
+.ant-modal .ant-modal-container {
+  border: 1px solid var(--border-popover);
+  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
 }
-
-.vp-slide-down { animation: vp-slide-down 0.18s var(--ease-ui) both; }
-
-/* 工作台 Tab：antd 以 display:none 隐藏非活动 pane，激活即淡入 */
-.parameter-workbench-tabs .ant-tabs-tabpane {
-  animation: vp-fade-in 0.18s ease-out;
+/* 贴边通栏弹层（设置窗口 / ⌘K 命令面板）：消除 AntD v6 默认 20×24px 外框留白 */
+.vp-flush-modal .ant-modal-container {
+  padding: 0;
+  overflow: hidden;
+}
+.ant-drawer .ant-drawer-content {
+  border-left: 1px solid var(--border-popover);
 }
 
 /* 顶栏导航：可横向滚动但隐藏滚动条（常驻滚动条视觉像 bug） */
@@ -500,11 +551,15 @@ body {
   font-size: var(--fs-aux);
   color: var(--text-3);
 }
-/* 列表外壳内的表格贴边：外壳已有圆角与描边，表格再圆角会在表头两角露缝 */
+/* 列表外壳内的表格贴边：外壳已有圆角与描边，表格再圆角会在表头两角露缝。
+   fill（scroll.y）模式会把表头拆到独立 .ant-table-header（AntD 默认带顶圆角），一并归零。 */
 .list-shell .ant-table-wrapper .ant-table,
+.list-shell .ant-table-wrapper .ant-table table,
 .list-shell .ant-table-wrapper .ant-table-container,
-.list-shell .ant-table-wrapper .ant-table-thead > tr:first-child > *:first-child,
-.list-shell .ant-table-wrapper .ant-table-thead > tr:first-child > *:last-child {
+.list-shell .ant-table-wrapper .ant-table-header,
+.list-shell .ant-table-wrapper .ant-table-title,
+.list-shell .ant-table-wrapper .ant-table-footer,
+.list-shell .ant-table-wrapper .ant-table-thead > tr:first-child > * {
   border-radius: 0 !important;
 }
 /* 行内操作（RowActions）：常态中性，破坏性动作只在悬停时转红——
@@ -519,10 +574,15 @@ body {
   color: var(--danger);
   background-color: var(--danger-weak);
 }
+/* 键盘焦点不被吸顶表头遮挡（WCAG 2.4.11 / H41） */
+.ant-table-wrapper .ant-table-body {
+  scroll-padding-top: var(--table-head-h);
+}
+
 /* 表格行 hover：瞬时不渐变——行 hover 是全应用最高频交互，
    渐变写在 :hover 内还会造成「渐入瞬出」不对称 */
 .ant-table-tbody > tr:hover > td {
-  background-color: var(--table-row-hover) !important;
+  background-color: var(--surface-hover) !important;
 }
 
 /* 必填缺失："待办"信号 = 白底 + 左缘红条；仅 hover 叠加浅红瞬态提示 */
@@ -551,6 +611,27 @@ body {
   border-left: 3px solid var(--diff-modified-bar);
 }
 
+/* 版本对比混合视图（全部/必填）下的轻量差异行：左缘细条 + 极浅底色，避免满屏橙噪 */
+.ant-table-tbody > tr.compare-diff-row > td {
+  background-color: rgba(232, 147, 12, 0.055) !important;
+}
+
+html.dark .ant-table-tbody > tr.compare-diff-row > td {
+  background-color: rgba(240, 168, 60, 0.08) !important;
+}
+
+.ant-table-tbody > tr.compare-diff-row:hover > td {
+  background-color: rgba(232, 147, 12, 0.095) !important;
+}
+
+html.dark .ant-table-tbody > tr.compare-diff-row:hover > td {
+  background-color: rgba(240, 168, 60, 0.13) !important;
+}
+
+.ant-table-tbody > tr.compare-diff-row > td:first-child {
+  border-left: 3px solid var(--diff-modified-bar);
+}
+
 /* 公告归档分组树：车型组行底色（中性弱填充，把组行与记录行区分开） */
 .ant-table-tbody > tr.group-row > td {
   background-color: var(--surface-2);
@@ -560,7 +641,8 @@ body {
    Upload 区域
    ==================================================================== */
 .ant-upload-drag {
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--duration-fast) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui);
 }
 
 .ant-upload-drag:hover {
@@ -569,10 +651,17 @@ body {
 }
 
 /* ====================================================================
-   按钮（填充色走 --brand-fill，与文字/描边色 --brand 拆名）
+   按钮（填充色走 --brand-fill，与文字/描边色 --brand 拆名；按下有微克制反馈）
    ==================================================================== */
-.ant-btn-primary {
-  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+.ant-btn {
+  transition: transform var(--duration-micro) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui),
+              border-color var(--duration-fast) var(--ease-ui),
+              color var(--duration-fast) var(--ease-ui),
+              box-shadow var(--duration-fast) var(--ease-ui);
+}
+.ant-btn:not(:disabled):not(.ant-btn-link):active {
+  transform: scale(0.975);
 }
 
 .ant-btn-primary:not(.ant-btn-background-ghost):hover {
@@ -605,58 +694,268 @@ img, a { -webkit-user-drag: none; }
   border-radius: 4px;
 }
 
-/* 顶栏即拖拽区 */
+/* 顶栏即窗口拖拽区；交互控件排除拖拽 */
 .app-header { -webkit-app-region: drag; }
-.app-header button, .app-header .ant-menu, .app-header input, .app-header [role="button"] {
+.app-header button,
+.app-header input,
+.app-header [role="button"] {
   -webkit-app-region: no-drag;
 }
 
-/* macOS 红绿灯避让 */
-.is-macos .app-header { padding-left: 84px; }
+/* macOS 红绿灯避让：顶栏全宽跨顶，红绿灯自然落于最左 84px 内，永不压侧栏竖线 */
+.is-macos .app-header {
+  padding-left: 84px;
+}
+
+/* 顶栏胶囊暗色顶缘微光（光学层次，无装饰阴影）与统一按压手感 */
+.vp-topbar-pill {
+  box-shadow: var(--elevation-top-highlight);
+  transition: transform var(--duration-micro) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui),
+              border-color var(--duration-fast) var(--ease-ui),
+              color var(--duration-fast) var(--ease-ui),
+              opacity var(--duration-fast) var(--ease-ui);
+}
+.vp-nav-item {
+  transition: transform var(--duration-micro) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui),
+              color var(--duration-fast) var(--ease-ui);
+}
+.vp-topbar-pill:active,
+.vp-nav-item:active {
+  transform: scale(0.985);
+}
+
+/* ====================================================================
+   统一桌面动效原语（仅合成属性：opacity / transform）
+   ==================================================================== */
+@keyframes vp-fade-in {
+  from { opacity: 0; }
+}
+
+.vp-fade-in { animation: vp-fade-in var(--duration-fast) var(--ease-ui) both; }
+
+@keyframes vp-section-enter {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+.vp-section-enter { animation: vp-section-enter var(--duration-base) var(--ease-ui) both; }
+
+@keyframes vp-reveal-down {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
+.vp-reveal-down { animation: vp-reveal-down var(--duration-fast) var(--ease-ui) both; }
+
+/* 工具栏类「从上方落位」：位移 + 淡入解释它从哪来 */
+@keyframes vp-slide-down {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+
+.vp-slide-down { animation: vp-slide-down var(--duration-base) var(--ease-ui) both; }
+
+/* 浮动胶囊自右下出现 */
+@keyframes vp-pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.92); }
+}
+
+.vp-pop-in { animation: vp-pop-in var(--duration-base) var(--ease-ui) both; }
+
+/* 浮动工作集面板：由右下角胶囊原点长出 */
+@keyframes vp-sheet-origin-br {
+  from { opacity: 0; transform: translateY(6px) scale(0.94); }
+}
+
+.vp-sheet-origin-br {
+  transform-origin: bottom right;
+  animation: vp-sheet-origin-br var(--duration-base) var(--ease-ui) both;
+}
+
+/* 微小确认反馈：仅用于极小图标（+→✓、导出✓、chip 对勾） */
+@keyframes vp-icon-pop {
+  from { opacity: 0; transform: scale(0.6); }
+}
+
+.vp-icon-pop { animation: vp-icon-pop var(--duration-base) var(--ease-spring) both; }
+
+/* 日/暗主题图标轻旋切换 */
+@keyframes vp-icon-spin-in {
+  from { opacity: 0; transform: rotate(-28deg) scale(0.75); }
+}
+
+.vp-icon-spin-in { animation: vp-icon-spin-in var(--duration-base) var(--ease-spring) both; }
+
+/* 计数变化余光轻弹（仅值变更后触发，首屏不弹） */
+@keyframes vp-count-bump {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+.vp-count-bump { animation: vp-count-bump var(--duration-base) var(--ease-spring); }
+
+/* 克制错误/拒绝轻抖 */
+@keyframes vp-shake {
+  0%, 100% { transform: translateX(0); }
+  25%      { transform: translateX(-3px); }
+  75%      { transform: translateX(3px); }
+}
+
+.vp-shake { animation: vp-shake 240ms var(--ease-ui); }
+
+/* 仅用于实时连接/进行中的状态圆点 */
+@keyframes vp-dot-pulse-ring {
+  0%   { transform: scale(1); opacity: 0.45; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+
+.vp-dot-pulse {
+  position: relative;
+}
+.vp-dot-pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: currentColor;
+  animation: vp-dot-pulse-ring 1.8s ease-out infinite;
+  pointer-events: none;
+}
+
+/* 通用按压与旋转原语 */
+.vp-pressable {
+  transition: transform var(--duration-micro) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui),
+              border-color var(--duration-fast) var(--ease-ui),
+              color var(--duration-fast) var(--ease-ui),
+              opacity var(--duration-fast) var(--ease-ui);
+}
+.vp-pressable:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.vp-caret {
+  transition: transform var(--duration-fast) var(--ease-ui);
+}
+
+/* 桌面主左侧栏宽度可打断过渡 */
+.vp-sidebar {
+  transition: width var(--duration-base) var(--ease-ui);
+}
+
+/* 资产池内部左滑导航浮窗（可打断，关闭态不可点击与聚焦，首帧挂载即滑入） */
+@keyframes vp-backdrop-in {
+  from { opacity: 0; }
+}
+@keyframes vp-drawer-in-left {
+  from { transform: translateX(-16px); opacity: 0; }
+}
+
+.vp-backdrop {
+  transition: opacity var(--duration-fast) var(--ease-ui),
+              visibility var(--duration-fast) var(--ease-ui);
+}
+.vp-backdrop[data-open='false'] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.vp-backdrop[data-open='true'] {
+  opacity: 1;
+  visibility: visible;
+  animation: vp-backdrop-in var(--duration-fast) var(--ease-ui) both;
+}
+
+.vp-drawer-left {
+  transition: transform var(--duration-base) var(--ease-ui),
+              opacity var(--duration-fast) var(--ease-ui),
+              visibility var(--duration-base) var(--ease-ui);
+}
+.vp-drawer-left[data-open='false'] {
+  transform: translateX(-16px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.vp-drawer-left[data-open='true'] {
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  animation: vp-drawer-in-left var(--duration-base) var(--ease-ui) both;
+}
+
+/* 工作台 Tab：antd 以 display:none 隐藏非活动 pane，激活即淡入 */
+.parameter-workbench-tabs .ant-tabs-tabpane {
+  animation: vp-fade-in var(--duration-fast) var(--ease-ui);
+}
 
 /* ====================================================================
    弹层动效调教
    antd v6 的 keyframe 名带 hash（css-<hash>-antZoomIn，dev/prod 不同），
    按名覆盖不可行，改为覆盖 animation-name。motion 类挂在 .ant-modal
    同一元素上，此处特异性 (0,3,0) 稳压 antd 的 :where() 前缀规则 (0,2,0)。
-   缩放起点 0.2 → 0.96（万物不从无中生有）；曲线/时长沿用 antd token
-   （outCirc + Mid 0.3s，本就在预算内），见 plans/001-overlay-motion-tuning.md
    ==================================================================== */
 @keyframes vp-modal-zoom-in {
-  from { transform: scale(0.96); opacity: 0; }
+  from { transform: scale(0.97) translateY(4px); opacity: 0; }
 }
 
 @keyframes vp-modal-zoom-out {
-  to { transform: scale(0.96); opacity: 0; }
+  to { transform: scale(0.98); opacity: 0; }
 }
 
 .ant-modal.ant-zoom-enter.ant-zoom-enter-active,
 .ant-modal.ant-zoom-appear.ant-zoom-appear-active {
   animation-name: vp-modal-zoom-in;
+  animation-timing-function: var(--ease-ui);
+  animation-duration: var(--duration-base);
 }
 
 .ant-modal.ant-zoom-leave.ant-zoom-leave-active {
   animation-name: vp-modal-zoom-out;
+  animation-timing-function: var(--ease-exit);
+  animation-duration: var(--duration-exit);
+}
+
+/* ⌘K 命令面板：Spotlight 顶部轻落入 */
+@keyframes vp-command-in {
+  from { transform: translateY(-6px) scale(0.985); opacity: 0; }
+}
+@keyframes vp-command-out {
+  to { transform: translateY(-4px) scale(0.99); opacity: 0; }
+}
+
+.vp-command-modal .ant-modal.ant-zoom-enter.ant-zoom-enter-active,
+.vp-command-modal .ant-modal.ant-zoom-appear.ant-zoom-appear-active {
+  animation-name: vp-command-in;
+  animation-timing-function: var(--ease-ui);
+  animation-duration: var(--duration-base);
+}
+
+.vp-command-modal .ant-modal.ant-zoom-leave.ant-zoom-leave-active {
+  animation-name: vp-command-out;
+  animation-timing-function: var(--ease-exit);
+  animation-duration: var(--duration-exit);
 }
 
 /* ---- 右键菜单：token 化 + 从点击点缩放淡入（替代硬编码白底孤岛） ---- */
 @keyframes vp-menu-in {
-  from { transform: scale(0.96); opacity: 0; }
+  from { transform: scale(0.96) translateY(-2px); opacity: 0; }
 }
 
 .vp-context-menu {
   position: fixed;
-  z-index: 99999;
+  z-index: var(--z-context-menu);
   min-width: 160px;
   padding: 4px 0;
+  transform-origin: top left;
   background: var(--surface-elevated);
   border: 1px solid var(--border-popover);
-  border-radius: 8px;
-  box-shadow: var(--shadow-popover);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
   font-size: var(--fs-body);
   color: var(--text-1);
   user-select: none;
-  animation: vp-menu-in 0.15s var(--ease-ui) both;
+  animation: vp-menu-in var(--duration-fast) var(--ease-ui) both;
 }
 
 .vp-context-menu__item {
@@ -666,10 +965,10 @@ img, a { -webkit-user-drag: none; }
   padding: 5px 12px;
   cursor: default;
   color: var(--text-1);
-  transition: background-color 0.15s ease;
+  transition: background-color var(--duration-micro) var(--ease-ui);
 }
 
-.vp-context-menu__item:hover { background: var(--surface-3); }
+.vp-context-menu__item:hover { background: var(--surface-hover); }
 
 .vp-context-menu__item--danger { color: var(--danger-text); }
 .vp-context-menu__item--disabled { color: var(--text-4); pointer-events: none; }
@@ -689,8 +988,8 @@ img, a { -webkit-user-drag: none; }
   pointer-events: none;
 }
 
-/* 尊重减少动态效果：停掉位移/缩放，保留颜色与透明度反馈。
-   全杀写法会把加载转圈、脉冲提醒一起冻住——旋转是必要的状态信号，豁免。 */
+/* 尊重减少动态效果：停掉位移/缩放与脉冲，保留颜色与透明度反馈。
+   全杀写法会把加载转圈一起冻住——旋转是必要的状态信号，豁免。 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -701,16 +1000,22 @@ img, a { -webkit-user-drag: none; }
     scroll-behavior: auto !important;
   }
 
+  .vp-dot-pulse::after {
+    animation: none !important;
+    display: none;
+  }
+
   .ant-spin-dot { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
   .ant-spin-dot-item { animation-duration: 1s !important; animation-iteration-count: infinite !important; }
 }
 
 /* 购物车反向定位：滚动到目标行后的短暂高亮（设计文档 2026-10-01 §3.5） */
 @keyframes vp-locate-flash {
-  0%   { box-shadow: 0 0 0 2px var(--brand); }
-  70%  { box-shadow: 0 0 0 2px var(--brand); }
+  0%   { box-shadow: 0 0 0 0 transparent; }
+  14%  { box-shadow: 0 0 0 2px var(--brand), 0 0 0 5px var(--brand-weak); }
+  55%  { box-shadow: 0 0 0 2px var(--brand), 0 0 0 5px var(--brand-weak); }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 .vp-locate-flash {
-  animation: vp-locate-flash 1.6s ease-out;
+  animation: vp-locate-flash var(--duration-emphasis) var(--ease-ui);
 }

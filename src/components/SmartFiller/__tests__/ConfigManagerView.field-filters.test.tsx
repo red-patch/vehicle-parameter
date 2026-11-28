@@ -41,7 +41,7 @@ describe('字段与词表 字段表筛选', () => {
         const tab = await screen.findByRole('tab', { name: /核心字段配置/ });
         fireEvent.click(tab);
         // 等 Tab 内容落定
-        expect(await screen.findByText('批量导入')).toBeInTheDocument();
+        expect(await screen.findByText('批量与模板')).toBeInTheDocument();
     };
 
     it('「必填」chip 可再点一次取消（不是原地不动）', async () => {

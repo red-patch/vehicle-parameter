@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Button, Checkbox, Input, Tag, Tooltip } from 'antd';
-import { CloseOutlined, EditOutlined, TagsOutlined } from '@ant-design/icons';
+import { CloseOutlined, DiffOutlined, EditOutlined, TagsOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { parseBatchTagInput } from '../../utils/assetTagBatch';
 
 export interface BatchTagGroup {
@@ -26,6 +26,12 @@ interface AssetBatchTagBarProps {
     onApplyTags: (tags: string[]) => void;
     /** 打开批量字段维护抽屉（参数行 + 受控属性统一批量改值） */
     onOpenFieldEditor?: () => void;
+    /** 打开批量建议别名弹窗 */
+    onOpenAliasBatch?: () => void;
+    /** 将已选资产一次性加入工作集 */
+    onActivateSelected?: () => void;
+    /** 将已选资产直接送入版本对比 */
+    onCompareSelected?: () => void;
 }
 
 /**
@@ -44,6 +50,9 @@ const AssetBatchTagBar: React.FC<AssetBatchTagBarProps> = ({
     groups,
     onApplyTags,
     onOpenFieldEditor,
+    onOpenAliasBatch,
+    onActivateSelected,
+    onCompareSelected,
 }) => {
     const [batchTagInput, setBatchTagInput] = useState('');
     const noSelection = selectedCount === 0;
@@ -79,6 +88,30 @@ const AssetBatchTagBar: React.FC<AssetBatchTagBarProps> = ({
                     </span>
                 </Tooltip>
                 <div className="flex-1" />
+                {onActivateSelected && (
+                    <Tooltip title="将已勾选的资产一次性加入工作集">
+                        <Button
+                            size="small"
+                            icon={<ThunderboltOutlined className="!text-[12px]" />}
+                            onClick={onActivateSelected}
+                            disabled={noSelection}
+                        >
+                            加入工作集
+                        </Button>
+                    </Tooltip>
+                )}
+                {onCompareSelected && (
+                    <Tooltip title="直接对比已勾选的资产（至少 2 辆）">
+                        <Button
+                            size="small"
+                            icon={<DiffOutlined className="!text-[12px]" />}
+                            onClick={onCompareSelected}
+                            disabled={selectedCount < 2}
+                        >
+                            去对比
+                        </Button>
+                    </Tooltip>
+                )}
                 {onOpenFieldEditor && (
                     <Tooltip title="对已勾选的资产批量维护参数值或受控属性">
                         <Button
@@ -90,6 +123,15 @@ const AssetBatchTagBar: React.FC<AssetBatchTagBarProps> = ({
                             批量改字段
                         </Button>
                     </Tooltip>
+                )}
+                {onOpenAliasBatch && (
+                    <Button
+                        size="small"
+                        onClick={onOpenAliasBatch}
+                        disabled={noSelection}
+                    >
+                        批量建议别名…
+                    </Button>
                 )}
                 <Button
                     size="small"

@@ -1,5 +1,5 @@
 import React, { type ReactNode } from 'react';
-import { Button, Dropdown, Popconfirm, Tooltip } from 'antd';
+import { Button, Dropdown, Modal, Popconfirm, Tooltip } from 'antd';
 import { MoreOutlined } from '@ant-design/icons';
 
 /**
@@ -29,7 +29,7 @@ export interface RowAction {
      * 一列里最多一个——全带字时列宽失控，且各行按钮位置不再对齐。
      */
     showLabel?: boolean;
-    /** 需要二次确认时的提示（如「确定删除此参数？」）；仅对露出的按钮生效 */
+    /** 需要二次确认时的提示（如「确认删除此参数？」）；露出按钮走 Popconfirm，收进「更多」下拉走 Modal.confirm */
     confirm?: string;
 }
 
@@ -85,14 +85,28 @@ const RowActions: React.FC<RowActionsProps> = ({ actions, maxVisible = 2 }) => {
                     menu={{
                         items: rest.map(a => ({
                             key: a.key,
-                            label: a.label,
+                            label: a.disabled && a.disabledReason ? (
+                                <Tooltip title={a.disabledReason}><span>{a.label}</span></Tooltip>
+                            ) : a.label,
                             icon: a.icon,
                             danger: a.danger,
                             disabled: a.disabled,
                         })),
                         onClick: ({ key, domEvent }) => {
                             domEvent.stopPropagation();
-                            rest.find(a => a.key === key)?.onClick();
+                            const action = rest.find(a => a.key === key);
+                            if (!action || action.disabled) return;
+                            if (action.confirm) {
+                                Modal.confirm({
+                                    title: action.confirm,
+                                    okText: '确认',
+                                    okType: action.danger ? 'danger' : 'primary',
+                                    cancelText: '取消',
+                                    onOk: () => action.onClick(),
+                                });
+                                return;
+                            }
+                            action.onClick();
                         },
                     }}
                 >

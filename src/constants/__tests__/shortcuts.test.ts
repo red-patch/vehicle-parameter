@@ -8,7 +8,7 @@ import {
 } from '../shortcuts';
 import { findShortcutConflicts } from '../../utils/shortcutConflicts';
 
-const COMBO_RE = /^(mod\+)?(shift\+)?(alt\+)?([a-z0-9,./]|enter|space|escape|arrowup|arrowdown|arrowleft|arrowright)$/;
+const COMBO_RE = /^(mod\+)?(shift\+)?(alt\+)?([a-z0-9,./\\]|enter|space|escape|arrowup|arrowdown|arrowleft|arrowright)$/;
 
 describe('快捷键注册表', () => {
     it('id 唯一', () => {

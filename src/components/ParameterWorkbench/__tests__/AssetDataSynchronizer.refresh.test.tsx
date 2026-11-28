@@ -22,6 +22,8 @@ vi.mock('../../../utils/assetManager', async (importOriginal) => {
             disk.has(fileName)
                 ? { fileName, data: disk.get(fileName)!, rawHeaders: [] }
                 : null),
+        checkAssetExists: vi.fn(async (_libraryPath: string, fileName: string): Promise<boolean> =>
+            disk.has(fileName)),
     };
 });
 vi.mock('../../../utils/assetKeyHeal', () => ({ deriveCanonicalAssetProductNames: () => ({}) }));
@@ -100,5 +102,34 @@ describe('AssetDataSynchronizer 按 assetVersion 重读', () => {
             const st = getVehicleSelectionStates([], [instanceKey], useVehicleStore.getState().assetFiles, ['a.json']);
             expect(String(st.get(instanceKey)?.data.find(p => p.name === '初速')?.value)).toBe('11');
         });
+    });
+
+    it('盘上已迁走/归档的激活资产自动从工作集与对比选中清理，不再永久卡在「正在同步…」', async () => {
+        const keyA = buildVehicleInstanceKey('asset', 'a.json', 'V8E 活体');
+        const keyGhost = buildVehicleInstanceKey('asset', 'ghost.json', 'V8E 旧版(ZR)');
+        useVehicleStore.setState({
+            assetLibraryPath: '/lib',
+            activeAssets: ['a.json', 'ghost.json'],
+            selectedProductNames: [keyA, keyGhost],
+            currentCompareProducts: [keyA, keyGhost],
+            assetFiles: [],
+            assetVersion: 0,
+        });
+
+        render(<AssetDataSynchronizer />);
+
+        await waitFor(() => {
+            const st = useVehicleStore.getState();
+            expect(st.activeAssets).toEqual(['a.json']);
+            expect(st.selectedProductNames).toEqual([keyA]);
+            expect(st.currentCompareProducts).toEqual([keyA]);
+        });
+        const selStates = getVehicleSelectionStates(
+            [],
+            useVehicleStore.getState().currentCompareProducts,
+            useVehicleStore.getState().assetFiles,
+            useVehicleStore.getState().activeAssets,
+        );
+        expect(selStates.get(keyA)?.status).toBe('ready');
     });
 });

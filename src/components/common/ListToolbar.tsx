@@ -148,7 +148,7 @@ const ListToolbar: React.FC<ListToolbarProps> = ({
         >
             {hasHead && (
                 <div
-                    className={`flex items-center justify-between gap-3 px-3 py-2 min-h-[48px] shrink-0 ${
+                    className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 min-h-[48px] shrink-0 ${
                         hasFilters || hasDisplay || hasBody ? divider : ''
                     }`}
                 >
@@ -185,7 +185,7 @@ const ListToolbar: React.FC<ListToolbarProps> = ({
                         )}
                     </div>
                     {actions && (
-                        <div className="flex items-center gap-1.5 flex-shrink-0">{actions}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 flex-shrink-0">{actions}</div>
                     )}
                 </div>
             )}

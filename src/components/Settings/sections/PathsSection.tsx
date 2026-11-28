@@ -1,15 +1,23 @@
-import React from 'react';
-import { Button, Space, Tag, Typography, message } from 'antd';
-import { FolderOpenOutlined, SelectOutlined } from '@ant-design/icons';
+import React, { useState } from 'react';
+import { Alert, Button, Space, message } from 'antd';
+import { FolderOpenOutlined, SelectOutlined, SwapOutlined } from '@ant-design/icons';
 import { useVehicleStore } from '../../../store/vehicleStore';
 import { useRegulationStore } from '../../../store/regulationStore';
-
-const { Text, Title } = Typography;
+import { PLATFORM_COPY } from '../../../constants/copy';
+import { formatErrorMessage } from '../../../utils/errorMessage';
+import { ANNOUNCEMENT_DIR_NAME } from '../../../utils/announcementRecord';
+import {
+    REGULATION_DIR_NAME,
+    isSameDirectoryPath,
+    resolveRegulationRoot,
+} from '../../../utils/regulationTypes';
+import { migrateRegulationLibrary } from '../../../utils/regulationIO';
+import StatusDot from '../../common/StatusDot';
 
 const isTauri = (): boolean =>
     typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-/** 选目录（两处共用），返回选中的绝对路径或 null */
+/** 选择本地目录，返回绝对路径或 null */
 async function pickDirectory(title: string): Promise<string | null> {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const picked = await open({ directory: true, multiple: false, title });
@@ -18,106 +26,210 @@ async function pickDirectory(title: string): Promise<string | null> {
 
 /** 在系统文件管理器中定位该路径 */
 async function revealPath(path: string) {
-    const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
-    await revealItemInDir(path);
+    try {
+        const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
+        await revealItemInDir(path);
+    } catch (e) {
+        message.error(formatErrorMessage('无法在文件管理器中打开该目录', e));
+    }
 }
-
-interface PathRowProps {
-    label: string;
-    hint: string;
-    path: string | null;
-    onPick: () => void;
-}
-
-const PathRow: React.FC<PathRowProps> = ({ label, hint, path, onPick }) => (
-    <section>
-        <Title level={5} className="!mb-1">{label}</Title>
-        <Text type="secondary" className="block mb-2">{hint}</Text>
-        <div className="flex items-center gap-2 mb-2">
-            {path ? (
-                <Tag className="max-w-[360px] truncate !mr-0 font-mono text-xs" title={path}>
-                    {path}
-                </Tag>
-            ) : (
-                <Tag color="warning" className="!mr-0">未设置</Tag>
-            )}
-        </div>
-        <Space size="small">
-            <Button size="small" icon={<SelectOutlined />} onClick={onPick}>
-                {path ? '更换目录' : '选择目录'}
-            </Button>
-            {path && (
-                <Button
-                    size="small"
-                    type="text"
-                    icon={<FolderOpenOutlined />}
-                    onClick={() => void revealPath(path)}
-                >
-                    在访达中显示
-                </Button>
-            )}
-        </Space>
-    </section>
-);
 
 /**
- * 路径与位置 —— 资产库目录 / 法规标准库目录的汇总入口（设计文档 §4.2）。
+ * 路径与位置 —— 工作台统一根目录（设计 2026-11-22 §2.1）。
  *
- * 页内原有入口（车型资产页 / 法规页）保留；这里是**汇总**而非唯一入口：
- * 修复了手册与两处弹窗文案里「去右上角设置」承诺的按钮。
- * 路径仍归各自 store，本组件不复制状态。
+ * 车型资产、词表配置、公告归档（公告PDF/）与法规标准（法规标准/）全部统一收口在
+ * 「资产库目录」下，只需配置一次；若检测到旧版手动指定的独立法规目录，提供一键复制迁移。
  */
 const PathsSection: React.FC = () => {
     const assetLibraryPath = useVehicleStore(s => s.assetLibraryPath);
     const setAssetLibraryPath = useVehicleStore(s => s.setAssetLibraryPath);
-    const regulationRootPath = useRegulationStore(s => s.rootPath);
-    const setRootPath = useRegulationStore(s => s.setRootPath);
+    const legacyRootPath = useRegulationStore(s => s.legacyRootPath ?? null);
+    const clearLegacyRootPath = useRegulationStore(s => s.clearLegacyRootPath);
     const loadRegulations = useRegulationStore(s => s.load);
+    const [migrating, setMigrating] = useState(false);
+
+    const regulationRoot = resolveRegulationRoot(assetLibraryPath);
+    const announcementRoot = assetLibraryPath
+        ? `${assetLibraryPath.replace(/[\\/]+$/, '')}${assetLibraryPath.includes('\\') && !assetLibraryPath.includes('/') ? '\\' : '/'}${ANNOUNCEMENT_DIR_NAME}`
+        : '';
+
+    const showLegacyMigration = Boolean(
+        assetLibraryPath &&
+        legacyRootPath &&
+        !isSameDirectoryPath(legacyRootPath, regulationRoot),
+    );
 
     const pickAssetLibrary = async () => {
         try {
             const picked = await pickDirectory('选择资产库目录');
             if (picked) {
                 setAssetLibraryPath(picked);
+                const nextRegRoot = resolveRegulationRoot(picked);
+                if (nextRegRoot) void loadRegulations(nextRegRoot);
                 message.success(`已设置资产库目录：${picked}`);
             }
         } catch (e) {
-            console.error('选择目录失败', e);
-            message.error('选择目录失败');
+            message.error(formatErrorMessage('选择目录失败', e));
         }
     };
 
-    const pickRegulationLibrary = async () => {
+    const handleMigrateLegacy = async () => {
+        if (!legacyRootPath || !regulationRoot) return;
+        setMigrating(true);
         try {
-            const picked = await pickDirectory('选择法规标准库目录');
-            if (picked) {
-                setRootPath(picked);
-                await loadRegulations(picked);
+            const res = await migrateRegulationLibrary(legacyRootPath, regulationRoot);
+            clearLegacyRootPath?.();
+            await loadRegulations(regulationRoot);
+            const parts = [
+                `复制 ${res.copiedFiles} 个文件`,
+                `合并 ${res.mergedRecords} 条记录`,
+            ];
+            if (res.skippedExistingFiles > 0) {
+                parts.push(`跳过同名文件 ${res.skippedExistingFiles} 个`);
             }
+            if (res.skippedDatalessFiles.length > 0) {
+                parts.push(`未下载云端文件 ${res.skippedDatalessFiles.length} 个已跳过`);
+            }
+            message.success(`法规标准迁移完成（${parts.join('，')}），原目录保留未删`);
         } catch (e) {
-            console.error('选择目录失败', e);
-            message.error('选择目录失败');
+            message.error(formatErrorMessage('迁移法规目录失败', e));
+        } finally {
+            setMigrating(false);
         }
     };
 
     if (!isTauri()) {
-        return <Text type="secondary">路径设置仅桌面端可用。</Text>;
+        return (
+            <div className="rounded-lg border border-default surface-inset px-4 py-3 text-aux text-3">
+                路径设置仅桌面端可用。
+            </div>
+        );
     }
 
     return (
-        <div className="space-y-6">
-            <PathRow
-                label="资产库目录"
-                hint="车型资产的持久保存位置。导入资产前需先设置。"
-                path={assetLibraryPath}
-                onPick={pickAssetLibrary}
-            />
-            <PathRow
-                label="法规标准库目录"
-                hint="法规标准 PDF 与登记信息的存放位置。"
-                path={regulationRootPath || null}
-                onPick={pickRegulationLibrary}
-            />
+        <div className="space-y-4">
+            <section className="rounded-lg border border-default surface-container p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-body font-medium text-1">资产库目录（统一根目录）</span>
+                            {assetLibraryPath ? (
+                                <StatusDot tone="success">
+                                    <span className="text-aux">已配置</span>
+                                </StatusDot>
+                            ) : (
+                                <StatusDot tone="warning">
+                                    <span className="text-aux text-warning-text">未设置</span>
+                                </StatusDot>
+                            )}
+                        </div>
+                        <div className="text-aux text-3 mt-0.5">
+                            车型资产、词表配置、公告归档与法规标准库均统一保存在此目录下，一次配置全模块可用。
+                        </div>
+                    </div>
+                    <Space size="small" className="shrink-0">
+                        {assetLibraryPath && (
+                            <Button
+                                size="small"
+                                type="text"
+                                icon={<FolderOpenOutlined />}
+                                onClick={() => void revealPath(assetLibraryPath)}
+                            >
+                                {PLATFORM_COPY.revealInFileManager}
+                            </Button>
+                        )}
+                        <Button size="small" icon={<SelectOutlined />} onClick={pickAssetLibrary}>
+                            {assetLibraryPath ? '更换目录' : '选择目录'}
+                        </Button>
+                    </Space>
+                </div>
+
+                <div
+                    className={`rounded-md border border-default surface-inset px-3 py-2 font-mono text-aux break-all select-all ${
+                        assetLibraryPath ? 'text-2' : 'text-3'
+                    }`}
+                    title={assetLibraryPath ?? undefined}
+                >
+                    {assetLibraryPath ?? '尚未指定本地目录，点击右上角「选择目录」完成配置'}
+                </div>
+
+                {assetLibraryPath && (
+                    <div className="pt-1 space-y-2 border-t border-default">
+                        <div className="text-caption text-3">子目录分布（自动管理，无需单独配置）</div>
+                        <div className="grid grid-cols-1 gap-2">
+                            <div className="flex items-center justify-between gap-3 rounded-md border border-default surface-inset px-3 py-2">
+                                <div className="min-w-0">
+                                    <div className="text-aux font-medium text-1">公告归档</div>
+                                    <div className="font-mono text-caption text-3 truncate" title={announcementRoot}>
+                                        {ANNOUNCEMENT_DIR_NAME}/
+                                    </div>
+                                </div>
+                                <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<FolderOpenOutlined />}
+                                    onClick={() => void revealPath(announcementRoot)}
+                                >
+                                    {PLATFORM_COPY.revealInFileManager}
+                                </Button>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 rounded-md border border-default surface-inset px-3 py-2">
+                                <div className="min-w-0">
+                                    <div className="text-aux font-medium text-1">法规标准库</div>
+                                    <div className="font-mono text-caption text-3 truncate" title={regulationRoot}>
+                                        {REGULATION_DIR_NAME}/
+                                    </div>
+                                </div>
+                                <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<FolderOpenOutlined />}
+                                    onClick={() => void revealPath(regulationRoot)}
+                                >
+                                    {PLATFORM_COPY.revealInFileManager}
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </section>
+
+            {showLegacyMigration && legacyRootPath && (
+                <Alert
+                    type="info"
+                    showIcon
+                    message="检测到旧版独立法规标准库目录"
+                    description={
+                        <div className="space-y-2 mt-1">
+                            <div className="text-aux text-2">
+                                法规标准库现已统一收口到资产库根目录下的 <span className="font-mono">{REGULATION_DIR_NAME}/</span>。
+                                可将旧目录中的 PDF 与已登记记录安全复制迁入根目录（保留原目录不动、不覆盖已有文件）。
+                            </div>
+                            <div className="rounded border border-default surface-inset px-2.5 py-1.5 font-mono text-caption text-3 break-all">
+                                {legacyRootPath}
+                            </div>
+                            <Space size="small">
+                                <Button
+                                    size="small"
+                                    type="primary"
+                                    icon={<SwapOutlined />}
+                                    loading={migrating}
+                                    onClick={() => void handleMigrateLegacy()}
+                                >
+                                    一键复制迁移到根目录
+                                </Button>
+                                <Button
+                                    size="small"
+                                    disabled={migrating}
+                                    onClick={() => clearLegacyRootPath?.()}
+                                >
+                                    不再提示
+                                </Button>
+                            </Space>
+                        </div>
+                    }
+                />
+            )}
         </div>
     );
 };

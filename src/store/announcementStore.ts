@@ -17,6 +17,8 @@ interface AnnouncementState {
     refresh: () => Promise<void>;
 }
 
+let inFlightLoad: { path: string; promise: Promise<void> } | null = null;
+
 export const useAnnouncementStore = create<AnnouncementState>((set, get) => ({
     infos: [],
     loading: false,
@@ -24,6 +26,7 @@ export const useAnnouncementStore = create<AnnouncementState>((set, get) => ({
 
     loadFor: async (libraryPath) => {
         if (!libraryPath) {
+            inFlightLoad = null;
             set({ infos: [], loadedForPath: null, loading: false });
             return;
         }
@@ -31,14 +34,26 @@ export const useAnnouncementStore = create<AnnouncementState>((set, get) => ({
             // 同路径已有扫描结果：直接复用（导入/删除后调用方负责 refresh）
             return;
         }
-        set({ loading: true });
-        try {
-            const infos = await scanAnnouncements(libraryPath);
-            set({ infos, loadedForPath: libraryPath, loading: false });
-        } catch (e) {
-            console.error('扫描公告归档失败', e);
-            set({ loading: false });
+        // 并发去重：同一路径正在扫描时直接复用在途 Promise，避免多组件挂载重复触发 Rust 扫描
+        if (inFlightLoad && inFlightLoad.path === libraryPath) {
+            return inFlightLoad.promise;
         }
+        set({ loading: true });
+        const promise = (async () => {
+            try {
+                const infos = await scanAnnouncements(libraryPath);
+                set({ infos, loadedForPath: libraryPath, loading: false });
+            } catch (e) {
+                console.error('扫描公告归档失败', e);
+                set({ loading: false });
+            } finally {
+                if (inFlightLoad?.path === libraryPath) {
+                    inFlightLoad = null;
+                }
+            }
+        })();
+        inFlightLoad = { path: libraryPath, promise };
+        return promise;
     },
 
     refresh: async () => {

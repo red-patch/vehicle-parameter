@@ -69,4 +69,76 @@ describe('token 与 index.css 变量同源', () => {
         expect(getThemeConfig(false, 13).token?.fontFamily).toBe(FONT_SANS);
         expect(FONT_SANS.replace(/\s+/g, ' ').trim()).toBe(cssVar(css, '--font-sans'));
     });
+
+    it('明暗主题核心语义色与 index.css 同值同步（防双写漂移）', async () => {
+        const css = await readIndexCss();
+        const darkIdx = css.indexOf('\n.dark {');
+        expect(darkIdx).toBeGreaterThan(0);
+        const lightBlock = css.slice(0, darkIdx);
+        const darkBlock = css.slice(darkIdx);
+
+        const light = getThemeConfig(false, 13).token!;
+        const dark = getThemeConfig(true, 13).token!;
+
+        const pairs: Array<[keyof typeof light, string]> = [
+            ['colorPrimary', '--brand'],
+            ['colorInfo', '--info'],
+            ['colorSuccess', '--success'],
+            ['colorWarning', '--warning'],
+            ['colorError', '--danger'],
+            ['colorBgLayout', '--surface-1'],
+            ['colorBgContainer', '--surface-2'],
+            ['colorBgElevated', '--surface-elevated'],
+            ['colorBorder', '--border-control'],
+            ['colorBorderSecondary', '--border-default'],
+            ['colorText', '--text-1'],
+            ['colorTextSecondary', '--text-2'],
+            ['colorTextTertiary', '--text-3'],
+        ];
+
+        for (const [tokenKey, cssName] of pairs) {
+            expect(String(light[tokenKey]).toLowerCase(), `light ${tokenKey}`).toBe(cssVar(lightBlock, cssName).toLowerCase());
+            expect(String(dark[tokenKey]).toLowerCase(), `dark ${tokenKey}`).toBe(cssVar(darkBlock, cssName).toLowerCase());
+        }
+    });
+
+    it('v4.2 新增表面与交互态 token 明暗成对定义，骨架与层级 token 齐备', async () => {
+        const css = await readIndexCss();
+        const darkIdx = css.indexOf('\n.dark {');
+        const lightBlock = css.slice(0, darkIdx);
+        const darkBlock = css.slice(darkIdx);
+
+        const pairedVars = [
+            '--surface-sidebar',
+            '--surface-hover',
+            '--surface-active',
+            '--border-hover',
+            '--elevation-top-highlight',
+        ];
+        for (const name of pairedVars) {
+            expect(cssVar(lightBlock, name), `light ${name}`).not.toBe('');
+            expect(cssVar(darkBlock, name), `dark ${name}`).not.toBe('');
+        }
+
+        const structuralVars = [
+            '--shell-gutter',
+            '--panel-gap',
+            '--topbar-height',
+            '--sidebar-width',
+            '--sidebar-rail-width',
+            '--radius-sm',
+            '--radius-md',
+            '--radius-lg',
+            '--duration-fast',
+            '--duration-base',
+            '--z-sticky',
+            '--z-sidebar',
+            '--z-topbar',
+            '--z-popover',
+            '--z-context-menu',
+        ];
+        for (const name of structuralVars) {
+            expect(cssVar(lightBlock, name), name).not.toBe('');
+        }
+    });
 });

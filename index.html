@@ -24,11 +24,7 @@
 
       /* 原生质感覆写 — 让 Web 感最重的样式向桌面看齐 */
 
-      /* ① 过渡动画缩到 100ms（仅限按钮/标签/卡片，不动弹出层） */
-      :root { --ag-transition-duration: 100ms; }
-      .ant-btn, .ant-tag, .ant-card, .ant-tabs-tab, [class*="hover:"] {
-        transition-duration: var(--ag-transition-duration) !important;
-      }
+      /* ① 动效节奏统一由 src/index.css 与 src/theme/themeConfig.ts 单源驱动（不再覆写 !important） */
 
       /* ② 卡片/面板圆角从 16px 减到 10px（更接近 macOS 原生） */
       .rounded-xl, .rounded-2xl { border-radius: 10px !important; }

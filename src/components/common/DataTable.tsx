@@ -9,7 +9,7 @@
  *   调用方不必在每个单元格控件上再写 size="small"
  * - 密度（行高 / 内边距 / 字号）不由本组件决定，由 themeConfig 的 TABLE_DENSITY 统一
  */
-import { useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ConfigProvider, Table } from 'antd';
 import type { TableProps } from 'antd';
 import { pagePagination, PAGE_SIZE } from './tablePresets';
@@ -32,6 +32,11 @@ type DataTableProps<T extends object = Record<string, unknown>> = Omit<TableProp
    * 本组件实测后交给 `scroll.y`；显式传 `scrollY` 时以 `scrollY` 为准。
    */
   fill?: boolean;
+  /**
+   * 筛选条件指纹：变化时自动将分页重置回第 1 页（防止用户在第 3 页修改筛选条件后
+   * 停留在中间页，误以为结果缺失）。未传或调用方自行受控 current 时不干预。
+   */
+  resetPageKey?: string | number;
 };
 
 export default function DataTable<T extends object = Record<string, unknown>>({
@@ -41,38 +46,65 @@ export default function DataTable<T extends object = Record<string, unknown>>({
   hideSizeChanger = false,
   virtual = false,
   fill = false,
+  resetPageKey,
   size = 'small',
   pagination,
   tableLayout,
   ...rest
 }: DataTableProps<T>) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  // fill 时高度来自外层 flex 链；未量到（首帧 / 隐藏页签）先不传 scroll.y，表按内容自然高
-  const measuredY = useTableBodyHeight(wrapRef);
+  // 仅当 fill && 未显式指定 scrollY 时才挂 ResizeObserver / resize 监听
+  const needMeasure = fill && scrollY === undefined;
+  const measuredY = useTableBodyHeight(wrapRef, needMeasure);
   const resolvedY = scrollY ?? (fill ? measuredY : undefined);
 
-  const mergedPagination: TableProps<T>['pagination'] =
-    pagination === false
-      ? false
-      : pagePagination({
-          defaultPageSize: pageSize,
-          showSizeChanger: !hideSizeChanger,
-          ...(typeof pagination === 'object' ? pagination : {}),
-        });
+  const [innerPageState, setInnerPageState] = useState<{ key: string | number | undefined; page: number }>({
+    key: resetPageKey,
+    page: 1,
+  });
+  const effectivePage = innerPageState.key === resetPageKey ? innerPageState.page : 1;
+
+  const mergedPagination: TableProps<T>['pagination'] = useMemo(() => {
+    if (pagination === false) return false;
+    const overrides = typeof pagination === 'object' ? pagination : {};
+    const controlledCurrent = overrides.current !== undefined;
+    const base = pagePagination({
+      defaultPageSize: pageSize,
+      showSizeChanger: !hideSizeChanger,
+      ...overrides,
+    });
+    if (resetPageKey !== undefined && !controlledCurrent) {
+      const origOnChange = base.onChange;
+      return {
+        ...base,
+        current: effectivePage,
+        onChange: (page, sizeArg) => {
+          setInnerPageState({ key: resetPageKey, page });
+          origOnChange?.(page, sizeArg);
+        },
+      };
+    }
+    return base;
+  }, [pagination, pageSize, hideSizeChanger, resetPageKey, effectivePage]);
 
   // fixed 布局下 x='max-content' 仍按单元格固有宽度（长表头不换行）撑表，须改为列宽之和；
   // minWidth 100% 由 antd 保证，列少时仍铺满
-  const ellipsisCols = (rest.columns ?? []) as { width?: number | string; ellipsis?: unknown }[];
-  const hasEllipsisCol = ellipsisCols.some(c => !!c.ellipsis);
-  const resolvedX =
-    hasEllipsisCol && scrollX === 'max-content'
-      ? ellipsisCols.reduce((sum, c) => sum + (typeof c.width === 'number' ? c.width : 120), 0) +
-        (rest.expandable ? 48 : 0) + (rest.rowSelection ? 36 : 0)
-      : scrollX;
-  const mergedScroll: TableProps<T>['scroll'] = {
-    ...(resolvedX ? { x: resolvedX } : {}),
-    ...(resolvedY !== undefined ? { y: resolvedY } : {}),
-  };
+  const hasExpandable = Boolean(rest.expandable);
+  const hasRowSelection = Boolean(rest.rowSelection);
+  const { hasEllipsisCol, mergedScroll } = useMemo(() => {
+    const ellipsisCols = (rest.columns ?? []) as { width?: number | string; ellipsis?: unknown }[];
+    const ellipsis = ellipsisCols.some(c => !!c.ellipsis);
+    const resolvedX =
+      ellipsis && scrollX === 'max-content'
+        ? ellipsisCols.reduce((sum, c) => sum + (typeof c.width === 'number' ? c.width : 120), 0) +
+          (hasExpandable ? 48 : 0) + (hasRowSelection ? 36 : 0)
+        : scrollX;
+    const scroll: TableProps<T>['scroll'] = {
+      ...(resolvedX ? { x: resolvedX } : {}),
+      ...(resolvedY !== undefined ? { y: resolvedY } : {}),
+    };
+    return { hasEllipsisCol: ellipsis, mergedScroll: scroll };
+  }, [rest.columns, scrollX, resolvedY, hasExpandable, hasRowSelection]);
 
   // 声明了 ellipsis 的列要按列宽截断，表格必须是 fixed 布局。antd 在「有固定列 + scroll.x=max-content」
   // 时会退回 auto 布局，ellipsis 随之失效：长车型名表头把列撑到 600px+、组合值溢出到相邻列

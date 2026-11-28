@@ -1,12 +1,15 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { getTopmostOverlay } from '../../../utils/hotkeyScope';
 
 /**
  * 资产池快捷键（设计文档 2026-10-13-asset-pool-fluid-iter-design §3.6）。
  *
  * 作用域守卫：
- * - 仅在资产面板可见时生效（enabled=false 时不绑定，由调用方按 activeTab 传入）；
+ * - 仅在资产面板可见时生效（enabled=false 时不绑定，由调用方按 activeTab + moduleActive 传入）；
+ * - 存在打开的弹窗 / 抽屉时一律放行（避免在设置、批量编辑等弹层后方穿透操作卡片）；
  * - 输入框 / 文本域 / contentEditable 聚焦时一律不拦截（唯一例外 Esc，用于退出焦点）；
- * - 命中即 preventDefault，避免浏览器默认行为（如 ⌘R 刷新页面）。
+ * - 原生可激活控件（button / a / checkbox / switch）聚焦时不拦截 Enter / Space；
+ * - handlers 经 ref 读取，监听只在 enabled 切换时注册一次，不随每次渲染反复解绑重绑。
  */
 export interface AssetPoolHotkeyHandlers {
     onToggleSidebar: () => void;
@@ -38,18 +41,28 @@ const isEditableTarget = (target: EventTarget | null): boolean => {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
 };
 
+/** 焦点是否在原生可激活交互控件内（按 Enter/Space 应触发控件本身而非劫持卡片） */
+const isInteractiveControlTarget = (target: EventTarget | null): boolean => {
+    const el = target instanceof Element ? target : null;
+    if (!el) return false;
+    return el.closest('button, a[href], [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="option"]') !== null;
+};
+
 export function useAssetPoolHotkeys(opts: UseAssetPoolHotkeysOptions): void {
-    const {
-        enabled,
-        onToggleSidebar, onMoveFocus, onOpenInspector, onToggleActive,
-        onEnterBatch, onToggleCart, onGoCompare, onRefresh, onShowCheatsheet, onEscape,
-        onSaveView, onSwitchView,
-    } = opts;
+    const { enabled } = opts;
+    const handlersRef = useRef<AssetPoolHotkeyHandlers>(opts);
+    useEffect(() => {
+        handlersRef.current = opts;
+    });
 
     useEffect(() => {
         if (!enabled) return;
 
         const handler = (e: KeyboardEvent) => {
+            // 有可见弹窗/抽屉时，资产池背景快捷键不穿透
+            if (getTopmostOverlay()) return;
+
+            const h = handlersRef.current;
             const mod = e.metaKey || e.ctrlKey;
             const editable = isEditableTarget(e.target);
 
@@ -59,7 +72,7 @@ export function useAssetPoolHotkeys(opts: UseAssetPoolHotkeysOptions): void {
                     (e.target as HTMLElement).blur();
                     return;
                 }
-                onEscape();
+                h.onEscape();
                 return;
             }
 
@@ -71,49 +84,49 @@ export function useAssetPoolHotkeys(opts: UseAssetPoolHotkeysOptions): void {
             // ⌘⇧S 保留 JS 绑定作为跨平台兜底（Windows 无应用菜单）。
             if (mod && e.shiftKey && (e.key === 's' || e.key === 'S')) {
                 e.preventDefault();
-                onSaveView();
+                h.onSaveView();
                 return;
             }
             // ⌘B：隐藏/显示左栏（侧栏开关惯用键）
             if (mod && !e.shiftKey && (e.key === 'b' || e.key === 'B')) {
                 e.preventDefault();
-                onToggleSidebar();
+                h.onToggleSidebar();
                 return;
             }
             // ⌘1/2/3：切换到第 N 个视图
             if (mod && !e.shiftKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
                 e.preventDefault();
-                onSwitchView(Number(e.key) - 1);
+                h.onSwitchView(Number(e.key) - 1);
                 return;
             }
             // ⌘⇧A：批量选择
             if (mod && e.shiftKey && (e.key === 'a' || e.key === 'A')) {
                 e.preventDefault();
-                onEnterBatch();
+                h.onEnterBatch();
                 return;
             }
             // ⌘⇧C：已选浮层开关
             if (mod && e.shiftKey && (e.key === 'c' || e.key === 'C')) {
                 e.preventDefault();
-                onToggleCart();
+                h.onToggleCart();
                 return;
             }
             // ⌘R：刷新资产库
             if (mod && !e.shiftKey && (e.key === 'r' || e.key === 'R')) {
                 e.preventDefault();
-                onRefresh();
+                h.onRefresh();
                 return;
             }
             // ⌘/：快捷键速查
             if (mod && e.key === '/') {
                 e.preventDefault();
-                onShowCheatsheet();
+                h.onShowCheatsheet();
                 return;
             }
             // ⌘Enter：去对比
             if (mod && e.key === 'Enter') {
                 e.preventDefault();
-                onGoCompare();
+                h.onGoCompare();
                 return;
             }
             // 方向键：网格移动焦点
@@ -121,28 +134,26 @@ export function useAssetPoolHotkeys(opts: UseAssetPoolHotkeysOptions): void {
                 e.preventDefault();
                 const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
                 const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-                onMoveFocus({ dx, dy });
+                h.onMoveFocus({ dx, dy });
                 return;
             }
-            // Enter：打开检查器
+            // Enter：打开检查器（聚焦在按钮/链接等交互控件上时不劫持）
             if (!mod && e.key === 'Enter') {
+                if (isInteractiveControlTarget(e.target)) return;
                 e.preventDefault();
-                onOpenInspector();
+                h.onOpenInspector();
                 return;
             }
-            // Space：激活/移出
+            // Space：激活/移出（聚焦在按钮/复选框等交互控件上时不劫持）
             if (!mod && e.key === ' ') {
+                if (isInteractiveControlTarget(e.target)) return;
                 e.preventDefault();
-                onToggleActive();
+                h.onToggleActive();
                 return;
             }
         };
 
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [
-        enabled, onToggleSidebar, onMoveFocus, onOpenInspector, onToggleActive,
-        onEnterBatch, onToggleCart, onGoCompare, onRefresh, onShowCheatsheet, onEscape,
-        onSaveView, onSwitchView,
-    ]);
+    }, [enabled]);
 }

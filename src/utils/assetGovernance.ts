@@ -1,5 +1,7 @@
 import type { AssetFileInfo, AssetGovernanceMeta, AssetMetaMap } from './assetManager';
 import { getAssetBaseName, parseAssetName, validateAssetName } from './assetNaming';
+import { buildAssetIdentity, areCapacitiesNear } from './assetIdentity';
+import { DEFAULT_FACET_VOCAB, type FacetValues, type FacetVocab } from './assetFacets';
 
 // ============================================================
 // 资产数据治理：车型分组、主文件建议、治理体检报告
@@ -37,12 +39,23 @@ export const extractBrandNames = (groups?: TagGroupLike[]): string[] => {
   return Array.from(set);
 };
 
+const sortedBrandsCache = new WeakMap<string[], string[]>();
+
+const getSortedBrandNames = (brandNames: string[]): string[] => {
+  let sorted = sortedBrandsCache.get(brandNames);
+  if (!sorted) {
+    sorted = [...brandNames].sort((a, b) => b.length - a.length);
+    sortedBrandsCache.set(brandNames, sorted);
+  }
+  return sorted;
+};
+
 const normalizeSeriesToken = (token: string, brandNames: string[]): string => {
   let s = token.trim();
   s = s.replace(TRAILING_PAREN_RE, '');
   // 剥离已知厂商前缀（最长匹配优先；「新石器牌」这类 厂商+牌 连写一并剥离，
   // 剥空时返回空串，由调用方顺延取下一个 token）
-  const brands = [...brandNames].sort((a, b) => b.length - a.length);
+  const brands = getSortedBrandNames(brandNames);
   for (const brand of brands) {
     if (!brand) continue;
     if (s.startsWith(`${brand}牌`)) {
@@ -163,23 +176,37 @@ export interface GovernanceReport {
   namingNonCompliant: { name: string; errors: string[] }[];
 }
 
-const normalizeIdentityToken = (s: string): string => s.replace(/\s+/g, '').toUpperCase();
-
 /**
- * 车辆身份键（与导入查重同源，ADR-0002/0003）：
- * 有公告号 → `公告号|准入编号`（准入编号不同即不同车）；无公告号 → 车型组 + 产品名。
+ * 车辆身份键（资产治理 2.0，统一委托 assetIdentity.ts）：
+ * - 有公告号 → 公告号 + 电量(归一) + 电池品牌(词表归一) + 可选槽位(年款 / 准入等级 / 版型)
+ * - 无公告号 → 车型组 + 年款 + 电量(归一) + 电池品牌(词表归一)（核心维全缺时回退产品名）
+ * - 准入编号（ZR）不再参与拆车。
  */
 export const deriveCarIdentityKey = (
-  info: Pick<AssetFileInfo, 'announceNos' | 'admissionNos' | 'productName'>,
+  info: Pick<
+    AssetFileInfo,
+    'announceNos' | 'admissionNos' | 'productName' | 'vehicleModel' | 'capacityRaw' | 'batteryBrandRaw' | 'modelYearRaw' | 'admissionLevelRaw' | 'variant'
+  > & { fileName?: string },
   effectiveAnnounceNos: string[],
   groupKey: string,
+  vocab: FacetVocab = DEFAULT_FACET_VOCAB,
+  facetValues?: FacetValues,
 ): string => {
-  const announcePart = normalizeIdentityToken(effectiveAnnounceNos.filter(Boolean).sort().join(','));
-  if (announcePart) {
-    const zrPart = normalizeIdentityToken((info.admissionNos ?? []).filter(Boolean).sort().join(','));
-    return `A:${announcePart}|Z:${zrPart}`;
-  }
-  return `N:${groupKey}::${normalizeIdentityToken(info.productName)}`;
+  const fileName = info.fileName ?? '';
+  const id = buildAssetIdentity({
+    fileName,
+    productName: info.productName,
+    groupKey,
+    announceNos: effectiveAnnounceNos,
+    vehicleModel: null, // 调用方已合并进 effectiveAnnounceNos
+    capacityRaw: info.capacityRaw,
+    batteryBrandRaw: info.batteryBrandRaw,
+    modelYearRaw: info.modelYearRaw,
+    admissionLevelRaw: info.admissionLevelRaw,
+    variant: info.variant,
+    facetOverride: fileName ? facetValues?.assetLevel[fileName] : undefined,
+  }, vocab);
+  return id.fullKey;
 };
 
 /** 链头判定（确定性）：updatedAt 最新 → 参数最多 → 文件名字典序 */
@@ -216,8 +243,45 @@ export const computeCarVersionGroups = (
   return map;
 };
 
-/** 疑似重复检测：车辆型号或任一公告号相同的文件通过并查集聚簇 */
-const buildDuplicateClusters = (infos: AssetFileInfo[]): DuplicateCluster[] => {
+/**
+ * 疑似重复检测（资产治理 2.0）：
+ * 仅检查活体资产（排除 deprecated / superseded），且排除同公告号下合法的不同电量/电池品牌/准入等级/年款配置；
+ * 只把真正存在「核心维缺失」「电量近似」或「同身份未收敛」的同公告号文件簇报为疑似重复。
+ */
+const buildDuplicateClusters = (
+  entries: GovernanceFileEntry[],
+  resolveNos: (info: AssetFileInfo) => string[],
+  vocab: FacetVocab = DEFAULT_FACET_VOCAB,
+  facetValues?: FacetValues,
+): DuplicateCluster[] => {
+  const live = entries
+    .filter(e => e.meta.status !== 'deprecated' && e.meta.status !== 'superseded')
+    .map(e => ({
+      entry: e,
+      id: buildAssetIdentity({
+        fileName: e.info.fileName,
+        productName: e.info.productName,
+        groupKey: e.groupKey,
+        announceNos: resolveNos(e.info),
+        vehicleModel: null,
+        capacityRaw: e.info.capacityRaw,
+        batteryBrandRaw: e.info.batteryBrandRaw,
+        modelYearRaw: e.info.modelYearRaw,
+        admissionLevelRaw: e.info.admissionLevelRaw,
+        variant: e.info.variant,
+        facetOverride: facetValues?.assetLevel[e.info.fileName],
+      }, vocab),
+    }));
+
+  const byAnnounce = new Map<string, typeof live>();
+  for (const item of live) {
+    for (const k of item.id.announceKeys) {
+      const list = byAnnounce.get(k);
+      if (list) list.push(item);
+      else byAnnounce.set(k, [item]);
+    }
+  }
+
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     let root = x;
@@ -227,45 +291,65 @@ const buildDuplicateClusters = (infos: AssetFileInfo[]): DuplicateCluster[] => {
   };
   const union = (a: string, b: string) => {
     if (a === b) return;
-    parent.set(a, a);
-    parent.set(b, b);
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
     const ra = find(a);
     const rb = find(b);
     if (ra !== rb) parent.set(ra, rb);
   };
 
+  const fileToKeys = new Map<string, string[]>();
   const keyToFiles = new Map<string, Set<string>>();
-  infos.forEach(info => {
-    const keys = [info.vehicleModel, ...info.announceNos].filter((k): k is string => !!k);
-    keys.forEach(key => {
-      if (!keyToFiles.has(key)) keyToFiles.set(key, new Set());
-      keyToFiles.get(key)!.add(info.fileName);
-    });
-  });
-  keyToFiles.forEach(files => {
-    const arr = Array.from(files);
-    for (let i = 1; i < arr.length; i++) union(arr[0], arr[i]);
+  for (const item of live) {
+    if (item.id.announceKeys.length === 0) continue;
+    fileToKeys.set(item.entry.info.fileName, item.id.announceKeys);
+    for (const k of item.id.announceKeys) {
+      let set = keyToFiles.get(k);
+      if (!set) { set = new Set(); keyToFiles.set(k, set); }
+      set.add(item.entry.info.fileName);
+    }
+  }
+
+  byAnnounce.forEach(members => {
+    if (members.length < 2) return;
+    for (let i = 0; i < members.length; i++) {
+      for (let j = i + 1; j < members.length; j++) {
+        const a = members[i].id;
+        const b = members[j].id;
+        // 合法不同配置车：排除，不误报重复
+        if (a.admissionLevel && b.admissionLevel && a.admissionLevel !== b.admissionLevel) continue;
+        if (a.modelYear && b.modelYear && a.modelYear !== b.modelYear) continue;
+        if (a.variant && b.variant && a.variant !== b.variant) continue;
+        if (a.batteryBrand && b.batteryBrand && !a.batteryBrandUnmapped && !b.batteryBrandUnmapped && a.batteryBrand !== b.batteryBrand) continue;
+        if (a.capacityKwh !== null && b.capacityKwh !== null && !areCapacitiesNear(a.capacityKwh, b.capacityKwh) && Math.abs(a.capacityKwh - b.capacityKwh) > 0.6) continue;
+        union(members[i].entry.info.fileName, members[j].entry.info.fileName);
+      }
+    }
   });
 
   const clusterFiles = new Map<string, Set<string>>();
-  infos.forEach(info => {
-    const keys = [info.vehicleModel, ...info.announceNos].filter((k): k is string => !!k);
-    if (keys.length === 0) return;
-    const root = find(info.fileName);
-    if (!clusterFiles.has(root)) clusterFiles.set(root, new Set());
-    clusterFiles.get(root)!.add(info.fileName);
+  parent.forEach((_v, fileName) => {
+    const root = find(fileName);
+    let set = clusterFiles.get(root);
+    if (!set) { set = new Set(); clusterFiles.set(root, set); }
+    set.add(fileName);
   });
 
   const clusters: DuplicateCluster[] = [];
   clusterFiles.forEach(files => {
     if (files.size < 2) return;
     const fileArr = Array.from(files).sort();
+    const candidateKeys = fileToKeys.get(fileArr[0]) ?? [];
     const keys = new Set<string>();
-    keyToFiles.forEach((members, key) => {
-      if (members.size >= 2 && fileArr.every(f => members.has(f))) keys.add(key);
-    });
+    for (const key of candidateKeys) {
+      const members = keyToFiles.get(key);
+      if (members && members.size >= fileArr.length && fileArr.every(f => members.has(f))) {
+        keys.add(key);
+      }
+    }
     clusters.push({ keys: Array.from(keys), fileNames: fileArr });
   });
+
   clusters.sort((a, b) => b.fileNames.length - a.fileNames.length || a.fileNames[0].localeCompare(b.fileNames[0]));
   return clusters;
 };
@@ -278,7 +362,7 @@ export const buildGovernanceReport = (
   /** 有效公告号解析（对齐 DataSourcePanel 的 effectiveAnnounceNos 口径）；缺省用 announceNos */
   announceNosResolver?: (info: AssetFileInfo) => string[],
 ): GovernanceReport => {
-  const resolveNos = announceNosResolver ?? ((info: AssetFileInfo) => info.announceNos);
+  const resolveNos = announceNosResolver ?? ((info: AssetFileInfo) => [info.vehicleModel, ...info.announceNos].filter((k): k is string => !!k));
   const entries: GovernanceFileEntry[] = infos.map(info => {
     const meta = metaMap[info.fileName] || {};
     return { info, meta, groupKey: resolveVehicleGroupKey(info, meta, brandNames) };
@@ -326,7 +410,7 @@ export const buildGovernanceReport = (
     latestFileNames,
     unconvergedCars,
     rejectedFiles: infos.filter(i => i.approvalStatus === '驳回'),
-    duplicateClusters: buildDuplicateClusters(infos),
+    duplicateClusters: buildDuplicateClusters(entries, resolveNos),
     namingNonCompliant,
   };
 };

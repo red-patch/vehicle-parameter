@@ -79,7 +79,7 @@ fn parse_base_name(base: &str) -> (Option<String>, String, Option<String>) {
     (batch, announce_no, vehicle_name)
 }
 
-fn scan_announcements_blocking(path: String) -> Result<Vec<AnnouncementInfo>, String> {
+pub(crate) fn scan_announcements_blocking(path: String) -> Result<Vec<AnnouncementInfo>, String> {
     let dir = Path::new(&path).join("公告PDF");
     if !dir.exists() {
         return Ok(Vec::new());

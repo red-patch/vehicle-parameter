@@ -1,97 +1,124 @@
-import React from 'react';
-import { Alert, Button, Descriptions, Input, Modal, Space, Switch, Tag, Typography, message } from 'antd';
+import React, { useEffect, useState } from 'react';
+import {
+    Button,
+    Collapse,
+    Input,
+    InputNumber,
+    Modal,
+    Popconfirm,
+    QRCode,
+    Space,
+    Switch,
+    Tooltip,
+    Typography,
+    message,
+} from 'antd';
+import {
+    DeleteOutlined,
+    MobileOutlined,
+    QrcodeOutlined,
+    ReloadOutlined,
+    SafetyCertificateOutlined,
+} from '@ant-design/icons';
+import {
+    formatDeviceTimestamp,
+    formatRemainingCountdown,
+    isTauriEnv,
+    useMobileStatus,
+    type PairingCodeInfo,
+} from '../../../hooks/useMobileStatus';
 import { useVehicleStore } from '../../../store/vehicleStore';
+import { formatErrorMessage } from '../../../utils/errorMessage';
+import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../../utils/libraryPathPrompt';
+import StatusDot, { type StatusTone } from '../../common/StatusDot';
 
 const { Text, Title } = Typography;
 
-const isTauri = (): boolean =>
-    typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-
-/** 与 `mobile_relay.rs` 的 `RelayStatus`（serde camelCase）对应 */
-interface RelayStatus {
-    configured: boolean;
-    enabled: boolean;
-    url: string | null;
-    /** 中继对外地址（配置后替代手填的公网地址） */
-    publicUrl: string | null;
-    /** idle / connecting / connected / error / disabled */
-    state: string;
-    message: string | null;
-}
-
-/** 与 `mobile.rs` 的 `MobileStatus`（serde camelCase）对应 */
-interface MobileStatus {
-    running: boolean;
-    port: number | null;
-    /** true = 已关断（手机会看到离线页） */
-    paused: boolean;
-    deviceCount: number;
-    publicUrl: string | null;
-    relay: RelayStatus;
-}
-
-const RELAY_STATE_LABEL: Record<string, { text: string; color?: string }> = {
-    connected: { text: '已连接', color: 'success' },
-    connecting: { text: '正在连接', color: 'processing' },
-    error: { text: '连不上', color: 'error' },
-    idle: { text: '未连接' },
-    disabled: { text: '未连接' },
+const RELAY_STATE_META: Record<string, { text: string; tone: StatusTone }> = {
+    connected: { text: '已连接', tone: 'success' },
+    connecting: { text: '正在连接…', tone: 'info' },
+    error: { text: '连接异常', tone: 'danger' },
+    idle: { text: '未连接', tone: 'neutral' },
+    disabled: { text: '已停用', tone: 'neutral' },
 };
 
-interface PairingCodeInfo {
-    code: string;
-    expiresInSec: number;
-    pairUrl: string | null;
-}
-
 /**
- * 手机查看 —— `mobile.rs` / `mobile_relay.rs` 命令的前端入口（设计文档 §4.3）。
- *
- * 此前 P1（服务 + 令牌 + 配对）已在 Rust 侧实施，但前端零调用，用户摸不到；
- * 本组件把那套能力暴露出来。三条不可动摇（只绑 127.0.0.1 / 只读 / 每设备 token，
- * ADR-0004）不在前端改动范围——这里只是调用面。
+ * 手机查看 2.0 设置面板（设计：`docs/plans/2026-11-22-mobile-viewer-v2-design.md`）：
+ * - 自建中继为主路径，Cloudflare / 自定义隧道与本地端口收拢至底部折叠区
+ * - 本地零联网 SVG 二维码 + 10 分钟实时倒计时
+ * - 实时监听后端事件，展示已配对设备清单与单设备撤销
+ * - 严格守住 ADR-0004 三条不变式（仅 127.0.0.1 / 严格只读 / 每设备独立令牌）
  */
 const MobileSection: React.FC = () => {
-    const assetLibraryPath = useVehicleStore(s => s.assetLibraryPath);
-    const [status, setStatus] = React.useState<MobileStatus | null>(null);
-    const [busy, setBusy] = React.useState(false);
-    const [pairing, setPairing] = React.useState<PairingCodeInfo | null>(null);
-    const [urlDraft, setUrlDraft] = React.useState('');
-    const [relayDraft, setRelayDraft] = React.useState('');
-    const [relayBusy, setRelayBusy] = React.useState(false);
+    const assetLibraryPath = useVehicleStore((s) => s.assetLibraryPath);
+    const { status, loading, refresh } = useMobileStatus(assetLibraryPath);
 
-    const refresh = React.useCallback(async () => {
-        if (!isTauri()) return;
-        try {
-            const { invoke } = await import('@tauri-apps/api/core');
-            const s = await invoke<MobileStatus>('mobile_server_status', {
-                libraryPath: assetLibraryPath ?? null,
-            });
-            setStatus(s);
-            setUrlDraft(s.publicUrl ?? '');
-            setRelayDraft(s.relay?.url ?? '');
-        } catch (e) {
-            console.error('读取手机服务状态失败', e);
+    const [busy, setBusy] = useState(false);
+    const [pairing, setPairing] = useState<PairingCodeInfo | null>(null);
+    const [pairBusy, setPairBusy] = useState(false);
+    const [remainingSec, setRemainingSec] = useState(0);
+
+    const [relayDraft, setRelayDraft] = useState('');
+    const [relayKeyDraft, setRelayKeyDraft] = useState('');
+    const [relayBusy, setRelayBusy] = useState(false);
+    const [urlDraft, setUrlDraft] = useState('');
+    const [portDraft, setPortDraft] = useState<number>(17890);
+    const [advancedBusy, setAdvancedBusy] = useState(false);
+
+    useEffect(() => {
+        if (!status) return;
+        setRelayDraft((prev) => (prev === '' && status.relay.url ? status.relay.url : status.relay.url ?? prev));
+        setUrlDraft(status.manualPublicUrl ?? '');
+        setPortDraft(status.preferredPort || 17890);
+    }, [status]);
+
+    useEffect(() => {
+        if (!pairing) {
+            setRemainingSec(0);
+            return;
         }
-    }, [assetLibraryPath]);
+        const tick = () => {
+            setRemainingSec(Math.max(0, Math.ceil((pairing.expiresAtMs - Date.now()) / 1000)));
+        };
+        tick();
+        const timer = window.setInterval(tick, 1000);
+        return () => window.clearInterval(timer);
+    }, [pairing]);
 
-    React.useEffect(() => {
-        void refresh();
-    }, [refresh]);
+    const warnNeedLibraryPath = () => {
+        message.warning({
+            key: 'mobile-library-path-missing',
+            content: (
+                <span>
+                    {LIBRARY_PATH_MISSING_TEXT}
+                    <Button
+                        type="link"
+                        size="small"
+                        onClick={() => {
+                            message.destroy('mobile-library-path-missing');
+                            openLibraryPathSettings();
+                        }}
+                    >
+                        去设置
+                    </Button>
+                </span>
+            ),
+        });
+    };
 
     const startServer = async () => {
         if (!assetLibraryPath) {
-            message.warning('请先在「路径与位置」中设置资产库目录');
+            warnNeedLibraryPath();
             return;
         }
         setBusy(true);
         try {
             const { invoke } = await import('@tauri-apps/api/core');
             const port = await invoke<number>('start_mobile_server', { libraryPath: assetLibraryPath });
-            message.success(`服务已启动，端口 ${port}`);
+            message.success(`手机只读服务已就绪（127.0.0.1:${port}）`);
             await refresh();
         } catch (e) {
-            message.error(`启动失败：${e}`);
+            message.error(formatErrorMessage('启动失败', e));
         } finally {
             setBusy(false);
         }
@@ -103,49 +130,63 @@ const MobileSection: React.FC = () => {
             await invoke('set_mobile_server_enabled', { enabled });
             await refresh();
         } catch (e) {
-            message.error(`操作失败：${e}`);
+            message.error(formatErrorMessage('切换开放状态失败', e));
+        }
+    };
+
+    const setAutoStart = async (autoStart: boolean) => {
+        try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            await invoke('set_mobile_auto_start', { autoStart });
+            message.success(autoStart ? '已开启应用启动自动运行' : '已关闭启动自动运行');
+            await refresh();
+        } catch (e) {
+            message.error(formatErrorMessage('更新自动启动失败', e));
         }
     };
 
     const generateCode = async () => {
+        setPairBusy(true);
         try {
             const { invoke } = await import('@tauri-apps/api/core');
             const info = await invoke<PairingCodeInfo>('create_mobile_pairing_code');
             setPairing(info);
         } catch (e) {
-            message.error(`生成配对码失败：${e}`);
-        }
-    };
-
-    const savePublicUrl = async () => {
-        try {
-            const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('set_mobile_public_url', { url: urlDraft.trim() || null });
-            message.success(urlDraft.trim() ? '已保存公网地址' : '已清除公网地址');
-            await refresh();
-        } catch (e) {
-            message.error(`保存失败：${e}`);
+            message.error(formatErrorMessage('生成配对码失败', e));
+        } finally {
+            setPairBusy(false);
         }
     };
 
     const connectRelay = async () => {
         const url = relayDraft.trim();
         if (!url) {
-            message.warning('请填写中继地址');
+            message.warning('请填写中继服务器地址');
             return;
         }
         if (!assetLibraryPath) {
-            message.warning('请先在「路径与位置」中设置资产库目录');
+            warnNeedLibraryPath();
             return;
         }
         setRelayBusy(true);
         try {
             const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('set_mobile_relay', { url, libraryPath: assetLibraryPath });
-            message.success('已保存，正在连接中继');
+            // 若本机只读服务还没启动，顺手一并拉起，减少一步操作
+            if (!status?.running) {
+                await invoke<number>('start_mobile_server', { libraryPath: assetLibraryPath });
+            }
+            // 注册密钥留空时传 null（保持已保存密钥不变，换 quick tunnel 域名免重填）
+            const trimmedKey = relayKeyDraft.trim();
+            await invoke('set_mobile_relay', {
+                url,
+                registerKey: trimmedKey ? trimmedKey : null,
+                libraryPath: assetLibraryPath,
+            });
+            setRelayKeyDraft('');
+            message.success('已保存中继配置，正在建立出站连接');
             await refresh();
         } catch (e) {
-            message.error(`连接失败：${e}`);
+            message.error(formatErrorMessage('连接中继失败', e));
         } finally {
             setRelayBusy(false);
         }
@@ -155,10 +196,15 @@ const MobileSection: React.FC = () => {
         setRelayBusy(true);
         try {
             const { invoke } = await import('@tauri-apps/api/core');
-            await invoke('set_mobile_relay', { url: null, libraryPath: assetLibraryPath ?? null });
+            await invoke('set_mobile_relay', {
+                url: null,
+                registerKey: null,
+                libraryPath: assetLibraryPath ?? null,
+            });
+            message.success('已断开自建中继');
             await refresh();
         } catch (e) {
-            message.error(`断开失败：${e}`);
+            message.error(formatErrorMessage('断开中继失败', e));
         } finally {
             setRelayBusy(false);
         }
@@ -166,9 +212,9 @@ const MobileSection: React.FC = () => {
 
     const rotateRelayToken = () => {
         Modal.confirm({
-            title: '更换中继令牌？',
-            content: '手机上的访问地址会失效，所有设备需重新扫码配对。',
-            okText: '更换',
+            title: '更换中继路由令牌？',
+            content: '旧的手机访问地址会立即失效，所有手机需重新扫码配对。',
+            okText: '确认更换',
             okType: 'danger',
             cancelText: '取消',
             onOk: async () => {
@@ -177,20 +223,62 @@ const MobileSection: React.FC = () => {
                     await invoke('regenerate_mobile_relay_token', {
                         libraryPath: assetLibraryPath ?? null,
                     });
-                    message.success('已更换，请重新扫码');
+                    setPairing(null);
+                    message.success('已更换中继令牌，请重新生成二维码扫码');
                     await refresh();
                 } catch (e) {
-                    message.error(`更换失败：${e}`);
+                    message.error(formatErrorMessage('更换令牌失败', e));
                 }
             },
         });
     };
 
+    const savePublicUrl = async () => {
+        setAdvancedBusy(true);
+        try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            await invoke('set_mobile_public_url', { url: urlDraft.trim() || null });
+            message.success(urlDraft.trim() ? '已保存外部隧道地址' : '已清除外部隧道地址');
+            await refresh();
+        } catch (e) {
+            message.error(formatErrorMessage('保存公网地址失败', e));
+        } finally {
+            setAdvancedBusy(false);
+        }
+    };
+
+    const savePreferredPort = async () => {
+        setAdvancedBusy(true);
+        try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            await invoke('set_mobile_preferred_port', { port: portDraft });
+            message.success('已保存首选本机端口（下次启动服务生效）');
+            await refresh();
+        } catch (e) {
+            message.error(formatErrorMessage('保存端口失败', e));
+        } finally {
+            setAdvancedBusy(false);
+        }
+    };
+
+    const revokeOne = async (deviceId: string, name: string) => {
+        try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            const removed = await invoke<boolean>('revoke_mobile_device', { deviceId });
+            if (removed) {
+                message.success(`已撤销设备「${name}」`);
+                await refresh();
+            }
+        } catch (e) {
+            message.error(formatErrorMessage('撤销设备失败', e));
+        }
+    };
+
     const revokeAll = () => {
         Modal.confirm({
             title: '撤销全部已配对设备？',
-            content: '所有手机需重新配对才能继续查看。',
-            okText: '撤销',
+            content: '所有手机会立刻失去访问权限，并清除移动端本地离线快照，需重新扫码配对。',
+            okText: '全部撤销',
             okType: 'danger',
             cancelText: '取消',
             onOk: async () => {
@@ -200,143 +288,357 @@ const MobileSection: React.FC = () => {
                     message.success(`已撤销 ${n} 台设备`);
                     await refresh();
                 } catch (e) {
-                    message.error(`撤销失败：${e}`);
+                    message.error(formatErrorMessage('撤销失败', e));
                 }
             },
         });
     };
 
-    if (!isTauri()) {
+    if (!isTauriEnv()) {
         return <Text type="secondary">手机查看仅桌面端可用。</Text>;
     }
 
+    const relayMeta = status?.relay
+        ? (RELAY_STATE_META[status.relay.state] ?? { text: status.relay.state, tone: 'neutral' as StatusTone })
+        : null;
+
+    const localFallbackUrl = status?.port && pairing
+        ? `http://127.0.0.1:${status.port}/?pair=${pairing.code}`
+        : null;
+    const qrValue = pairing ? (pairing.pairUrl ?? localFallbackUrl) : null;
+    const pairingExpired = Boolean(pairing && remainingSec <= 0);
+    const devices = status?.devices ?? [];
+
     return (
         <div className="space-y-5">
-            <section>
-                <Title level={5} className="!mb-3">服务状态</Title>
-                <Descriptions column={1} size="small" bordered>
-                    <Descriptions.Item label="服务">
-                        {status?.running
-                            ? <Tag color="success">运行中（端口 {status.port}）</Tag>
-                            : <Tag>未启动</Tag>}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="对手机开放">
+            {/* 1. 服务状态总览 */}
+            <section className="rounded-lg border border-default surface-container p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                        <Title level={5} className="!m-0">只读服务状态</Title>
+                        {status?.running ? (
+                            <StatusDot tone={status.paused ? 'neutral' : 'success'}>
+                                <span className="text-aux">
+                                    {status.paused ? '已暂停' : `运行中 · 127.0.0.1:${status.port}`}
+                                </span>
+                            </StatusDot>
+                        ) : (
+                            <StatusDot tone="neutral">
+                                <span className="text-aux">未启动</span>
+                            </StatusDot>
+                        )}
+                    </div>
+                    <Space size="small">
+                        <Tooltip title="刷新状态">
+                            <Button
+                                size="small"
+                                icon={<ReloadOutlined spin={loading} />}
+                                onClick={() => void refresh()}
+                            />
+                        </Tooltip>
+                        {!status?.running && (
+                            <Button size="small" type="primary" loading={busy} onClick={() => void startServer()}>
+                                启动服务
+                            </Button>
+                        )}
+                    </Space>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-default">
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <div className="text-body text-1">对手机开放访问</div>
+                            <div className="text-caption text-3">暂停后手机立即显示离线提示</div>
+                        </div>
                         <Switch
-                            checked={status ? !status.paused : false}
+                            size="small"
+                            checked={Boolean(status?.running && !status.paused)}
                             disabled={!status?.running}
-                            onChange={setEnabled}
+                            onChange={(v) => void setEnabled(v)}
                         />
-                    </Descriptions.Item>
-                    <Descriptions.Item label="已配对设备">
-                        {status?.deviceCount ?? 0} 台
-                    </Descriptions.Item>
-                    <Descriptions.Item label="公网地址">
-                        {status?.publicUrl || <Text type="secondary">未设置</Text>}
-                    </Descriptions.Item>
-                </Descriptions>
-                <Space className="mt-3" size="small">
-                    <Button size="small" type="primary" loading={busy} onClick={startServer}>
-                        {status?.running ? '重启服务' : '启动服务'}
-                    </Button>
-                    <Button size="small" onClick={() => void refresh()}>刷新</Button>
-                    <Button
-                        size="small"
-                        danger
-                        type="text"
-                        disabled={!status?.deviceCount}
-                        onClick={revokeAll}
-                    >
-                        撤销全部设备
-                    </Button>
-                </Space>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <div className="text-body text-1">启动应用时自动运行</div>
+                            <div className="text-caption text-3">打开桌面端后自动恢复服务与中继</div>
+                        </div>
+                        <Switch
+                            size="small"
+                            checked={Boolean(status?.autoStart)}
+                            onChange={(v) => void setAutoStart(v)}
+                        />
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-caption text-3 pt-1">
+                    <SafetyCertificateOutlined />
+                    <span>仅监听本机回环 127.0.0.1 · 严格只读无写端点 · 每台设备独立令牌</span>
+                </div>
             </section>
 
-            <section>
-                <Title level={5} className="!mb-1">自建中继</Title>
-                <Text type="secondary" className="block mb-2">
-                    接到你自己的服务器。桌面主动连出，不需要公网端口；手机打开中继上的地址即可访问。
+            {/* 2. 自建中继（主路径） */}
+            <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <Title level={5} className="!m-0">自建中继（推荐）</Title>
+                    {status?.relay.configured && relayMeta && (
+                        <StatusDot tone={relayMeta.tone}>
+                            <span className="text-aux">{relayMeta.text}</span>
+                        </StatusDot>
+                    )}
+                </div>
+                <Text type="secondary" className="block text-aux">
+                    连接到你部署的中继服务器。桌面主动出站连入，无需公网端口或额外客户端，国内网络直连稳定。
                 </Text>
                 <Space.Compact style={{ width: '100%' }}>
                     <Input
                         placeholder="https://relay.example.com"
                         value={relayDraft}
-                        disabled={status?.relay?.enabled}
-                        onChange={e => setRelayDraft(e.target.value)}
+                        disabled={status?.relay.enabled}
+                        onChange={(e) => setRelayDraft(e.target.value)}
                     />
-                    {status?.relay?.enabled
-                        ? <Button loading={relayBusy} onClick={disconnectRelay}>断开</Button>
-                        : <Button type="primary" loading={relayBusy} onClick={connectRelay}>连接</Button>}
+                    {status?.relay.enabled ? (
+                        <Button loading={relayBusy} onClick={() => void disconnectRelay()}>
+                            断开
+                        </Button>
+                    ) : (
+                        <Button type="primary" loading={relayBusy} onClick={() => void connectRelay()}>
+                            连接中继
+                        </Button>
+                    )}
                 </Space.Compact>
-                {status?.relay?.configured && (
-                    <div className="mt-2 flex items-center gap-2">
-                        <Tag color={RELAY_STATE_LABEL[status.relay.state]?.color}>
-                            {RELAY_STATE_LABEL[status.relay.state]?.text ?? status.relay.state}
-                        </Tag>
-                        {status.relay.message && (
-                            <Text type="secondary" className="text-xs">{status.relay.message}</Text>
-                        )}
+
+                {!status?.relay.enabled && (
+                    <Input.Password
+                        placeholder={
+                            status?.relay.hasRegisterKey
+                                ? '已保存注册密钥（留空沿用原密钥，填写新值将覆盖）'
+                                : '注册密钥（可选，中继启用注册鉴权时填写）'
+                        }
+                        value={relayKeyDraft}
+                        onChange={(e) => setRelayKeyDraft(e.target.value)}
+                    />
+                )}
+
+                {status?.relay.hasRegisterKey && status.relay.enabled && (
+                    <Text type="secondary" className="block text-caption">
+                        已启用注册密钥鉴权（断开换域名时自动沿用，无需重复粘贴）
+                    </Text>
+                )}
+
+                {status?.relay.enabled && status.relay.message && (
+                    <Text type="secondary" className="block text-caption">
+                        {status.relay.message}
+                    </Text>
+                )}
+
+                {status?.relay.enabled && status.publicUrl && (
+                    <div className="rounded-md border border-default surface-inset px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <div className="text-caption text-3">手机访问地址</div>
+                            <Text
+                                copyable={{ text: `${status.publicUrl}/` }}
+                                className="text-aux break-all"
+                            >
+                                {status.publicUrl}/
+                            </Text>
+                        </div>
+                        <Button size="small" danger type="text" onClick={rotateRelayToken}>
+                            更换令牌
+                        </Button>
                     </div>
                 )}
-                {status?.relay?.enabled && status?.publicUrl && (
-                    <div className="mt-2">
-                        <Text type="secondary" className="text-xs block">手机访问地址</Text>
-                        <Text copyable={{ text: status.publicUrl }} className="text-xs break-all">
-                            {status.publicUrl}
-                        </Text>
-                        <div>
-                            <Button size="small" danger type="text" className="!px-0" onClick={rotateRelayToken}>
-                                更换令牌
-                            </Button>
+            </section>
+
+            {/* 3. 配对手机（本地零联网二维码 + 倒计时） */}
+            <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <Title level={5} className="!m-0">配对手机</Title>
+                    <Button
+                        size="small"
+                        icon={<QrcodeOutlined />}
+                        loading={pairBusy}
+                        disabled={!status?.running}
+                        onClick={() => void generateCode()}
+                    >
+                        {pairing ? '重新生成配对码' : '生成配对二维码'}
+                    </Button>
+                </div>
+                <Text type="secondary" className="block text-aux">
+                    生成一次性 8 位配对码（10 分钟有效，用过即废）。手机微信或系统相机扫码即可自动完成绑定。
+                </Text>
+
+                {pairing && (
+                    <div className="rounded-lg border border-default surface-container p-4 flex flex-col sm:flex-row items-center gap-4">
+                        <div className="shrink-0">
+                            {qrValue ? (
+                                <QRCode
+                                    type="svg"
+                                    size={148}
+                                    bordered={false}
+                                    value={qrValue}
+                                    status={pairingExpired ? 'expired' : 'active'}
+                                    onRefresh={() => void generateCode()}
+                                />
+                            ) : null}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-2">
+                            <div className="flex items-center gap-2.5 flex-wrap">
+                                <span className="font-mono text-lg font-semibold tracking-widest text-1">
+                                    {pairing.code}
+                                </span>
+                                <StatusDot tone={pairingExpired ? 'danger' : 'info'}>
+                                    <span className="text-aux font-mono tabular-nums">
+                                        {pairingExpired
+                                            ? '已过期'
+                                            : `剩余 ${formatRemainingCountdown(remainingSec)}`}
+                                    </span>
+                                </StatusDot>
+                            </div>
+                            {pairing.pairUrl ? (
+                                <div className="space-y-1">
+                                    <div className="text-caption text-3">配对直达链接（手机打开自动绑定）</div>
+                                    <Text copyable={{ text: pairing.pairUrl }} className="text-caption break-all">
+                                        {pairing.pairUrl}
+                                    </Text>
+                                </div>
+                            ) : (
+                                <div className="space-y-1">
+                                    <div className="text-caption text-warning-text">
+                                        尚未配置公网中继或隧道地址，当前二维码仅限本机浏览器调试
+                                    </div>
+                                    {localFallbackUrl && (
+                                        <Text copyable={{ text: localFallbackUrl }} className="text-caption break-all">
+                                            {localFallbackUrl}
+                                        </Text>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}
             </section>
 
-            <section>
-                <Title level={5} className="!mb-1">公网地址</Title>
-                {status?.relay?.enabled
-                    ? (
-                        <Text type="secondary">
-                            公网地址由中继提供；断开中继后可在这里填写其它隧道地址。
-                        </Text>
-                    )
-                    : (
-                        <>
-                            <Text type="secondary" className="block mb-2">
-                                隧道对外地址（如 https://xxx.example.com）。设置后配对链接才能直达。
-                            </Text>
-                            <Space.Compact style={{ width: '100%' }}>
-                                <Input
-                                    placeholder="https://..."
-                                    value={urlDraft}
-                                    onChange={e => setUrlDraft(e.target.value)}
-                                />
-                                <Button onClick={savePublicUrl}>保存</Button>
-                            </Space.Compact>
-                        </>
-                    )}
-            </section>
+            {/* 4. 已配对设备列表（支持单设备撤销） */}
+            <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <Title level={5} className="!m-0">
+                        已配对设备 <span className="text-aux font-normal text-3 tabular-nums">{devices.length}</span>
+                    </Title>
+                    <Button
+                        size="small"
+                        danger
+                        type="text"
+                        disabled={devices.length === 0}
+                        onClick={revokeAll}
+                    >
+                        撤销全部
+                    </Button>
+                </div>
 
-            <section>
-                <Title level={5} className="!mb-1">配对手机</Title>
-                <Text type="secondary" className="block mb-2">
-                    生成一次性配对码（10 分钟内有效），在手机浏览器打开配对链接输入。
-                </Text>
-                <Button size="small" onClick={generateCode}>生成配对码</Button>
-                {pairing && (
-                    <Alert
-                        className="mt-3"
-                        type="info"
-                        showIcon
-                        message={<span className="font-mono text-lg tracking-widest">{pairing.code}</span>}
-                        description={
-                            pairing.pairUrl
-                                ? <Text copyable={{ text: pairing.pairUrl }} className="text-xs break-all">{pairing.pairUrl}</Text>
-                                : <Text type="secondary" className="text-xs">未设置公网地址，请手动在手机输入配对码</Text>
-                        }
-                    />
+                {devices.length === 0 ? (
+                    <div className="rounded-md border border-default surface-inset px-3 py-3 text-aux text-3">
+                        暂无已配对设备。点击上方「生成配对二维码」完成首台手机绑定。
+                    </div>
+                ) : (
+                    <div className="rounded-lg border border-default divide-y divide-[var(--border-default)] overflow-hidden">
+                        {devices.map((dev) => (
+                            <div
+                                key={dev.id}
+                                className="px-3 py-2.5 flex items-center justify-between gap-3 surface-container"
+                            >
+                                <div className="min-w-0 flex items-center gap-2.5">
+                                    <MobileOutlined className="text-3 shrink-0" />
+                                    <div className="min-w-0">
+                                        <div className="text-body font-medium text-1 truncate">{dev.name}</div>
+                                        <div className="text-caption text-3 flex items-center gap-3 flex-wrap">
+                                            <span>配对：{formatDeviceTimestamp(dev.createdAtMs)}</span>
+                                            <span>最近活跃：{formatDeviceTimestamp(dev.lastSeenAtMs)}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <Popconfirm
+                                    title={`撤销设备「${dev.name}」？`}
+                                    description="撤销后该设备将立即无法访问资产数据。"
+                                    okText="撤销"
+                                    okType="danger"
+                                    cancelText="取消"
+                                    onConfirm={() => void revokeOne(dev.id, dev.name)}
+                                >
+                                    <Tooltip title="撤销此设备">
+                                        <Button
+                                            size="small"
+                                            type="text"
+                                            icon={<DeleteOutlined />}
+                                            aria-label={`撤销设备 ${dev.name}`}
+                                        />
+                                    </Tooltip>
+                                </Popconfirm>
+                            </div>
+                        ))}
+                    </div>
                 )}
             </section>
+
+            {/* 5. 其他隧道与高级配置（默认折叠） */}
+            <Collapse
+                ghost
+                size="small"
+                items={[
+                    {
+                        key: 'advanced',
+                        label: <span className="text-aux text-2">其他隧道与高级配置（Cloudflare 隧道 / 本地端口）</span>,
+                        children: (
+                            <div className="space-y-4 pt-1">
+                                <div className="space-y-1.5">
+                                    <div className="text-body text-1">外部隧道公网地址</div>
+                                    {status?.relay.enabled ? (
+                                        <Text type="secondary" className="block text-caption">
+                                            当前已启用自建中继，公网地址由中继提供；断开中继后可改用外部隧道地址。
+                                        </Text>
+                                    ) : (
+                                        <>
+                                            <Text type="secondary" className="block text-caption">
+                                                若使用 Cloudflare Named Tunnel 或自有反向代理指向本机端口，可在此填写对外 HTTPS 地址。
+                                            </Text>
+                                            <Space.Compact style={{ width: '100%' }}>
+                                                <Input
+                                                    placeholder="https://vp-mobile.example.com"
+                                                    value={urlDraft}
+                                                    onChange={(e) => setUrlDraft(e.target.value)}
+                                                />
+                                                <Button loading={advancedBusy} onClick={() => void savePublicUrl()}>
+                                                    保存
+                                                </Button>
+                                            </Space.Compact>
+                                        </>
+                                    )}
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <div className="text-body text-1">首选本机监听端口</div>
+                                    <Text type="secondary" className="block text-caption">
+                                        仅监听 127.0.0.1（默认 17890，被占用时自动顺延分配）。固定端口便于外部隧道长期指向。
+                                    </Text>
+                                    <Space size="small">
+                                        <InputNumber
+                                            min={1024}
+                                            max={65535}
+                                            value={portDraft}
+                                            onChange={(v) => {
+                                                if (typeof v === 'number') setPortDraft(v);
+                                            }}
+                                            style={{ width: 140 }}
+                                        />
+                                        <Button loading={advancedBusy} onClick={() => void savePreferredPort()}>
+                                            保存端口
+                                        </Button>
+                                    </Space>
+                                </div>
+                            </div>
+                        ),
+                    },
+                ]}
+            />
         </div>
     );
 };

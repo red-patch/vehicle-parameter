@@ -8,6 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import ParametersTable from '../DiffViewer/ParametersTable';
 import type { SheetData, VehicleParameter } from '../../types';
 import {
+    ANNOUNCEMENT_DIR_NAME,
     batchSeq,
     buildAnnouncementBaseName,
     extractAnnounceNo,
@@ -20,6 +21,8 @@ import {
     writeAnnouncementRecord,
     type AnnouncementInfo,
 } from '../../utils/announcementRecord';
+import { ACTION_COPY } from '../../constants/copy';
+import { formatErrorMessage } from '../../utils/errorMessage';
 import {
     OTHER_PARAM_GROUP,
     OTHER_PARAM_NAMES,
@@ -87,16 +90,18 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
         pendingGlobalSearch: state.pendingGlobalSearch,
         setPendingGlobalSearch: state.setPendingGlobalSearch,
     })));
-    const { loadFor, refresh: refreshAnnouncements, infos: announcementInfos } = useAnnouncementStore(useShallow(state => ({
+    const { loadFor, refresh: refreshAnnouncements } = useAnnouncementStore(useShallow(state => ({
         loadFor: state.loadFor,
         refresh: state.refresh,
-        infos: state.infos,
     })));
 
     const bookmarkLinkRef = React.useRef<HTMLAnchorElement>(null);
 
     // 本地优先（Q11）：查询命中公告中心记录时不跳浏览器
     const [localHits, setLocalHits] = useState<AnnouncementInfo[] | null>(null);
+    const [querying, setQuerying] = useState(false);
+    // ⌘K 跳转公告中心时同步过滤下方归档列表
+    const [archiveSearchSignal, setArchiveSearchSignal] = useState<{ keyword: string; seq: number } | null>(null);
     // PDF 归档弹窗（Q1/Q10）
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [importPrefill, setImportPrefill] = useState<{ vehicleName?: string; announceNo?: string; batch?: string } | null>(null);
@@ -131,10 +136,12 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
         loadFor(assetLibraryPath);
     }, [assetLibraryPath, loadFor]);
 
-    // 全局搜索面板（⌘K）跳转：预填公告号查询框（一次性信号，见 docs/plans/2026-10-15-全局搜索面板-design.md §3.4）
+    // 全局搜索面板（⌘K）跳转：同时过滤下方公告归档列表并预填顶部查询框
     React.useEffect(() => {
         if (pendingGlobalSearch && pendingGlobalSearch.tab === 'announcement') {
-            setAnnouncementNo(pendingGlobalSearch.keyword);
+            const kw = pendingGlobalSearch.keyword;
+            setAnnouncementNo(kw);
+            setArchiveSearchSignal(prev => ({ keyword: kw, seq: (prev?.seq ?? 0) + 1 }));
             setPendingGlobalSearch(null);
         }
     }, [pendingGlobalSearch, setPendingGlobalSearch]);
@@ -155,8 +162,9 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                 const found = await probeNewPdfs(dir);
                 if (disposed || found.length === 0) return;
                 const dismissed = new Set(readDismissedPaths());
+                const latestInfos = useAnnouncementStore.getState().infos;
                 const archivedKeys = new Set(
-                    announcementInfos.filter(i => !i.orphan).map(i => `${normalizeAnnounceNo(i.announceNo)}|${i.batch ?? ''}`),
+                    latestInfos.filter(i => !i.orphan).map(i => `${normalizeAnnounceNo(i.announceNo)}|${i.batch ?? ''}`),
                 );
                 const fresh = found.filter(c => {
                     if (dismissed.has(c.path)) return false;
@@ -215,7 +223,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
             disposed = true;
             unlisten?.();
         };
-    }, [assetLibraryPath, announcementInfos]);
+    }, [assetLibraryPath]);
 
     const openMiitUrl = async (no: string) => {
         const url = buildMiitQueryUrl(no);
@@ -229,15 +237,20 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
 
     const handleQuery = async () => {
         const no = announcementNo.trim();
-        if (!no) return;
-        await loadFor(assetLibraryPath);
-        const hits = matchAnnouncementsByNos(useAnnouncementStore.getState().infos, [no]);
-        if (hits.length > 0) {
-            setLocalHits(hits);
-            return;
+        if (!no || querying) return;
+        setQuerying(true);
+        try {
+            await loadFor(assetLibraryPath);
+            const hits = matchAnnouncementsByNos(useAnnouncementStore.getState().infos, [no]);
+            if (hits.length > 0) {
+                setLocalHits(hits);
+                return;
+            }
+            setLocalHits(null);
+            await openMiitUrl(no);
+        } finally {
+            setQuerying(false);
         }
-        setLocalHits(null);
-        await openMiitUrl(no);
     };
 
     const handleLoadLocalParams = async (hit: AnnouncementInfo) => {
@@ -257,10 +270,6 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
         setLocalHits(null);
         setPreviewOpen(true);
         message.success(`已载入本地公告参数（${record.parameters.length} 条）`);
-    };
-
-    const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key === 'Enter') handleQuery();
     };
 
     const handleImport = () => {
@@ -333,7 +342,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
             setPasteOpen(false);
             setPreviewOpen(true);
         } catch {
-            message.error('解析JSON失败，请检查粘贴内容');
+            message.error('粘贴内容格式无效，请重新使用提取工具复制');
         }
     };
 
@@ -353,7 +362,8 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
         try {
             const batch = extractBatch(miitData.data);
             const vehicleName = extractProductName(miitData.data) || announceNo;
-            const existingSame = announcementInfos.find(
+            const currentInfos = useAnnouncementStore.getState().infos;
+            const existingSame = currentInfos.find(
                 i => !i.orphan
                     && normalizeAnnounceNo(i.announceNo) === normalizeAnnounceNo(announceNo)
                     && (i.batch || '') === batch,
@@ -364,7 +374,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                 baseName = existingSame.jsonFile.replace(/\.json$/i, '');
             } else {
                 const taken = new Set<string>();
-                announcementInfos.forEach(i => {
+                currentInfos.forEach(i => {
                     if (i.jsonFile) taken.add(i.jsonFile.replace(/\.json$/i, ''));
                     if (i.pdfFile) taken.add(i.pdfFile.replace(/\.pdf$/i, ''));
                 });
@@ -388,7 +398,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
             setPickupVisible(true);
         } catch (e) {
             console.error('保存公告记录失败', e);
-            message.error(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+            message.error(formatErrorMessage('保存失败', e));
         } finally {
             setSavingRecord(false);
         }
@@ -410,7 +420,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
         if (miitData) {
             setTargetFile(miitData);
             setCompareMode('miit');
-            message.success('已将工信部数据设置为新版本用于比对，并切换至公告对比模式');
+            message.success('已设为新版本用于比对，并切换至公告比对模式');
         }
     };
 
@@ -458,7 +468,9 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
 
     const copyBookmarkCode = () => {
         navigator.clipboard.writeText(BOOKMARKLET_CODE).then(() => {
-            message.success('书签代码已复制，您可以手动新建书签并粘贴代码');
+            message.success('书签代码已复制，可新建书签并粘贴到网址栏');
+        }).catch(() => {
+            message.error(ACTION_COPY.copyFailed);
         });
     };
 
@@ -485,11 +497,12 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                         placeholder="输入车辆公告号，本地优先"
                         value={announcementNo}
                         onChange={(e) => setAnnouncementNo(e.target.value)}
-                        onKeyPress={handleKeyPress}
+                        onPressEnter={handleQuery}
                         suffix={<SearchOutlined className="text-3" />}
                     />
                     <Button
                         type="primary"
+                        loading={querying}
                         onClick={handleQuery}
                         disabled={!announcementNo.trim()}
                     >
@@ -559,12 +572,15 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                                                     size="small"
                                                     icon={<FilePdfOutlined />}
                                                     disabled={!hit.hasPdf}
-                                                    onClick={() => {
+                                                    onClick={async () => {
                                                         if (!assetLibraryPath || !hit.pdfFile) return;
-                                                        import('@tauri-apps/api/path').then(async ({ join }) => {
+                                                        try {
+                                                            const { join } = await import('@tauri-apps/api/path');
                                                             const { openPath } = await import('@tauri-apps/plugin-opener');
-                                                            await openPath(await join(assetLibraryPath, '公告PDF', hit.pdfFile!));
-                                                        });
+                                                            await openPath(await join(assetLibraryPath, ANNOUNCEMENT_DIR_NAME, hit.pdfFile));
+                                                        } catch (e) {
+                                                            message.error(formatErrorMessage('打开 PDF 失败', e));
+                                                        }
                                                     }}
                                                 >
                                                     打开 PDF
@@ -585,7 +601,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
             )}
 
             {/* 主体：公告归档（公告中心的核心工作面）；吃掉剩余高度，表头固定 */}
-            <AnnouncementArchiveList onOpenWorkbench={onOpenWorkbench} />
+            <AnnouncementArchiveList onOpenWorkbench={onOpenWorkbench} externalSearch={archiveSearchSignal} />
 
             {/* 数据预览抽屉：仅在解析出数据时打开，不再长期占版面 */}
             <Drawer
@@ -624,10 +640,10 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                                 设为新版本比对
                             </Button>
                             <Button size="small" icon={<CopyOutlined />} onClick={handleCopyCsv}>
-                                复制CSV
+                                {ACTION_COPY.copyCsv}
                             </Button>
                             <Button size="small" icon={<DownloadOutlined />} onClick={handleDownloadCsv}>
-                                下载CSV
+                                {ACTION_COPY.exportCsv}
                             </Button>
                         </Space>
                         <ParametersTable data={miitData.data} />
@@ -647,7 +663,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                 <div className="space-y-3">
                     <div className="text-aux text-2 leading-relaxed">
                         <div>① 在「查询公告号」里输入公告号，打开工信部公告详情页；</div>
-                        <div>② 用下方「提取工具」安装的书签提取参数（会自动复制 JSON）；</div>
+                        <div>② 用下方「提取工具」安装的书签提取参数（会自动复制到剪贴板）；</div>
                         <div>③ 回到这里粘贴，解析后即可保存到公告中心或设为比对版本。</div>
                     </div>
                     <Button
@@ -659,7 +675,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                     </Button>
                     <TextArea
                         rows={8}
-                        placeholder="粘贴书签脚本复制的JSON数据..."
+                        placeholder="粘贴书签脚本复制的参数数据…"
                         value={importJson}
                         onChange={(e) => setImportJson(e.target.value)}
                     />
@@ -694,9 +710,10 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                     <a
                         ref={bookmarkLinkRef}
                         className="ant-btn ant-btn-primary ant-btn-lg cursor-grab"
-                        title="拖拽我看书签栏"
-                        onClick={() => {
-                            message.info('请将此按钮拖动到书签栏，而不是直接点击哦');
+                        title="拖拽到书签栏"
+                        onClick={(e) => {
+                            e.preventDefault();
+                            message.info('请将此按钮拖拽到书签栏，不要直接点击');
                         }}
                     >
                         <CarOutlined /> 提取车辆参数
@@ -708,7 +725,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                         message="方法二：手动创建"
                         description={
                             <div className="mt-2">
-                                <p>如果拖拽无效，请点击复制下方代码，手动新建一个书签并将代码粘贴到“网址”栏中。</p>
+                                <p>如果拖拽无效，请复制下方代码，手动新建书签并粘贴到「网址」栏。</p>
                                 <Button
                                     size="small"
                                     icon={<CopyOutlined />}
@@ -725,7 +742,7 @@ const AnnouncementQuery: React.FC<AnnouncementQueryProps> = ({ onOpenWorkbench }
                 </div>
 
                 <Paragraph className="mt-3 text-xs text-3 text-center">
-                    (支持 Chrome, Edge, Safari, Firefox)
+                    （支持 Chrome / Edge / Safari / Firefox）
                 </Paragraph>
             </Drawer>
 

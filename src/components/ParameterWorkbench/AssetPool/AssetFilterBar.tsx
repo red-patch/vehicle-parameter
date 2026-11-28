@@ -7,6 +7,7 @@ import {
 } from '../../../utils/facetFilters';
 import SearchInput from '../../common/SearchInput';
 import type { FacetVocab, ResolvedFacets } from '../../../utils/assetFacets';
+import { getAssetTagGroupsSync } from '../../../utils/assetTagGroups';
 import type { StatusFilter } from './AssetPoolLayout';
 
 /**
@@ -39,29 +40,35 @@ interface ChipShellProps {
     content: React.ReactNode;
 }
 
-const ChipShell: React.FC<ChipShellProps> = ({ label, activeCount, content }) => (
-    <Popover
-        content={<div className="max-h-[320px] overflow-y-auto custom-scrollbar min-w-[220px] max-w-[360px]">{content}</div>}
-        trigger="click"
-        placement="bottomLeft"
-    >
-        <div
-            className={`
-                px-2.5 py-1 rounded-md border text-aux cursor-pointer select-none
-                flex items-center gap-1 whitespace-nowrap transition-colors duration-150
-                ${activeCount > 0
-                    ? 'bg-brand-weak border-brand text-brand font-medium'
-                    : 'surface-container border-line text-2 hover:border-brand hover:text-brand'
-                }
-            `}
-            style={{ transitionTimingFunction: 'var(--ease-ui)' }}
+const ChipShell: React.FC<ChipShellProps> = ({ label, activeCount, content }) => {
+    const [open, setOpen] = useState(false);
+    return (
+        <Popover
+            content={<div className="max-h-[320px] overflow-y-auto custom-scrollbar min-w-[220px] max-w-[360px]">{content}</div>}
+            trigger="click"
+            placement="bottomLeft"
+            open={open}
+            onOpenChange={setOpen}
         >
-            {label}
-            {activeCount > 0 && <span className="tabular-nums">({activeCount})</span>}
-            <CaretDownOutlined className="text-[10px] opacity-60" />
-        </div>
-    </Popover>
-);
+            <div
+                className={`
+                    vp-pressable px-2.5 py-1 rounded-md border text-aux cursor-pointer select-none
+                    flex items-center gap-1 whitespace-nowrap
+                    ${activeCount > 0
+                        ? 'bg-brand-weak border-brand text-brand font-medium'
+                        : open
+                            ? 'surface-container border-brand text-1'
+                            : 'surface-container border-line text-2 hover:border-brand hover:text-brand'
+                    }
+                `}
+            >
+                {label}
+                {activeCount > 0 && <span className="tabular-nums">({activeCount})</span>}
+                <CaretDownOutlined className={`text-[10px] opacity-60 vp-caret ${open ? 'rotate-180' : ''}`} />
+            </div>
+        </Popover>
+    );
+};
 
 /** 单值/多值维度的值列表（带级联计数） */
 const FacetValueList: React.FC<{
@@ -112,12 +119,10 @@ const FacetValueList: React.FC<{
 };
 
 const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
-    { value: 'latest', label: '最新版' },
     { value: 'keyVehicle', label: '关键车型' },
     { value: 'selected', label: '已选' },
-    { value: 'superseded', label: '历史版本' },
-    { value: 'deprecated', label: '已废弃' },
     { value: 'rejected', label: '驳回' },
+    { value: 'deprecated', label: '已废弃' },
 ];
 
 const AssetFilterBar: React.FC<AssetFilterBarProps> = ({
@@ -274,31 +279,69 @@ const AssetFilterBar: React.FC<AssetFilterBarProps> = ({
                 }
             />
 
-            {/* 标签 */}
+            {/* 准入等级（资产治理 2.0 补齐：独立配置槽位筛选） */}
+            <ChipShell
+                label="准入等级"
+                activeCount={facetCount('admissionLevel')}
+                content={
+                    <FacetValueList
+                        items={facetItems}
+                        selection={facetSelection}
+                        dim="admissionLevel"
+                        onToggle={v => toggleDim('admissionLevel', v)}
+                    />
+                }
+            />
+
+            {/* 标签（按自定义业务标签分组展示） */}
             <ChipShell
                 label="标签"
                 activeCount={selectedTags.length}
-                content={
-                    <div className="flex flex-wrap gap-1.5">
-                        {allTags.map(t => {
-                            const active = selectedTags.includes(t);
-                            return (
-                                <Tag
-                                    key={t}
-                                    onClick={() => onSelectedTagsChange(
-                                        active ? selectedTags.filter(x => x !== t) : [...selectedTags, t]
-                                    )}
-                                    className={`m-0 text-[11px] leading-[20px] px-2 rounded-lg border cursor-pointer ${
-                                        active ? 'tag-checked font-medium' : 'surface-inset border-default text-2 hover:border-brand'
-                                    }`}
-                                >
-                                    {t}
-                                </Tag>
-                            );
-                        })}
-                        {allTags.length === 0 && <span className="text-[12px] text-3">暂无标签</span>}
-                    </div>
-                }
+                content={(() => {
+                    if (allTags.length === 0) return <span className="text-[12px] text-3">暂无标签</span>;
+                    const cfg = getAssetTagGroupsSync();
+                    const realGroups = cfg.groups
+                        .filter(g => g.id !== '_default_other' && g.name !== '其他标签' && g.name !== '其他')
+                        .map(g => ({ id: g.id, name: g.name, tags: g.tags.filter(t => allTags.includes(t)) }))
+                        .filter(g => g.tags.length > 0);
+                    const groupedSet = new Set(realGroups.flatMap(g => g.tags));
+                    const ungrouped = allTags.filter(t => !groupedSet.has(t));
+                    const renderTag = (t: string) => {
+                        const active = selectedTags.includes(t);
+                        return (
+                            <Tag
+                                key={t}
+                                onClick={() => onSelectedTagsChange(
+                                    active ? selectedTags.filter(x => x !== t) : [...selectedTags, t]
+                                )}
+                                className={`m-0 text-[11px] leading-[20px] px-2 rounded-lg border cursor-pointer ${
+                                    active ? 'tag-checked font-medium' : 'surface-inset border-default text-2 hover:border-brand'
+                                }`}
+                            >
+                                {t}
+                            </Tag>
+                        );
+                    };
+                    if (realGroups.length === 0) {
+                        return <div className="flex flex-wrap gap-1.5">{allTags.map(renderTag)}</div>;
+                    }
+                    return (
+                        <div className="space-y-2">
+                            {realGroups.map(g => (
+                                <div key={g.id} className="space-y-1">
+                                    <div className="text-caption text-3">{g.name}</div>
+                                    <div className="flex flex-wrap gap-1.5">{g.tags.map(renderTag)}</div>
+                                </div>
+                            ))}
+                            {ungrouped.length > 0 && (
+                                <div className="space-y-1">
+                                    <div className="text-caption text-3">其他</div>
+                                    <div className="flex flex-wrap gap-1.5">{ungrouped.map(renderTag)}</div>
+                                </div>
+                            )}
+                        </div>
+                    );
+                })()}
             />
 
             {/* 状态 */}
@@ -331,8 +374,11 @@ const AssetFilterBar: React.FC<AssetFilterBarProps> = ({
                 <Button
                     size="small"
                     icon={<ClearOutlined />}
-                    onClick={onClearAll}
-                    className="flex-shrink-0"
+                    onClick={() => {
+                        setAnnouncePaste('');
+                        onClearAll();
+                    }}
+                    className="flex-shrink-0 vp-fade-in"
                 >
                     清空
                 </Button>

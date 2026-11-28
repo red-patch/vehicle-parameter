@@ -4,6 +4,7 @@ mod excel;
 mod mobile;
 mod mobile_relay;
 mod pdf_sniff;
+mod regulation_verify;
 mod regulations;
 
 /// 「设置」菜单项的 id。前端 `useSettingsHotkey` 监听同名事件打开设置面板；
@@ -100,6 +101,7 @@ pub fn run() {
       excel::export_xlsx,
       assets::scan_asset_library,
       assets::save_assets_batch,
+      assets::commit_assets_batch,
       announcements::scan_announcements,
       announcements::move_to_trash,
       announcements::copy_files_to_clipboard,
@@ -108,18 +110,27 @@ pub fn run() {
       pdf_sniff::probe_downloads,
       mobile::start_mobile_server,
       mobile::set_mobile_public_url,
+      mobile::set_mobile_auto_start,
+      mobile::set_mobile_preferred_port,
       mobile::set_mobile_server_enabled,
       mobile::mobile_server_status,
       mobile::create_mobile_pairing_code,
+      mobile::revoke_mobile_device,
       mobile::revoke_all_mobile_devices,
+      mobile::sync_mobile_desktop_context,
       mobile_relay::set_mobile_relay,
       mobile_relay::regenerate_mobile_relay_token,
       regulations::read_regulation_sidecar,
       regulations::write_regulation_sidecar,
       regulations::scan_regulations,
-      regulations::extract_regulation_hints
+      regulations::extract_regulation_hints,
+      regulations::inspect_external_regulation_files,
+      regulations::archive_regulation_files,
+      regulations::migrate_regulation_library,
+      regulation_verify::verify_gb_standard
     ])
     .setup(|app| {
+      mobile::register_app_handle(app.handle().clone());
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()

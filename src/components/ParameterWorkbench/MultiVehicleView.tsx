@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Card, Input, Button, message, Empty, Space, Upload, Spin, Select, Alert, Tag } from 'antd';
+import { Input, Button, message, Empty, Upload, Select, Alert, Tag } from 'antd';
 import { DownloadOutlined, ClearOutlined, UploadOutlined } from '@ant-design/icons';
 import { getFieldGroupsSync } from '../../utils/fieldLists';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -14,6 +14,8 @@ import { buildRepairContext, getAssetBackedSourceFile } from './quickRepair';
 import RepairableValue from '../common/RepairableValue';
 import DataTable from '../common/DataTable';
 import ListToolbar from '../common/ListToolbar';
+import CollapsibleContextBar from '../common/CollapsibleContextBar';
+import ExportActionButton from '../common/ExportActionButton';
 import SearchInput from '../common/SearchInput';
 import GuideEmpty from '../common/GuideEmpty';
 import ColumnTitle from '../common/ColumnTitle';
@@ -219,7 +221,11 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
         [fieldGroupsVersion]
     );
 
-    const handleApplyFieldGroup = (groupId: string) => {
+    const handleApplyFieldGroup = (groupId?: string) => {
+        if (!groupId) {
+            setSelectedFieldGroupId(undefined);
+            return;
+        }
         const group = getFieldGroupsSync().find((item) => item.id === groupId);
         if (!group) return;
         setSelectedFieldGroupId(groupId);
@@ -227,10 +233,12 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
         message.success(`已导入字段组：${group.name}（${group.fields.length} 项）`);
     };
 
+    const deferredMultiSearch = React.useDeferredValue(multiSearch);
+
     // 搜索结果过滤
     const filteredData = useMemo(() => {
-        if (!multiSearch.trim()) return organizedData;
-        const q = multiSearch.trim().toLowerCase();
+        if (!deferredMultiSearch.trim()) return organizedData;
+        const q = deferredMultiSearch.trim().toLowerCase();
         return organizedData.filter(row => {
             if (row.targetField.toLowerCase().includes(q)) return true;
             for (const v of localSelection) {
@@ -239,10 +247,10 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
             }
             return false;
         });
-    }, [organizedData, multiSearch, localSelection]);
+    }, [organizedData, deferredMultiSearch, localSelection]);
 
-    // Table Columns
-    const columns = [
+    // Table Columns（useMemo 稳定引用，避免输入搜索词/需求框每敲一字重建整表列定义）
+    const columns = useMemo(() => [
         {
             title: '目标字段',
             dataIndex: 'targetField',
@@ -262,21 +270,23 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                 const matchResult = record._matches?.get(v.name);
                 const sourceFileName = assetSourceByProduct.get(v.name);
 
-                // 模糊匹配 → 下拉选择框，不自动填入
+                // 模糊匹配 → 下拉选择框，不自动填入；按值去重避免多个候选同值（如「是」/「0」）引起 React key 冲突
                 if (matchResult?.matchType === 'fuzzy') {
                     const fuzzyOptions: { value: string; label: string }[] = [];
-                    // 最优匹配也加入选项
+                    const seenValues = new Set<string>();
+                    const pushOpt = (val: string, label: string) => {
+                        if (seenValues.has(val)) return;
+                        seenValues.add(val);
+                        fuzzyOptions.push({ value: val, label });
+                    };
                     if (matchResult.matchedParam) {
-                        fuzzyOptions.push({
-                            value: String(matchResult.matchedParam.value),
-                            label: `⭐ ${matchResult.matchedParam.name} = ${matchResult.matchedParam.value}`,
-                        });
+                        pushOpt(
+                            String(matchResult.matchedParam.value),
+                            `⭐ ${matchResult.matchedParam.name} = ${matchResult.matchedParam.value}`,
+                        );
                     }
                     (matchResult.alternatives || []).forEach(alt => {
-                        fuzzyOptions.push({
-                            value: String(alt.value),
-                            label: `${alt.name} = ${alt.value}`,
-                        });
+                        pushOpt(String(alt.value), `${alt.name} = ${alt.value}`);
                     });
                     return (
                         <Select
@@ -331,10 +341,16 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                 return text;
             }
         }))
-    ];
+    ], [selectedVehicles, assetSourceByProduct, setRepairContext, setPurifyProduct, onGoRepair]);
+
+    const fieldItemCount = useMemo(
+        () => targetFields.split(/[\n,，、;；]+/).map(s => s.trim()).filter(Boolean).length,
+        [targetFields],
+    );
+    const multiConfigSummary = `已选 ${localSelection.length} 款车型 · ${fieldItemCount > 0 ? `目标字段 ${fieldItemCount} 项` : '未填目标字段'}`;
 
     return (
-        <div className="flex flex-col gap-3 h-full">
+        <div className="flex flex-col gap-3 flex-1 min-h-0">
             {pendingSelectionCount > 0 && (
                 <Alert
                     type="info"
@@ -342,77 +358,81 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                     message={`正在同步 ${pendingSelectionCount} 款待整理车型数据，完成后会自动参与整理`}
                 />
             )}
-            <Card className="flex-shrink-0" size="small">
-                <Space direction="vertical" className="w-full">
-                    <div className="flex items-start gap-4">
-                        <div className="flex-[2]">
-                            <div className="mb-2 font-medium flex items-center gap-3">
-                                1. 目标字段列表（支持逗号、换行分隔）
-                                <a 
-                                    className="text-aux font-normal text-brand"
-                                    onClick={() => setTargetFields("整备质量, 最高车速, 轴距, 外形尺寸长, 发动机型号")}
-                                >
-                                    填入示例
-                                </a>
-                                <Select
-                                    size="small"
-                                    value={selectedFieldGroupId}
-                                    onChange={handleApplyFieldGroup}
-                                    options={fieldGroupOptions}
-                                    placeholder="字段配置组"
-                                    allowClear
-                                    className="min-w-[180px]"
-                                />
-                                <Upload
-                                    accept=".xlsx,.xls,.csv"
-                                    showUploadList={false}
-                                    beforeUpload={async (file) => {
-                                        try {
-                                            const buffer = await file.arrayBuffer();
-                                            const { rows } = await readFirstSheetRowsAsync(buffer);
-                                            if (rows.length < 2) { message.error('文件为空'); return false; }
-                                            const headers = rows[0];
-                                            let nameIdx = headers.findIndex(h => h && typeof h === 'string' && 
-                                                (h.includes('名称') || h.includes('参数') || h.includes('字段') || h.includes('项目')));
-                                            if (nameIdx === -1) nameIdx = 0;
-                                            const fields = rows.slice(1).map(r => r[nameIdx] ? String(r[nameIdx]).trim() : '').filter(Boolean);
-                                            if (fields.length === 0) { message.error('未提取到字段名'); return false; }
-                                            setTargetFields(fields.join('\n'));
-                                            message.success(`已导入 ${fields.length} 个目标字段`);
-                                        } catch (err) { message.error(`导入失败: ${(err as Error).message}`); }
-                                        return false;
-                                    }}
-                                >
-                                    <a className="text-aux font-normal text-brand"><UploadOutlined /> 从文件导入</a>
-                                </Upload>
-                            </div>
-                            <TextArea 
-                                rows={3} 
-                                value={targetFields}
-                                onChange={e => setTargetFields(e.target.value)}
-                                placeholder="例如：整备质量, 最高车速, 轴距..." 
-                            />
-                        </div>
-                        <div className="flex-1">
-                            <div className="mb-2 font-medium">
-                                2. 已选待整理车型 <span className="text-3 text-aux font-normal tabular-nums">{localSelection.length}</span>
-                            </div>
-                            <ProductSourceSelector 
-                                value={localSelection}
-                                onChange={names => setLocalSelection(Array.isArray(names) ? names : names ? [names] : [])}
-                                placeholder="选择要整理的车型"
-                            />
-                        </div>
-                        <div className="flex flex-col gap-2 mt-8">
-                            <Button icon={<ClearOutlined />} onClick={() => { setOrganizedData([]); setTargetFields(''); }}>
-                                清空内容
-                            </Button>
-                        </div>
-                    </div>
-                </Space>
-            </Card>
 
-            {/* 结果区走列表外壳（列表区设计语言 §4）：此前手写 <h3> 标题 + 手搓搜索框 + 带边框表 */}
+            {/* 统一左选车、右输字段顺序，与单车填报 / 多车取数保持一致 */}
+            <CollapsibleContextBar
+                storageKey="multi-vehicle"
+                title="整理配置"
+                summary={multiConfigSummary}
+                extra={
+                    <Button size="small" icon={<ClearOutlined />} onClick={() => { setOrganizedData([]); setTargetFields(''); }}>
+                        清空内容
+                    </Button>
+                }
+            >
+                <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_minmax(0,2fr)] gap-4 items-start">
+                    <div className="min-w-0">
+                        <div className="mb-2 text-body font-medium text-1">
+                            1. 待整理车型 <span className="text-3 text-aux font-normal tabular-nums">{localSelection.length}</span>
+                        </div>
+                        <ProductSourceSelector
+                            value={localSelection}
+                            onChange={names => setLocalSelection(Array.isArray(names) ? names : names ? [names] : [])}
+                            placeholder="选择要整理的车型"
+                        />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="mb-2 text-body font-medium text-1 flex flex-wrap items-center gap-2">
+                            <span>2. 目标字段列表（支持逗号、换行分隔）</span>
+                            <a
+                                className="text-aux font-normal text-brand"
+                                onClick={() => setTargetFields("整备质量, 最高车速, 轴距, 外形尺寸长, 发动机型号")}
+                            >
+                                填入示例
+                            </a>
+                            <Select
+                                size="small"
+                                value={selectedFieldGroupId}
+                                onChange={handleApplyFieldGroup}
+                                options={fieldGroupOptions}
+                                placeholder="字段配置组"
+                                allowClear
+                                className="min-w-[160px]"
+                            />
+                            <Upload
+                                accept=".xlsx,.xls,.csv"
+                                showUploadList={false}
+                                beforeUpload={async (file) => {
+                                    try {
+                                        const buffer = await file.arrayBuffer();
+                                        const { rows } = await readFirstSheetRowsAsync(buffer);
+                                        if (rows.length < 2) { message.error('文件为空'); return false; }
+                                        const headers = rows[0];
+                                        let nameIdx = headers.findIndex(h => h && typeof h === 'string' &&
+                                            (h.includes('名称') || h.includes('参数') || h.includes('字段') || h.includes('项目')));
+                                        if (nameIdx === -1) nameIdx = 0;
+                                        const fields = rows.slice(1).map(r => r[nameIdx] ? String(r[nameIdx]).trim() : '').filter(Boolean);
+                                        if (fields.length === 0) { message.error('未提取到字段名'); return false; }
+                                        setTargetFields(fields.join('\n'));
+                                        message.success(`已导入 ${fields.length} 个目标字段`);
+                                    } catch (err) { message.error(`导入失败: ${(err as Error).message}`); }
+                                    return false;
+                                }}
+                            >
+                                <a className="text-aux font-normal text-brand"><UploadOutlined /> 从文件导入</a>
+                            </Upload>
+                        </div>
+                        <TextArea
+                            rows={3}
+                            value={targetFields}
+                            onChange={e => setTargetFields(e.target.value)}
+                            placeholder="例如：整备质量, 最高车速, 轴距..."
+                        />
+                    </div>
+                </div>
+            </CollapsibleContextBar>
+
+            {/* 结果区走列表外壳：fill 自动表体滚动，消灭 calc(100vh - 460px) 魔法数 */}
             <ListToolbar
                 className="flex-1 min-h-0"
                 fill
@@ -420,14 +440,12 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                 title="整理结果"
                 count={organizedData.length > 0 ? { shown: filteredData.length, total: organizedData.length } : undefined}
                 actions={
-                    <Button
-                        type="primary"
-                        icon={<DownloadOutlined />}
-                        onClick={handleDownload}
+                    <ExportActionButton
                         disabled={isCalculating || organizedData.length === 0}
-                    >
-                        导出 CSV
-                    </Button>
+                        items={[
+                            { key: 'csv', icon: <DownloadOutlined />, label: '导出 CSV', onClick: handleDownload },
+                        ]}
+                    />
                 }
                 filters={
                     organizedData.length > 0 ? (
@@ -448,22 +466,30 @@ const MultiVehicleView: React.FC<MultiVehicleViewProps> = ({ onGoRepair }) => {
                     ) : undefined
                 }
             >
-                <Spin spinning={isCalculating} tip="正在智能解析字段…">
-                    {organizedData.length > 0 || isCalculating ? (
+                {organizedData.length > 0 || isCalculating ? (
+                    filteredData.length === 0 && !isCalculating && multiSearch.trim() !== '' ? (
+                        <GuideEmpty
+                            title="没有匹配的参数"
+                            description="试试调整搜索词或清除筛选条件"
+                            action={<Button onClick={() => setMultiSearch('')}>清除筛选</Button>}
+                        />
+                    ) : (
                         <DataTable
+                            fill
+                            loading={isCalculating}
                             columns={columns}
                             dataSource={filteredData}
                             rowKey="key"
                             className="custom-organized-table"
-                            scrollY="calc(100vh - 460px)"
+                            resetPageKey={multiSearch}
                             locale={{
-                                emptyText: isCalculating ? <div style={{ height: 100 }} /> : <Empty description="暂无整理结果" />
+                                emptyText: isCalculating ? <div style={{ height: 100 }} /> : <Empty description="暂无整理结果" />,
                             }}
                         />
-                    ) : (
-                        <GuideEmpty title="暂无整理结果" description="填写目标字段并选择车型后自动整理" />
-                    )}
-                </Spin>
+                    )
+                ) : (
+                    <GuideEmpty title="暂无整理结果" description="填写目标字段并选择车型后自动整理" />
+                )}
             </ListToolbar>
         </div>
     );

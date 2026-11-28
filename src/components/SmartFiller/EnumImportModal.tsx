@@ -361,7 +361,7 @@ const EnumImportModal: React.FC<EnumImportModalProps> = ({ open, onClose, assetL
             onCancel={onClose}
             width={1100}
             footer={null}
-            destroyOnClose
+            destroyOnHidden
         >
             <div className="space-y-4">
                 {/* Step 1: File Selection */}

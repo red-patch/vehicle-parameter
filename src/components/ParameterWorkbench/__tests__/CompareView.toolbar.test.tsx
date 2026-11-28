@@ -150,4 +150,34 @@ describe('CompareView 结果工具条（批次 3）', () => {
         // 旧写法（蓝 Tag「已选 N 款」、灰 Tag「显示: N 条」）不再出现
         expect(screen.queryByText(/显示: \d+ 条/)).toBeNull();
     }, 15000);
+
+    it('已有对比车型时默认折叠顶部选车条、列头内嵌完整度并按需抽屉看数据概览', async () => {
+        const { default: CompareView } = await import('../CompareView');
+        seed();
+        render(<CompareView />);
+        await screen.findByText('整备质量');
+
+        // 顶部选车条默认收起为 36px 摘要，按钮为「更换车型」
+        expect(screen.getByTestId('context-bar-compare').getAttribute('data-collapsed')).toBe('true');
+        expect(screen.getByRole('button', { name: /更换车型/ })).toBeInTheDocument();
+
+        // 主界面不再常驻「文件维度」副表，完整度指标上收至车型列头
+        expect(screen.queryByText('文件维度')).toBeNull();
+        expect(screen.getAllByText(/1 项 · 100%/).length).toBeGreaterThanOrEqual(2);
+
+        // 纯差异视图下不涂满屏橙底；切回「全部」后差异行启用轻量 .compare-diff-row
+        expect(document.querySelector('tr.compare-diff-row')).toBeNull();
+        expect(document.querySelector('tr.diff-row')).toBeNull();
+        const allSegment = [...document.querySelectorAll('.ant-segmented-item-label')].find(el =>
+            el.textContent?.startsWith('全部'),
+        );
+        expect(allSegment).toBeTruthy();
+        fireEvent.click(allSegment!);
+        expect(document.querySelector('tr.compare-diff-row')).not.toBeNull();
+
+        // 点击「数据概览」按需打开完整档案抽屉
+        fireEvent.click(screen.getByRole('button', { name: /数据概览/ }));
+        expect(await screen.findByText('对比车型数据概览')).toBeInTheDocument();
+        expect(screen.getByText(/内容去重/)).toBeInTheDocument();
+    }, 15000);
 });

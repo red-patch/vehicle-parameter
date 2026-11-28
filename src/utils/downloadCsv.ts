@@ -7,7 +7,7 @@ import { message } from 'antd';
  */
 export const downloadCsv = async (content: string, filename: string): Promise<void> => {
     if (!content) {
-        message.warning('暂无内容可下载');
+        message.warning('暂无内容可导出');
         return;
     }
 
@@ -30,5 +30,5 @@ export const downloadCsv = async (content: string, filename: string): Promise<vo
     // 延迟释放 URL
     setTimeout(() => URL.revokeObjectURL(url), 100);
     
-    message.success(`正在下载 ${filename}`);
+    message.success(`已开始导出 ${filename}`);
 };

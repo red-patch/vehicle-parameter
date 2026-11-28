@@ -2,7 +2,7 @@
 // 方案 = 命名的规则列表；规则 = 投标目标字段 → 1..N 个系统来源字段 + 组合模板
 // 保存到资产库目录 custom_bid_field_mappings.json，供跨会话复用
 import React, { useMemo, useState } from 'react';
-import { AutoComplete, Button, Drawer, Empty, Input, message, Popconfirm, Select, Space } from 'antd';
+import { AutoComplete, Button, Drawer, Empty, Input, message, Modal, Popconfirm, Select, Space } from 'antd';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import {
     CopyOutlined, DeleteOutlined, DownOutlined, PlusOutlined, ThunderboltOutlined, UpOutlined,
@@ -56,8 +56,31 @@ const SchemeEditor: React.FC<{ onClose: () => void; onSaved?: (focusedSchemeId: 
         setBidPullSchemeId: state.setBidPullSchemeId,
     })));
 
-    const [schemes, setSchemes] = useState<BidMappingScheme[]>(() => cloneSchemes(getBidSchemesSync()));
+    const initialSchemesJsonRef = React.useRef<string>('');
+    const [schemes, setSchemes] = useState<BidMappingScheme[]>(() => {
+        const init = cloneSchemes(getBidSchemesSync());
+        initialSchemesJsonRef.current = JSON.stringify(init);
+        return init;
+    });
     const [batchInput, setBatchInput] = useState('');
+    const [saving, setSaving] = useState(false);
+    const isDirty = useMemo(() => JSON.stringify(schemes) !== initialSchemesJsonRef.current, [schemes]);
+
+    const handleRequestClose = () => {
+        if (saving) return;
+        if (isDirty) {
+            Modal.confirm({
+                title: '放弃未保存的方案修改？',
+                content: '当前有尚未保存的字段关联修改，关闭后将丢失。',
+                okText: '放弃并关闭',
+                okType: 'danger',
+                cancelText: '继续编辑',
+                onOk: onClose,
+            });
+            return;
+        }
+        onClose();
+    };
 
     /** 挂载时已在磁盘上的方案 id（本组件每次打开重新挂载，故不会过期） */
     const persistedIds = useMemo(() => new Set(getBidSchemesSync().map((s) => s.id)), []);
@@ -219,35 +242,42 @@ const SchemeEditor: React.FC<{ onClose: () => void; onSaved?: (focusedSchemeId: 
 
     // ---- 保存 --------------------------------------------------------------
     const handleSave = async () => {
+        if (saving) return;
         if (!assetLibraryPath) {
             warnLibraryPathMissing();
             return;
         }
-        const now = new Date().toISOString();
-        const cleaned: BidMappingScheme[] = schemes.map((scheme) => ({
-            ...scheme,
-            name: scheme.name.trim() || '未命名方案',
-            updatedAt: now,
-            rules: scheme.rules
-                .filter((rule) => rule.target.trim())
-                .map((rule) => ({
-                    ...rule,
-                    target: rule.target.trim(),
-                    sources: Array.from(new Set(rule.sources.map((s) => s.trim()).filter(Boolean))),
-                    template: rule.template?.trim() || undefined,
-                    note: rule.note?.trim() || undefined,
-                })),
-        }));
-        const ok = await saveBidMappingsConfig(assetLibraryPath, cleaned);
-        if (!ok) {
-            message.error('保存失败，请检查资产库目录权限');
-            return;
+        setSaving(true);
+        try {
+            const now = new Date().toISOString();
+            const cleaned: BidMappingScheme[] = schemes.map((scheme) => ({
+                ...scheme,
+                name: scheme.name.trim() || '未命名方案',
+                updatedAt: now,
+                rules: scheme.rules
+                    .filter((rule) => rule.target.trim())
+                    .map((rule) => ({
+                        ...rule,
+                        target: rule.target.trim(),
+                        sources: Array.from(new Set(rule.sources.map((s) => s.trim()).filter(Boolean))),
+                        template: rule.template?.trim() || undefined,
+                        note: rule.note?.trim() || undefined,
+                    })),
+            }));
+            const ok = await saveBidMappingsConfig(assetLibraryPath, cleaned);
+            if (!ok) {
+                message.error('保存失败，请检查资产库目录权限');
+                return;
+            }
+            await reloadBidMappings(assetLibraryPath);
+            bumpBidMappingsVersion();
+            initialSchemesJsonRef.current = JSON.stringify(schemes);
+            message.success(`已保存 ${cleaned.length} 个方案`);
+            onSaved?.(activeSchemeId);
+            onClose();
+        } finally {
+            setSaving(false);
         }
-        await reloadBidMappings(assetLibraryPath);
-        bumpBidMappingsVersion();
-        message.success(`已保存 ${cleaned.length} 个方案到 ${assetLibraryPath}`);
-        onSaved?.(activeSchemeId);
-        onClose();
     };
 
     // ---- 渲染 --------------------------------------------------------------
@@ -388,8 +418,8 @@ const SchemeEditor: React.FC<{ onClose: () => void; onSaved?: (focusedSchemeId: 
 
             <div className="mt-auto pt-3 border-t border-default flex justify-end items-center">
                 <Space>
-                    <Button onClick={onClose}>取消</Button>
-                    <Button type="primary" onClick={handleSave}>保存方案</Button>
+                    <Button disabled={saving} onClick={handleRequestClose}>取消</Button>
+                    <Button type="primary" loading={saving} onClick={handleSave}>保存方案</Button>
                 </Space>
             </div>
         </div>
@@ -402,10 +432,10 @@ const BidMappingDrawer: React.FC<BidMappingDrawerProps> = ({ open, onClose, onSa
         width={720}
         open={open}
         onClose={onClose}
-        destroyOnClose
+        destroyOnHidden
         styles={{ body: { display: 'flex', flexDirection: 'column' } }}
     >
-        {/* 内容保持挂载到退场动画播完，由 destroyOnClose 在动画后卸载——
+        {/* 内容保持挂载到退场动画播完，由 destroyOnHidden 在动画后卸载——
             包 {open && …} 会让抽屉滑出时只剩空壳 */}
         <SchemeEditor onClose={onClose} onSaved={onSaved} />
     </Drawer>

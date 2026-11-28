@@ -24,12 +24,13 @@ describe('useDesignerHotkeys：整车设计快捷键只在本页可见时生效'
         expect(onSelectView).not.toHaveBeenCalled();
     });
 
-    it('可见时：裸键 1/2/3 切视图，⌘Z 撤销，⌘⇧Z 重做', () => {
+    it('可见时：裸键 1/2/3/4 切视图，⌘Z 撤销，⌘⇧Z 重做', () => {
         const { onUndo, onRedo, onSelectView } = setup(true);
         press({ key: '1' });
         press({ key: '2' });
         press({ key: '3' });
-        expect(onSelectView.mock.calls.map(c => c[0])).toEqual(['side', 'front', '3d']);
+        press({ key: '4' });
+        expect(onSelectView.mock.calls.map(c => c[0])).toEqual(['side', 'top', 'front', '3d']);
         press({ key: 'z', ctrlKey: true });
         press({ key: 'Z', metaKey: true, shiftKey: true });
         expect(onUndo).toHaveBeenCalledTimes(1);

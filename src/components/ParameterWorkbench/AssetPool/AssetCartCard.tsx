@@ -31,11 +31,10 @@ const AssetCartCard: React.FC<AssetCartCardProps> = ({ vehicle, onRemove, onClic
     return (
         <div
             className="
-                surface-inset border border-default rounded-lg px-3 py-2
-                cursor-pointer transition-colors duration-150
+                vp-fade-in surface-inset border border-default rounded-lg px-3 py-2
+                cursor-pointer transition-[border-color,background-color] duration-[120ms] ease-[var(--ease-ui)]
                 hover:border-line-strong
             "
-            style={{ transitionTimingFunction: 'var(--ease-ui)' }}
             onClick={onClick}
         >
             <div className="flex items-center justify-between gap-2">
@@ -47,8 +46,8 @@ const AssetCartCard: React.FC<AssetCartCardProps> = ({ vehicle, onRemove, onClic
                 </span>
                 <span
                     className="
-                        w-5 h-5 rounded flex items-center justify-center flex-shrink-0
-                        text-3 cursor-pointer transition-colors duration-150
+                        vp-pressable w-5 h-5 rounded flex items-center justify-center flex-shrink-0
+                        text-3 cursor-pointer
                         hover:text-danger-text hover:bg-danger-weak
                     "
                     onClick={e => {

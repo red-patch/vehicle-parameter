@@ -111,7 +111,7 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 | 智能填报（`fill`） | `SmartFillView.tsx`；`Segmented` 三模式：单车填报 → `src/components/SmartFiller/MatchResultTable.tsx`，多车取数 → `BidPullView.tsx`，自由多车整理 → `MultiVehicleView.tsx` | `vehicleStore`（`matchResults`、`currentSmartFillProduct` / `currentBidPullProducts` / `currentMultiVehicleProducts`、`miitData`） | `read_workbook`（读需求表）、`export_xlsx`（车上云模板导出） | `matcher`、`matchingEngine`、`fieldMapping`、`bidFieldMapping`、`productConfidence`、`excelParserAsync`；导出 `SmartFiller/useFieldGroupExport.ts` |
 | 数据体检与修复（`purify`） | `src/components/DataPurify/`：入口 `DataPurifyView.tsx`，异常归类 `purifyAnomaly.ts`，参照车型同步 `ReferenceSync.tsx` | `vehicleStore`（`currentPurifyProduct`、`purifyReferenceProduct`、`repairContext`） | 无专属命令；资产读写走 `assetManager` + FS 插件 | `vehicleFieldDiff`、`attributeEnums`、`fieldLists`、`assetSourceTags`、`requiredBaseline` |
 | 公告中心（`announcement`） | `src/components/AnnouncementQuery/`：入口 `AnnouncementQuery.tsx`；归档 / 分组表、批量导入、迁移、批次比对分别在 `AnnouncementArchiveList.tsx`、`AnnouncementGroupedTable.tsx`、`AnnouncementBatchImportModal.tsx`、`AnnouncementMigrationModal.tsx`、`AnnouncementBatchDiffDrawer.tsx` | `announcementStore`（扫描结果缓存，磁盘即事实源、不持久化） | `scan_announcements`、`move_to_trash`、`copy_files_to_clipboard`（`announcements.rs`）；新 PDF 探测 `scan_pdf_candidates` / `probe_downloads` / `cancel_pdf_scan`（`pdf_sniff.rs`） | `announcementRecord`、`announcementParamParse`、`announcementScan`、`announcementGrouping`、`announcementCompare`、`announcementMigration` |
-| 法规标准（`regulation`） | `src/components/RegulationLibrary/`：入口 `RegulationLibrary.tsx`；表格 / 筛选 / 详情 / 导入为 `RegulationTable.tsx`、`RegulationFilterPanel.tsx`、`RegulationDetailDrawer.tsx`、`RegulationImportModal.tsx` | `regulationStore`（持久化 `rootPath`，记录与词表在 `_regulations.json` sidecar） | `read_regulation_sidecar`、`write_regulation_sidecar`、`scan_regulations`、`extract_regulation_hints`（`regulations.rs`） | `regulationIO`、`regulationTypes` |
+| 法规标准（`regulation`） | `src/components/RegulationLibrary/`：入口 `RegulationLibrary.tsx`；表格 / 筛选 / 详情 / 导入 / 核验为 `RegulationTable.tsx`、`RegulationFilterPanel.tsx`、`RegulationDetailDrawer.tsx`、`RegulationImportModal.tsx`、`RegulationVerifyModal.tsx` | `regulationStore`（目录统一派生自 `{assetLibraryPath}/法规标准`，仅持久化旧版迁移路径 `legacyRootPath`，记录与词表在 `_regulations.json` sidecar） | `read_regulation_sidecar`、`write_regulation_sidecar`、`scan_regulations`、`extract_regulation_hints`、`inspect_external_regulation_files`、`archive_regulation_files`、`migrate_regulation_library`（`regulations.rs`）；国标核验 `verify_gb_standard`（`regulation_verify.rs`） | `regulationIO`、`regulationTypes` |
 | 字段与词表（`dict`） | 入口不在 `Settings/`：`src/components/SmartFiller/ConfigManagerView.tsx`；三个 Tab 为枚举字典配置、核心字段配置、标签分组配置。招标映射不在这里，在智能填报 → `BidMappingDrawer.tsx` | `vehicleStore`（库路径）+ `attributeEnums` 的模块级缓存 | 无专属命令；配置文件（如 `custom_enums.json`）走 FS 插件 | `fieldLists`、`attributeEnums`、`fieldMapping`、`enumImportRowMapping`、`assetTagGroups` |
 | 整车设计（`designer`） | `src/components/VehicleDesigner/`：入口 `VehicleDesigner.tsx`；`Canvas/`、`ParameterPanel/`、`modals/` | `useSavedConfigs.ts`（页内保存配置）；不写 `vehicleStore` | 无 | `parseParams`、`deriveParams`；3D 用 three.js / React Three Fiber |
 | 全局搜索（`⌘K`） | `src/components/GlobalSearch/`：入口 `GlobalSearchModal.tsx`，由 `src/components/Layout/MainLayout.tsx` 挂载 | `globalSearchStore`（只管面板开合）；三域数据读 `useAssetLibrarySnapshot` / `announcementStore` / `regulationStore`；跳页信号 `vehicleStore.pendingGlobalSearch` | 无 | `globalSearch`、`assetAlias`、`assetGovernance` |
@@ -146,6 +146,8 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 | 意图 | 唯一构件 | 禁止 |
 |---|---|---|
 | 列表页外壳 + 工具条 | `common/ListToolbar`（**固定 3 段槽位**，见下） | 自造 `<Card title=… extra=…>` + 另一行筛选、`<FilterBar>` 外壳 |
+| 顶部上下文配置区（选车/输入） | `common/CollapsibleContextBar`（支持一键收起为 36px 单行摘要并持久化偏好；左选车、右输字段） | 不可折叠常驻配置 `Card`、各页左右顺序颠倒 |
+| 导出 / 复制主入口 | `common/ExportActionButton`（单格式单按钮、≥2 格式收进 `导出 ▾`，带 `✓` 瞬时反馈） | 平铺多个导出/复制按钮、各页自写下拉顺序 |
 | 搜索框 | `common/SearchInput`（宽度只收 `sm\|md\|lg`） | `<Input.Search>`、裸 `Input` + `prefix={<SearchOutlined}`、拿 `TextArea` 当搜索框 |
 | 维度/快捷筛选 | `common/FacetChips`（`tone` 只收语义档） | `Tag.CheckableTag`、`Checkbox.Group`、变色主按钮、裸 `Tag` 变色 |
 | 视图 / 模式切换 | antd `Segmented` | `Radio.Group optionType="button"`（做同一件事的另一种写法） |
@@ -159,6 +161,8 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 | 「还没选车型」前置提示 | `common/SelectVehiclesHint`（带「去车型资产选择」直达按钮） | 每页手写 `Alert message="请先在「车型资产」中选择车型"` |
 | 「资产库目录未设置」提示 | `utils/libraryPathPrompt`：toast 用 `warnLibraryPathMissing()`，空状态用 `LIBRARY_PATH_MISSING_TEXT` + `openLibraryPathSettings` | 自写文案（「数据源面板」已下线、「应用右上角」不准确），或只说不给入口 |
 | 引导型空状态（前置条件没满足） | `common/GuideEmpty`（一句现状 + 下一步按钮，按钮用 default） | 一行灰字没有出路；纯展示的「暂无数据」继续用 antd `Empty` |
+| 通用文案 / 平台词 | `src/constants/copy.ts`（`PLATFORM_COPY`、`ACTION_COPY`、`DOMAIN_TERMS`、`EMPTY_COPY`） | 硬编码 `访达`/`废纸篓`、重复拼 `下载 CSV`/`复制CSV`、与快捷键定义漂移的文案 |
+| 面向用户的错误提示 | `utils/errorMessage`（`formatErrorMessage()` / `extractErrorDetail()`） | 直接把原始 `String(err)`、`[object Object]`、堆栈或 `详见控制台` 透传给用户 |
 | 品牌色实色填充（白字） | `bg-brand-fill` / `border-brand-fill` | `bg-brand text-white`（暗色下 `--brand` 是浅色文字色，白字看不清） |
 
 
@@ -193,7 +197,9 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 
 - 详情与根因分析：[docs/plans/2026-10-15-ui-构件规范-design.md](docs/plans/2026-10-15-ui-构件规范-design.md)
 - **列表区度量**（行高 40 / 表头 36、密度只有一档、字号阶梯、工具条 32 / 表内 24、无竖线无投影）：[docs/plans/2026-10-17-列表区统一设计语言-design.md](docs/plans/2026-10-17-列表区统一设计语言-design.md)。
-  密度由 `themeConfig` 的 `TABLE_DENSITY` 统一（三种 `size` 取同值），**不要在页面上调 padding / 行高**；护栏 R11–R15 锁 `bordered`、`pageSize` 字面量、`shadow-sm`、低于阶梯的字号、未定义的 CSS 变量
+  密度由 `themeConfig` 的 `TABLE_DENSITY` 统一（三种 `size` 取同值），**不要在页面上调 padding / 行高**；护栏 R11–R15 锁 `bordered`、`pageSize` 字面量、`shadow-sm`、低于阶梯的字号、未定义的 CSS 变量；护栏 R17–R22 锁内部实现词/失效入口泄露、非标 CSV 文案、AntD v6 废弃属性 `destroyOnClose`、浏览器原生 `window.alert`、历史默认蓝 `primary-*`、野生超高 `z-index`
+- **桌面工作台 UI、Token v4.2 与跨页交互语法**：[docs/plans/2026-11-22-桌面工作台UI与交互语法升级-design.md](docs/plans/2026-11-22-桌面工作台UI与交互语法升级-design.md)（左侧可折叠导航壳 + `h-screen` 高度链 + 6 大跨页交互统一 + 曜蓝 Token v4.2）
+- **文案系统、交互升级与大规模数据性能基线**：[docs/plans/2026-11-22-文案系统交互与性能升级-design.md](docs/plans/2026-11-22-文案系统交互与性能升级-design.md)（含 500×500 性能修复清单与快捷键作用域/防丢数据约束）
 - **存量豁免**：护栏里有两张豁免表——`LEGACY_EXEMPT`（搜索框等控件）与 `LIST_LEGACY_EXEMPT`（列表区度量），**只减不增**；改到哪个文件就顺手迁哪个，迁完从表里删掉。现存多少以测试文件为准
 - 加了新的通用控件，请一并加进护栏 —— 规范不进护栏就等于没有规范
 - 护栏是**文本级**的：抓得住「手搓写法」，抓不住「该用 FacetChips 却用了 Select」这类语义偏差；后者靠 review

@@ -1,229 +1,493 @@
+import { useThemeStore } from '../../../store/themeStore';
+import { deriveAllMetrics } from '../deriveParams';
+import type { CanvasOverlays, DerivedMetrics, SavedConfig, VehicleParams } from '../types';
+import { getCadPalette, type CadPalette } from './cadTheme';
 import DimensionLine from './DimensionLine';
-import type { VehicleParams } from '../types';
 
-const safeVal = (v: number): number => isNaN(v) ? 0 : v;
+const safeVal = (v: number): number => (Number.isNaN(v) ? 0 : v);
 
-/**
- * 叠加槽位配色映射 — Sprint 4
- * 最多 4 个槽位，每个槽位分配一个区分色
- * 叠加渲染使用该色作为虚线 stroke，当前编辑仍以实线渲染
- */
-const SLOT_COLORS = ['#3b82f6', '#ef4444', '#22c55e', '#eab308'];
-
-const getAngleLine = (originX: number, angle: number, isFront: boolean, groundY: number, viewDimensions: { width: number; height: number }): { x2: number; y2: number } => {
-  const len = viewDimensions.width * 0.15;
+const getAngleLine = (
+  originX: number,
+  angle: number,
+  isFront: boolean,
+  groundY: number,
+  len: number,
+): { x2: number; y2: number } => {
   const rad = (angle || 0) * (Math.PI / 180);
   const dx = len * Math.cos(rad);
   const dy = len * Math.sin(rad);
   return { x2: isFront ? originX + dx : originX - dx, y2: groundY - dy };
 };
 
-const AxisIndicator = ({ viewDimensions, view }: { viewDimensions: { width: number; height: number }; view: string }) => {
-  const size = 30; const originX = 40; const originY = viewDimensions.height - 40;
-  return (
-    <g transform={`translate(${originX}, ${originY})`}>
-      <line x1="0" y1="0" x2="0" y2={-size} stroke="#000" strokeWidth="2" markerEnd="url(#arrowhead)" />
-      <text x="-5" y={-size - 5} className="text-xs font-bold">Z</text>
-      {view === 'side' ? (
-        <>
-          <line x1="0" y1="0" x2={size} y2="0" stroke="#ef4444" strokeWidth="2" markerEnd="url(#arrowhead)" />
-          <text x={size + 5} y="5" className="text-xs font-bold fill-red-600">X</text>
-        </>
-      ) : (
-        <>
-          <line x1="0" y1="0" x2={size} y2="0" stroke="#10b981" strokeWidth="2" markerEnd="url(#arrowhead)" />
-          <text x={size + 5} y="5" className="text-xs font-bold fill-green-600">Y</text>
-        </>
-      )}
-      <circle cx="0" cy="0" r="2" fill="black" />
-    </g>
-  );
-};
+interface SideBodyProps {
+  p: VehicleParams;
+  derived: DerivedMetrics;
+  palette: CadPalette;
+  overlays: CanvasOverlays;
+  viewDimensions: { width: number; height: number };
+  groundY: number;
+  slotIndex?: number;
+}
 
-const VehicleSVGContent = ({ p, isGhost, viewType, viewDimensions, groundY, slotIndex = 0 }: { p: VehicleParams; isGhost: boolean; viewType: 'side' | 'front'; viewDimensions: { width: number; height: number }; groundY: number; slotIndex?: number }) => {
-  const s = (viewDimensions.width * 0.7) / Math.max(4000, p.actualOverallLength);
-  const scale = Math.min(Math.max(s, 0.08), 0.2);
+const SideVehicleContent = ({
+  p,
+  derived,
+  palette,
+  overlays,
+  viewDimensions,
+  groundY,
+  slotIndex = 0,
+}: SideBodyProps) => {
+  const usableW = Math.max(360, viewDimensions.width - 170);
+  const usableH = Math.max(220, groundY - 60);
+  const scaleW = usableW / Math.max(3200, p.actualOverallLength);
+  const scaleH = usableH / Math.max(2200, Math.max(p.overallHeight, p.sensorTopHeight));
+  const scale = Math.min(Math.max(Math.min(scaleW, scaleH), 0.065), 0.19);
+
   const vizLen = safeVal(p.actualOverallLength) * scale;
   const sX = (viewDimensions.width - vizLen) / 2;
-  const rWX = sX + safeVal(p.chassisOverhangRear) * scale;
-  const fWX = rWX + safeVal(p.wheelbase) * scale;
-  const wY = groundY - safeVal(p.wheelRadius) * scale;
-  const pY = groundY - safeVal(p.platformHeight) * scale;
-  const cBY = groundY - safeVal(p.chassisGroundClearance) * scale;
-  const vFX = fWX + safeVal(p.chassisOverhangFront) * scale;
-  const vRX = vFX - safeVal(p.actualOverallLength) * scale;
+  const vRX = sX;
+  const vFX = sX + vizLen;
 
   const chassisLen = safeVal(p.chassisLength || p.actualOverallLength);
   const chassisRX = vFX - chassisLen * scale;
+  const fWX = vFX - safeVal(p.chassisOverhangFront) * scale;
+  const rWX = fWX - safeVal(p.wheelbase) * scale;
+  const wY = groundY - safeVal(p.wheelRadius) * scale;
+  const pY = groundY - safeVal(p.platformHeight) * scale;
+  const cBY = groundY - safeVal(p.chassisGroundClearance) * scale;
 
   const fMRX = vFX - safeVal(p.frontModuleLength) * scale;
   const fMTY = pY - safeVal(p.frontModuleHeight) * scale;
-
   const cFX = fMRX - safeVal(p.cargoGap) * scale;
   const cRX = cFX - safeVal(p.cargoLength) * scale;
   const cTY = pY - safeVal(p.cargoHeight) * scale;
 
-  // Sprint 4: Overlay rendering (slotIndex > 0) — 叠加层用虚线 + 槽位配色
   const isOverlay = slotIndex > 0;
-  const overlayColor = isOverlay ? SLOT_COLORS[(slotIndex - 1) % SLOT_COLORS.length] : undefined;
-  const overlayProps = isOverlay ? {
-    strokeDasharray: "6,4",
-    fill: "none",
-    stroke: overlayColor,
-    strokeWidth: 2,
-    opacity: 0.7,
-  } : {};
+  const overlayColor = isOverlay
+    ? palette.slotColors[(slotIndex - 1) % palette.slotColors.length]
+    : undefined;
 
-  const ghostProps = isGhost ? {
-    strokeDasharray: "4,4",
-    opacity: 0.4,
-    stroke: "#94a3b8",
-    fill: "none"
-  } : {};
+  const strokeStyle = isOverlay
+    ? { strokeDasharray: '6,4', fill: 'none', stroke: overlayColor, strokeWidth: 1.8, opacity: 0.78 }
+    : {};
 
-  if (viewType === 'side') {
-    return (
-      <g className={isGhost || isOverlay ? "pointer-events-none" : ""}>
-        {!isGhost && !isOverlay && (
-          <g stroke="#ef4444" strokeWidth="1" strokeDasharray="4,4">
-            <line x1={fWX} y1={groundY} x2={getAngleLine(fWX, p.approachAngle, true, groundY, viewDimensions).x2} y2={getAngleLine(fWX, p.approachAngle, true, groundY, viewDimensions).y2} />
-            <line x1={rWX} y1={groundY} x2={getAngleLine(rWX, p.departureAngle, false, groundY, viewDimensions).x2} y2={getAngleLine(rWX, p.departureAngle, false, groundY, viewDimensions).y2} />
-          </g>
-        )}
+  // 感知盲区坐标计算
+  const lidarX = vFX - safeVal(p.lidarSetbackMm) * scale;
+  const lidarY = groundY - safeVal(p.sensorTopHeight) * scale;
+  const blindHitX = lidarX + safeVal(derived.frontBlindSpotM * 1000) * scale;
+  const rayLen = Math.min(viewDimensions.width * 0.12, 85);
+  const frontRay = getAngleLine(fWX, p.approachAngle, true, groundY, rayLen);
+  const rearRay = getAngleLine(rWX, p.departureAngle, false, groundY, rayLen);
 
-        <path
-          d={`M ${chassisRX} ${pY} L ${vFX} ${pY} L ${vFX} ${cBY} L ${chassisRX} ${cBY} Z`}
-          fill={isOverlay ? "none" : (isGhost ? "none" : "#4b5563")}
-          stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "#374151")}
-          strokeWidth="2"
-          {...(isOverlay ? overlayProps : ghostProps)}
-        />
+  return (
+    <g className={isOverlay ? 'pointer-events-none' : ''}>
+      {/* 底盘车架 */}
+      <rect
+        x={chassisRX}
+        y={pY}
+        width={safeVal(chassisLen * scale)}
+        height={Math.max(4, cBY - pY)}
+        rx={2}
+        fill={isOverlay ? 'none' : palette.chassisFill}
+        stroke={isOverlay ? overlayColor : palette.chassisStroke}
+        strokeWidth={1.6}
+        {...strokeStyle}
+      />
 
+      {/* 电池包剖视 */}
+      {!isOverlay && overlays.battery && (
         <g>
           <rect
-            x={cRX} y={cTY}
-            width={safeVal(p.cargoLength * scale)} height={safeVal(p.cargoHeight * scale)}
-            fill={isOverlay ? "none" : (isGhost ? "none" : "#e0f2fe")}
-            stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "#0ea5e9")}
-            strokeWidth="2" rx="2"
-            {...(isOverlay ? overlayProps : ghostProps)}
+            x={rWX + safeVal(p.wheelbase * 0.16 * scale)}
+            y={cBY - safeVal(derived.batteryPackThicknessMm * scale)}
+            width={safeVal(p.wheelbase * 0.68 * scale)}
+            height={Math.max(5, safeVal(derived.batteryPackThicknessMm * scale))}
+            rx={2}
+            fill={palette.batteryFill}
+            stroke={palette.batteryStroke}
+            strokeWidth={1.2}
           />
-          {!isGhost && !isOverlay && (
-            <rect
-              x={cRX + safeVal(p.cargoWallThickness * scale)}
-              y={cTY + safeVal(p.cargoWallThickness * scale)}
-              width={safeVal(p.innerCargoLength * scale)}
-              height={safeVal(p.innerCargoHeight * scale)}
-              fill="none" stroke="#0ea5e9" strokeWidth="1" strokeDasharray="4,2" opacity="0.6"
+          <text
+            x={(rWX + fWX) / 2}
+            y={cBY - safeVal(derived.batteryPackThicknessMm * scale) / 2 + 3.5}
+            textAnchor="middle"
+            fill={palette.batteryStroke}
+            style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}
+          >
+            {p.batteryKwh}kWh · {derived.batteryPackThicknessMm}mm
+          </text>
+        </g>
+      )}
+
+      {/* 货厢外廓 + 内空虚线 */}
+      <rect
+        x={cRX}
+        y={cTY}
+        width={safeVal(p.cargoLength * scale)}
+        height={Math.max(8, safeVal(p.cargoHeight * scale))}
+        rx={3}
+        fill={isOverlay ? 'none' : palette.cargoFill}
+        stroke={isOverlay ? overlayColor : palette.cargoStroke}
+        strokeWidth={1.8}
+        {...strokeStyle}
+      />
+      {!isOverlay && (
+        <rect
+          x={cRX + safeVal(p.cargoWallThickness * scale)}
+          y={cTY + safeVal(p.cargoWallThickness * scale)}
+          width={Math.max(4, safeVal(p.innerCargoLength * scale))}
+          height={Math.max(4, safeVal(p.innerCargoHeight * scale))}
+          fill="none"
+          stroke={palette.cargoInnerStroke}
+          strokeWidth={1}
+          strokeDasharray="4,2"
+          opacity={0.65}
+        />
+      )}
+
+      {/* 标准载具侧视装载排布 */}
+      {!isOverlay && overlays.packing && derived.packingTotal > 0 && (
+        <g>
+          {Array.from({ length: derived.packingCols }).map((_, col) =>
+            Array.from({ length: derived.packingLayers }).map((__, layer) => {
+              const unitLen = derived.packingRotated ? derived.unitDimsMm[1] : derived.unitDimsMm[0];
+              const unitH = derived.unitDimsMm[2];
+              const bx = cRX + safeVal((p.cargoWallThickness + col * unitLen + 8) * scale);
+              const by =
+                pY - safeVal((p.cargoWallThickness + (layer + 1) * unitH) * scale) + 1;
+              return (
+                <rect
+                  key={`${col}-${layer}`}
+                  x={bx}
+                  y={by}
+                  width={Math.max(3, safeVal((unitLen - 16) * scale))}
+                  height={Math.max(3, safeVal((unitH - 12) * scale))}
+                  fill={palette.packingFill}
+                  stroke={palette.packingStroke}
+                  strokeWidth={0.9}
+                  rx={1}
+                />
+              );
+            }),
+          )}
+        </g>
+      )}
+
+      {/* 智驾前舱 + 顶部主雷达 */}
+      <path
+        d={`M ${fMRX} ${pY} L ${vFX} ${pY} L ${vFX} ${fMTY + 8} L ${vFX - 8} ${fMTY} L ${fMRX} ${fMTY} Z`}
+        fill={isOverlay ? 'none' : palette.sensorFill}
+        stroke={isOverlay ? overlayColor : palette.sensorStroke}
+        strokeWidth={1.8}
+        {...strokeStyle}
+      />
+      {!isOverlay && (
+        <>
+          <rect
+            x={lidarX - 7}
+            y={lidarY - 6}
+            width={14}
+            height={6}
+            rx={2}
+            fill={palette.lidarFill}
+          />
+          {p.hasFrontBlindLidar && (
+            <circle
+              cx={vFX}
+              cy={pY - 12}
+              r={4}
+              fill={palette.visionStroke}
+            />
+          )}
+        </>
+      )}
+
+      {/* 车轮（胎壁 + 金属轮毂） */}
+      {[rWX, fWX].map((wx, idx) => (
+        <g key={idx}>
+          <circle
+            cx={wx}
+            cy={wY}
+            r={Math.max(6, p.wheelRadius * scale)}
+            fill={isOverlay ? 'none' : palette.wheelFill}
+            stroke={isOverlay ? overlayColor : palette.wheelStroke}
+            strokeWidth={1.6}
+            {...strokeStyle}
+          />
+          {!isOverlay && (
+            <circle
+              cx={wx}
+              cy={wY}
+              r={Math.max(3, p.wheelRadius * 0.52 * scale)}
+              fill="none"
+              stroke={palette.wheelRim}
+              strokeWidth={1.4}
             />
           )}
         </g>
+      ))}
 
+      {/* 感知盲区锥 & 通过性射线 */}
+      {!isOverlay && overlays.perception && (
         <g>
-          <path
-            d={`M ${fMRX} ${pY} L ${vFX} ${pY} L ${vFX} ${fMTY + 10} L ${vFX - 10} ${fMTY} L ${fMRX} ${fMTY} Z`}
-            fill={isOverlay ? "none" : (isGhost ? "none" : "#ffedd5")}
-            stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "#f97316")}
-            strokeWidth="2"
-            {...(isOverlay ? overlayProps : ghostProps)}
+          {/* 车头近场红色盲区三角形 */}
+          <polygon
+            points={`${lidarX},${lidarY} ${vFX},${groundY} ${Math.min(viewDimensions.width - 20, blindHitX)},${groundY}`}
+            fill={palette.blindFill}
+            stroke={palette.blindStroke}
+            strokeWidth={1}
+            strokeDasharray="4,3"
+          />
+          <line
+            x1={lidarX}
+            y1={lidarY}
+            x2={Math.min(viewDimensions.width - 20, blindHitX)}
+            y2={groundY}
+            stroke={palette.visionStroke}
+            strokeWidth={1.4}
+          />
+          <text
+            x={(vFX + Math.min(viewDimensions.width - 28, blindHitX)) / 2}
+            y={groundY - 8}
+            textAnchor="middle"
+            fill={palette.blindStroke}
+            style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700 }}
+          >
+            盲区 {derived.frontBlindSpotM}m
+          </text>
+
+          {/* 若货厢高于主雷达，绘制后向遮挡角示意 */}
+          {derived.rearLidarBlocked && (
+            <line
+              x1={lidarX}
+              y1={lidarY}
+              x2={cRX - 24}
+              y2={cTY - 8}
+              stroke={palette.sensorStroke}
+              strokeWidth={1.4}
+              strokeDasharray="5,3"
+            />
+          )}
+        </g>
+      )}
+
+      {!isOverlay && (
+        <g stroke={palette.blindStroke} strokeWidth={1} strokeDasharray="4,4" opacity={0.75}>
+          <line x1={fWX} y1={groundY} x2={frontRay.x2} y2={frontRay.y2} />
+          <line x1={rWX} y1={groundY} x2={rearRay.x2} y2={rearRay.y2} />
+          <text
+            x={fWX + 34}
+            y={groundY - 12}
+            stroke="none"
+            fill={palette.blindStroke}
+            style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}
+          >
+            α {p.approachAngle}°
+          </text>
+          <text
+            x={rWX - 68}
+            y={groundY - 12}
+            stroke="none"
+            fill={palette.blindStroke}
+            style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}
+          >
+            β {p.departureAngle}°
+          </text>
+        </g>
+      )}
+
+      {/* 分层工程尺寸标注 */}
+      {!isOverlay && overlays.dimensions && (
+        <g>
+          <DimensionLine
+            x1={cRX}
+            y1={cTY}
+            x2={cFX}
+            y2={cTY}
+            text={`厢长 ${Math.round(p.cargoLength)}`}
+            offset={-24}
+            color={palette.dimBrand}
+            bgColor={palette.dimLabelBg}
+          />
+          <DimensionLine
+            x1={fMRX}
+            y1={fMTY}
+            x2={vFX}
+            y2={fMTY}
+            text={`智驾 ${Math.round(p.frontModuleLength)}`}
+            offset={-24}
+            color={palette.sensorStroke}
+            bgColor={palette.dimLabelBg}
+          />
+
+          {/* 地面三层不重叠 */}
+          <DimensionLine
+            x1={chassisRX}
+            y1={groundY}
+            x2={rWX}
+            y2={groundY}
+            text={`后悬 ${Math.round(p.chassisOverhangRear)}`}
+            offset={30}
+            color={p.chassisOverhangRear < 300 ? palette.blindStroke : palette.dimSecondary}
+            bgColor={palette.dimLabelBg}
+          />
+          <DimensionLine
+            x1={rWX}
+            y1={groundY}
+            x2={fWX}
+            y2={groundY}
+            text={`轴距 ${Math.round(p.wheelbase)}`}
+            offset={30}
+            color={palette.dimPrimary}
+            bgColor={palette.dimLabelBg}
+          />
+          <DimensionLine
+            x1={fWX}
+            y1={groundY}
+            x2={vFX}
+            y2={groundY}
+            text={`前悬 ${Math.round(p.chassisOverhangFront)}`}
+            offset={30}
+            color={palette.dimSecondary}
+            bgColor={palette.dimLabelBg}
+          />
+          <DimensionLine
+            x1={chassisRX}
+            y1={groundY}
+            x2={vFX}
+            y2={groundY}
+            text={`底盘长 ${Math.round(chassisLen)}`}
+            offset={56}
+            color={palette.dimSecondary}
+            bgColor={palette.dimLabelBg}
+          />
+          <DimensionLine
+            x1={vRX}
+            y1={groundY}
+            x2={vFX}
+            y2={groundY}
+            text={`整车总长 ${Math.round(p.actualOverallLength)}`}
+            offset={82}
+            color={palette.dimBrand}
+            bgColor={palette.dimLabelBg}
+            isOverall
+          />
+
+          {/* 左侧整车高 / 货台高（外部独立通道，绝不压进货厢） */}
+          <DimensionLine
+            x1={vRX - 24}
+            y1={groundY}
+            x2={vRX - 24}
+            y2={pY}
+            text={`货台 ${p.platformHeight}`}
+            vertical
+            offset={0}
+            color={palette.dimSecondary}
+            bgColor={palette.dimLabelBg}
+          />
+          <DimensionLine
+            x1={vRX - 68}
+            y1={groundY}
+            x2={vRX - 68}
+            y2={cTY}
+            text={`车高 ${Math.round(p.overallHeight)}`}
+            vertical
+            offset={0}
+            color={palette.dimBrand}
+            bgColor={palette.dimLabelBg}
+            isOverall
+          />
+          <DimensionLine
+            x1={vFX + 32}
+            y1={groundY}
+            x2={vFX + 32}
+            y2={fMTY}
+            text={`智驾高 ${Math.round(p.sensorTopHeight)}`}
+            vertical
+            offset={0}
+            color={palette.sensorStroke}
+            bgColor={palette.dimLabelBg}
           />
         </g>
-
-        <circle cx={rWX} cy={wY} r={p.wheelRadius * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#1f2937")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "white")} strokeWidth="2" {...(isOverlay ? overlayProps : ghostProps)} />
-        <circle cx={fWX} cy={wY} r={p.wheelRadius * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#1f2937")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "white")} strokeWidth="2" {...(isOverlay ? overlayProps : ghostProps)} />
-
-        {!isGhost && !isOverlay && (
-          <>
-            <DimensionLine x1={cRX} y1={cTY} x2={cFX} y2={cTY} text={`厢长 ${Math.round(p.cargoLength)}`} offset={-30} color="sky-600" showDimensions={true} />
-            <DimensionLine x1={fMRX} y1={fMTY} x2={vFX} y2={fMTY} text={`智驾长 ${Math.round(p.frontModuleLength)}`} offset={-30} color="orange-600" showDimensions={true} />
-            <DimensionLine x1={rWX} y1={groundY} x2={fWX} y2={groundY} text={`轴距 ${Math.round(p.wheelbase)}`} offset={40} showDimensions={true} />
-            <DimensionLine x1={chassisRX} y1={groundY} x2={rWX} y2={groundY} text={`后悬 ${Math.round(p.chassisOverhangRear)}`} offset={40} color={p.chassisOverhangRear < 300 ? "red-600" : "gray-400"} showDimensions={true} />
-            <DimensionLine x1={fWX} y1={groundY} x2={vFX} y2={groundY} text={`前悬 ${Math.round(p.chassisOverhangFront)}`} offset={40} showDimensions={true} />
-
-            <text x={fWX + 50} y={groundY - 10} className="text-sm font-bold fill-red-600">α {p.approachAngle}°</text>
-            <text x={rWX - 70} y={groundY - 10} className="text-sm font-bold fill-red-600">β {p.departureAngle}°</text>
-
-            <DimensionLine x1={chassisRX} y1={groundY} x2={vFX} y2={groundY} text={`底盘长 ${Math.round(p.chassisLength || p.actualOverallLength)}`} offset={65} color="gray-500" showDimensions={true} />
-            <DimensionLine x1={vRX} y1={groundY} x2={vFX} y2={groundY} text={`整车长 ${Math.round(p.actualOverallLength)}`} offset={90} isOverall={true} showDimensions={true} />
-            <DimensionLine x1={vRX - 60} y1={groundY} x2={vRX - 60} y2={cTY} text={`整车高 ${Math.round(p.overallHeight)}`} vertical={true} offset={0} isOverall={true} showDimensions={true} />
-            <DimensionLine x1={vRX + 60} y1={groundY} x2={vRX + 60} y2={pY} text={`H_deck ${p.platformHeight}`} vertical={true} offset={0} color="gray-600" showDimensions={true} />
-            <DimensionLine x1={vFX + 20} y1={groundY} x2={vFX + 20} y2={fMTY} text={`智驾高 ${Math.round(p.sensorTopHeight)}`} vertical={true} offset={0} color="orange-600" showDimensions={true} />
-          </>
-        )}
-      </g>
-    );
-  } else {
-    // Front View
-    const center = viewDimensions.width / 2;
-    const hT = (p.trackWidth / 2) * scale;
-    const hCW = (p.cargoWidth / 2) * scale;
-    const fmW = p.frontModuleWidth || p.chassisWidth || p.overallWidth;
-    const hMW = (fmW / 2) * scale;
-    const wW = 220 * scale;
-
-    const chassisW = p.chassisWidth || p.overallWidth || 1000;
-    const hChassisW = (chassisW / 2) * scale;
-
-    return (
-      <g className={isGhost || isOverlay ? "pointer-events-none" : ""}>
-        <rect x={center - hT - wW / 2} y={groundY - p.wheelRadius * 2 * scale} width={wW} height={p.wheelRadius * 2 * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#1f2937")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "none")} {...(isOverlay ? overlayProps : ghostProps)} />
-        <rect x={center + hT - wW / 2} y={groundY - p.wheelRadius * 2 * scale} width={wW} height={p.wheelRadius * 2 * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#1f2937")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "none")} {...(isOverlay ? overlayProps : ghostProps)} />
-
-        <rect x={center - hChassisW} y={groundY - (p.chassisHeight || 250) * scale} width={hChassisW * 2} height={15 * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#4b5563")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "none")} {...(isOverlay ? overlayProps : ghostProps)} />
-
-        <rect x={center - hCW} y={groundY - p.platformHeight * scale - p.cargoHeight * scale} width={hCW * 2} height={p.cargoHeight * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#e0f2fe")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "#0ea5e9")} strokeWidth="1" strokeDasharray={isOverlay ? "6,4" : (isGhost ? "4,4" : "4,4")} {...(isOverlay ? overlayProps : ghostProps)} />
-
-        <rect x={center - hMW} y={groundY - p.platformHeight * scale - p.frontModuleHeight * scale} width={hMW * 2} height={p.frontModuleHeight * scale} fill={isOverlay ? "none" : (isGhost ? "none" : "#ffedd5")} stroke={isOverlay ? overlayColor : (isGhost ? "#94a3b8" : "#f97316")} strokeWidth="2" {...(isOverlay ? overlayProps : ghostProps)} />
-
-        {!isGhost && !isOverlay && (
-          <>
-            <DimensionLine x1={center - hT} y1={groundY + 25} x2={center + hT} y2={groundY + 25} text={`轮距 ${Math.round(p.trackWidth)}`} />
-            <DimensionLine x1={center - hCW} y1={groundY - p.platformHeight * scale - p.cargoHeight * scale} x2={center + hCW} y2={groundY - p.platformHeight * scale - p.cargoHeight * scale} text={`厢宽 ${Math.round(p.cargoWidth)}`} offset={-30} color="sky-600" />
-            <DimensionLine x1={center - Math.max(hT + wW / 2, hCW, hMW)} y1={groundY + 70} x2={center + Math.max(hT + wW / 2, hCW, hMW)} y2={groundY + 70} text={`整车宽 ${Math.round(p.overallWidth)}`} offset={0} isOverall={true} />
-          </>
-        )}
-      </g>
-    );
-  }
+      )}
+    </g>
+  );
 };
 
-const SideView = ({ params, viewDimensions, groundY, selectedSlots = [] }: { params: VehicleParams; showDimensions: boolean; viewDimensions: { width: number; height: number }; groundY: number; selectedSlots?: Array<{ id: number; params: VehicleParams }> }) => {
-  // Sprint 4: 叠加渲染 selectedSlots 中的配置
-  const slotOverlays = selectedSlots.map((slot, idx) => (
-    <VehicleSVGContent
-      key={slot.id}
-      p={slot.params}
-      isGhost={false}
-      slotIndex={idx + 1}
-      viewType="side"
-      viewDimensions={viewDimensions}
-      groundY={groundY}
-    />
-  ));
+interface SideViewProps {
+  params: VehicleParams;
+  derived: DerivedMetrics;
+  overlays: CanvasOverlays;
+  viewDimensions: { width: number; height: number };
+  groundY: number;
+  selectedSlots?: SavedConfig[];
+}
+
+const SideView = ({
+  params,
+  derived,
+  overlays,
+  viewDimensions,
+  groundY,
+  selectedSlots = [],
+}: SideViewProps) => {
+  const isDark = useThemeStore(s => s.isDarkMode);
+  const palette = getCadPalette(isDark);
 
   return (
-    <svg width="100%" height="100%" viewBox={`0 0 ${viewDimensions.width} ${viewDimensions.height}`} className="bg-white">
+    <svg
+      width="100%"
+      height="100%"
+      viewBox={`0 0 ${viewDimensions.width} ${viewDimensions.height}`}
+      style={{ background: palette.bg, display: 'block' }}
+    >
       <defs>
-        <pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse">
-          <path d="M 50 0 L 0 0 0 50" fill="none" stroke="rgba(0,0,0,0.05)" strokeWidth="1" />
+        <pattern id="cad-grid-side" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path d="M 40 0 L 0 0 0 40" fill="none" stroke={palette.gridMinor} strokeWidth="1" />
         </pattern>
-        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-          <polygon points="0 0, 10 3.5, 0 7" fill="#333" />
-        </marker>
+        <pattern id="cad-grid-side-major" width="200" height="200" patternUnits="userSpaceOnUse">
+          <rect width="200" height="200" fill="url(#cad-grid-side)" />
+          <path d="M 200 0 L 0 0 0 200" fill="none" stroke={palette.gridMajor} strokeWidth="1" />
+        </pattern>
       </defs>
-      <rect width="100%" height="100%" fill="url(#grid)" />
-      <line x1="0" y1={groundY} x2={viewDimensions.width} y2={groundY} stroke="#333" strokeWidth="2" />
-      <text x="20" y="30" className="text-sm font-bold fill-gray-400">SIDE VIEW</text>
 
-      {/* Sprint 4: 叠加层在先，当前编辑层在后（当前层用实线覆盖） */}
-      {slotOverlays}
-      <VehicleSVGContent p={params} isGhost={false} slotIndex={0} viewType="side" viewDimensions={viewDimensions} groundY={groundY} />
+      <rect width="100%" height="100%" fill="url(#cad-grid-side-major)" />
+      <line x1={0} y1={groundY} x2={viewDimensions.width} y2={groundY} stroke={palette.ground} strokeWidth={1.8} />
 
-      <AxisIndicator viewDimensions={viewDimensions} view="side" />
+      <text
+        x={18}
+        y={26}
+        fill={palette.axisText}
+        style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em' }}
+      >
+        侧视图 · SIDE ELEVATION
+      </text>
+
+      {selectedSlots.map((slot, idx) => (
+        <SideVehicleContent
+          key={slot.id}
+          p={slot.params}
+          derived={deriveAllMetrics(slot.params)}
+          palette={palette}
+          overlays={overlays}
+          viewDimensions={viewDimensions}
+          groundY={groundY}
+          slotIndex={idx + 1}
+        />
+      ))}
+
+      <SideVehicleContent
+        p={params}
+        derived={derived}
+        palette={palette}
+        overlays={overlays}
+        viewDimensions={viewDimensions}
+        groundY={groundY}
+        slotIndex={0}
+      />
     </svg>
   );
 };
 
 export default SideView;
-// eslint-disable-next-line react-refresh/only-export-components -- 保留既有具名导出：VehicleSVGContent 供 FrontView 复用
-export { VehicleSVGContent, safeVal };

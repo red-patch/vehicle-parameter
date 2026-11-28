@@ -1,4 +1,5 @@
 import type { VehicleParameter } from '../types';
+import { parseVehicleInstanceKey } from './vehicleInstance';
 
 /**
  * 资产文件的「文件维度」对比（设计：docs/plans/2026-10-16-列表页设计语言-design.md 之后的
@@ -244,4 +245,41 @@ export const buildContentClasses = (inputs: CompareFileInput[]): { keys: string[
     return Array.from(bySignature.values())
         .map(keys => ({ keys, size: keys.length }))
         .sort((a, b) => b.size - a.size || a.keys[0].localeCompare(b.keys[0]));
+};
+
+/**
+ * 判断当前对比集合是否存在「同车重复 / 生命周期治理」语境：
+ * - 存在内容完全相同的副本，或
+ * - 任意两份共享同一非空公告号或同一非空车辆型号，或
+ * - 已有资产带有 superseded / deprecated 状态。
+ */
+export const hasSameVehicleGovernanceContext = (
+    rows: CompareFileSummary[],
+    statusByFile: Record<string, 'superseded' | 'deprecated' | undefined>,
+): boolean => {
+    if (rows.length < 2) return false;
+    const assetRows = rows.filter(r => parseVehicleInstanceKey(r.instanceKey)?.source === 'asset');
+    if (assetRows.length === 0) return false;
+
+    if (rows.some(r => r.identicalToBaseline)) return true;
+
+    const seenAnnounce = new Set<string>();
+    const seenModel = new Set<string>();
+    for (const r of rows) {
+        const announce = r.profile.announceNo.trim().toLowerCase();
+        if (announce) {
+            if (seenAnnounce.has(announce)) return true;
+            seenAnnounce.add(announce);
+        }
+        const model = r.profile.model.trim().toLowerCase();
+        if (model) {
+            if (seenModel.has(model)) return true;
+            seenModel.add(model);
+        }
+    }
+
+    return assetRows.some(r => {
+        const fileName = parseVehicleInstanceKey(r.instanceKey)?.fileName;
+        return Boolean(fileName && statusByFile[fileName]);
+    });
 };

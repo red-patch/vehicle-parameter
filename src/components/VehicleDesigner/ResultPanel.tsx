@@ -1,121 +1,314 @@
-import type { ReactNode } from 'react';
-import { Typography, Alert } from 'antd';
-import { InfoCircleOutlined } from '@ant-design/icons';
-import type { VehicleParams } from './types';
-import type { RatioStatus } from './useVehicleParams';
+import { Button, Tooltip } from 'antd';
+import {
+  AimOutlined,
+  CheckCircleOutlined,
+  ExclamationCircleOutlined,
+  ToolOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
+import StatusDot from '../common/StatusDot';
+import { BODY_TYPE_META, CARGO_UNIT_SPECS } from './engine/presets';
+import type {
+  DerivedMetrics,
+  DesignerDomain,
+  HealthIssue,
+  LinkageDelta,
+  VehicleParams,
+} from './types';
 
 interface ResultPanelProps {
   params: VehicleParams;
-  ratioInfo: { ratio: string; status: RatioStatus; msg: string };
-  hasWheelConflict: boolean;
-  isRearOverhangTooShort: boolean;
+  derived: DerivedMetrics;
+  healthIssues: HealthIssue[];
+  recentDeltas: LinkageDelta[];
+  highlightedKeys: Set<string>;
+  onLocateParam: (key: keyof VehicleParams, domain: DesignerDomain) => void;
+  onApplyQuickFix: (patch: Partial<VehicleParams>, label: string) => void;
 }
 
-type Tone = 'neutral' | 'success' | 'warning' | 'danger';
-
-/** 语义色只上文字 / 线 / 点（设计系统「色彩是信号不是填充」）；中性卡一律同一表面 */
-const TONE_TEXT: Record<Tone, string> = {
-  neutral: 'var(--text-3)',
-  success: 'var(--success-text)',
-  warning: 'var(--warning-text)',
-  danger: 'var(--danger-text)',
-};
-const TONE_EDGE: Record<Tone, string> = {
-  neutral: 'var(--border-default)',
-  success: 'var(--success)',
-  warning: 'var(--warning)',
-  danger: 'var(--danger)',
-};
-
-interface StatCardProps {
+interface KpiCardProps {
   label: string;
-  value: ReactNode;
+  value: string | number;
   unit?: string;
-  note?: ReactNode;
-  tone?: Tone;
-  /** 主指标：数值放大一档 */
-  emphasis?: boolean;
+  sub?: string;
+  delta?: LinkageDelta;
+  highlighted?: boolean;
 }
 
-/**
- * 结果卡：同一骨架（标签 → 数值+单位 → 注记），只有状态卡带左侧色条。
- * 此前 6 张卡各用一套写死的浅色描边/底色（蓝/紫/橙/绿），暗色下不翻转，
- * 且颜色不承载含义（「实际总长」是紫色并不表示任何状态）。
- */
-const StatCard = ({ label, value, unit, note, tone = 'neutral', emphasis }: StatCardProps) => (
-  <div
-    style={{
-      padding: '10px 12px',
-      borderRadius: 8,
-      border: '1px solid var(--border-default)',
-      borderLeft: tone === 'neutral' ? '1px solid var(--border-default)' : `3px solid ${TONE_EDGE[tone]}`,
-      background: 'var(--surface-2)',
-    }}
-  >
-    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{label}</Typography.Text>
-    <div
-      className="tabular-nums"
-      style={{
-        fontFamily: 'var(--font-mono)',
-        fontSize: emphasis ? 20 : 14,
-        fontWeight: emphasis ? 700 : 500,
-        color: tone === 'danger' ? 'var(--danger-text)' : 'var(--text-1)',
-        marginTop: 2,
-      }}
-    >
-      {value}
-      {unit && <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--text-3)', marginLeft: 4 }}>{unit}</span>}
-    </div>
-    {note && (
-      <div style={{ fontSize: 11, marginTop: 2, color: TONE_TEXT[tone] }}>{note}</div>
-    )}
-  </div>
-);
+const formatDeltaBadge = (delta?: LinkageDelta) => {
+  if (!delta || typeof delta.prev !== 'number' || typeof delta.next !== 'number') return null;
+  const diff = delta.next - delta.prev;
+  if (Math.abs(diff) < 0.01) return null;
+  const rounded = Number.isInteger(diff) ? diff : parseFloat(diff.toFixed(2));
+  const sign = rounded > 0 ? '+' : '';
+  return `${sign}${rounded}${delta.unit ? delta.unit : ''}`;
+};
 
-const ResultPanel = ({ params, ratioInfo, hasWheelConflict, isRearOverhangTooShort }: ResultPanelProps) => {
-  const dims = (l: number, w: number, h: number) => `${Math.round(l)} × ${Math.round(w)} × ${Math.round(h)}`;
+const KpiCard = ({ label, value, unit, sub, delta, highlighted }: KpiCardProps) => {
+  const deltaText = formatDeltaBadge(delta);
   return (
     <div
-      className="surface-container border-l border-default"
-      style={{ width: 288, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', padding: 12 }}
+      className="rounded-lg border p-2.5 transition-colors"
+      style={{
+        background: highlighted ? 'var(--brand-weak)' : 'var(--surface-2)',
+        borderColor: highlighted ? 'var(--brand)' : 'var(--border-default)',
+      }}
     >
-      <Typography.Title level={5} style={{ margin: 0 }}>
-        <InfoCircleOutlined style={{ marginRight: 8 }} />
-        计算结果摘要
-      </Typography.Title>
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-3 truncate" style={{ fontSize: 'var(--fs-caption)' }}>
+          {label}
+        </span>
+        {deltaText && (
+          <span
+            className="text-brand font-mono tabular-nums px-1 rounded"
+            style={{ fontSize: 'var(--fs-caption)', background: 'var(--brand-weak)' }}
+          >
+            {deltaText}
+          </span>
+        )}
+      </div>
+      <div
+        className="text-1 font-bold tabular-nums mt-0.5"
+        style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-page)', lineHeight: 1.2 }}
+      >
+        {value}
+        {unit && (
+          <span className="text-3 font-normal ml-1" style={{ fontSize: 'var(--fs-caption)' }}>
+            {unit}
+          </span>
+        )}
+      </div>
+      {sub && (
+        <div className="text-3 truncate mt-1" style={{ fontSize: 'var(--fs-caption)' }}>
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+};
 
-      {hasWheelConflict && <Alert type="error" showIcon message="轮包干涉！请提升货台高度。" />}
+const ResultPanel = ({
+  params,
+  derived,
+  healthIssues,
+  recentDeltas,
+  highlightedKeys,
+  onLocateParam,
+  onApplyQuickFix,
+}: ResultPanelProps) => {
+  const deltaByKey = new Map(recentDeltas.map(d => [d.key, d]));
+  const bodyMeta = BODY_TYPE_META[params.bodyType] ?? BODY_TYPE_META.logistics;
+  const unitSpec = CARGO_UNIT_SPECS[params.cargoUnitType] ?? CARGO_UNIT_SPECS.cage;
+  const errorCount = healthIssues.filter(i => i.severity === 'error').length;
+  const warningCount = healthIssues.filter(i => i.severity === 'warning').length;
 
-      <StatCard label="内空体积" value={params.innerCargoVolume} unit="m³" emphasis />
-      <StatCard
-        label="货厢内空（长 × 宽 × 高）"
-        value={dims(params.innerCargoLength, params.innerCargoWidth, params.innerCargoHeight)}
-        unit="mm"
-      />
-      <StatCard
-        label="货厢外廓（长 × 宽 × 高）"
-        value={dims(params.cargoLength, params.cargoWidth, params.cargoHeight)}
-        unit="mm"
-      />
-      <StatCard
-        label="实际总长"
-        value={Math.round(params.actualOverallLength)}
-        unit="mm"
-        note={params.actualOverallLength > params.chassisLength ? '货厢超出底盘' : '底盘包络货厢'}
-      />
-      <StatCard
-        label="后悬长度"
-        value={Math.round(params.chassisOverhangRear)}
-        unit="mm"
-        tone={isRearOverhangTooShort ? 'danger' : 'neutral'}
-        note={isRearOverhangTooShort ? '后悬过短（< 300mm）' : undefined}
-      />
-      <StatCard
-        label="轴轮比"
-        value={ratioInfo.ratio}
-        tone={ratioInfo.status === 'warning' ? 'warning' : 'success'}
-        note={ratioInfo.msg}
-      />
+  const specRows: Array<{ label: string; value: string }> = [
+    {
+      label: '外廓尺寸',
+      value: `${Math.round(params.actualOverallLength)}×${Math.round(params.overallWidth)}×${Math.round(params.overallHeight)}`,
+    },
+    {
+      label: `${bodyMeta.cargoLabel}内空`,
+      value: `${Math.round(params.innerCargoLength)}×${Math.round(params.innerCargoWidth)}×${Math.round(params.innerCargoHeight)}`,
+    },
+    {
+      label: '整备 / 满载',
+      value: `${derived.curbWeightKg} / ${derived.gvwKg} kg`,
+    },
+    {
+      label: '前 / 后轴荷',
+      value: `${Math.round(derived.frontAxleLoadRatio * 100)}% / ${Math.round(derived.rearAxleLoadRatio * 100)}%`,
+    },
+    {
+      label: '后悬 / 超出',
+      value: `${Math.round(params.chassisOverhangRear)} / +${Math.round(params.cargoRearOverhang)} mm`,
+    },
+    {
+      label: '最大爬坡度',
+      value: `${derived.maxGradePct}% · SSF ${derived.staticStabilityFactor}`,
+    },
+    {
+      label: '近场盲区',
+      value: `${derived.frontBlindSpotM} m${derived.rearLidarBlocked ? ' (后遮挡)' : ''}`,
+    },
+    {
+      label: '智驾功耗占比',
+      value: `${derived.autonomousEnergySharePct}% · ${derived.energyPer100Km} kWh/百km`,
+    },
+    {
+      label: `${unitSpec.shortName}装载`,
+      value: `${derived.packingTotal} 件 (${derived.packingUtilizationPct}%)`,
+    },
+    {
+      label: '三通过角 α/β/θ',
+      value: `${params.approachAngle}° / ${params.departureAngle}° / ${derived.breakoverAngle}°`,
+    },
+  ];
+
+  return (
+    <div
+      className="w-[264px] xl:w-[296px] shrink-0 surface-container border-l border-default flex flex-col gap-3 overflow-y-auto p-3"
+    >
+      {/* 标题 */}
+      <div className="flex items-center justify-between">
+        <span className="text-1 font-semibold" style={{ fontSize: 'var(--fs-title)' }}>
+          L4 决策驾驶舱
+        </span>
+        <span className="text-3" style={{ fontSize: 'var(--fs-caption)' }}>
+          {bodyMeta.label}
+        </span>
+      </div>
+
+      {/* 2×2 核心 KPI */}
+      <div className="grid grid-cols-2 gap-2">
+        <KpiCard
+          label="内空容积"
+          value={params.innerCargoVolume}
+          unit="m³"
+          sub={`利用 ${derived.packingUtilizationPct}%`}
+          delta={deltaByKey.get('innerCargoVolume')}
+          highlighted={highlightedKeys.has('innerCargoVolume')}
+        />
+        <KpiCard
+          label="满载续航"
+          value={derived.estimatedRangeKm}
+          unit="km"
+          sub={`作业 ${derived.operatingHours}h · ${params.batteryKwh}kWh`}
+          delta={deltaByKey.get('estimatedRangeKm')}
+          highlighted={highlightedKeys.has('estimatedRangeKm')}
+        />
+        <KpiCard
+          label="额定载重"
+          value={params.payloadKg}
+          unit="kg"
+          sub={`总重 ${derived.gvwKg} kg`}
+          delta={deltaByKey.get('gvwKg')}
+          highlighted={highlightedKeys.has('gvwKg')}
+        />
+        <KpiCard
+          label="最小转弯半径"
+          value={derived.turningRadiusOuterM}
+          unit="m"
+          sub={`${params.isFourWheelSteer ? '4WS' : '2WS'} · 通道 ${derived.uTurnCorridorM}m`}
+          delta={deltaByKey.get('turningRadiusOuterM')}
+          highlighted={highlightedKeys.has('turningRadiusOuterM')}
+        />
+      </div>
+
+      {/* 紧凑规格明细 */}
+      <div
+        className="rounded-lg border border-default px-2.5 py-2 flex flex-col gap-1.5"
+        style={{ background: 'var(--surface-3)' }}
+      >
+        {specRows.map(row => (
+          <div
+            key={row.label}
+            className="flex items-center justify-between gap-2"
+            style={{ fontSize: 'var(--fs-aux)' }}
+          >
+            <span className="text-3 shrink-0">{row.label}</span>
+            <span
+              className="text-1 font-medium tabular-nums truncate text-right"
+              style={{ fontFamily: 'var(--font-mono)' }}
+              title={row.value}
+            >
+              {row.value}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* 工程与法规体检 */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <span className="text-1 font-semibold" style={{ fontSize: 'var(--fs-body)' }}>
+            工程与法规体检
+          </span>
+          {healthIssues.length === 0 ? (
+            <StatusDot tone="success">全部通过</StatusDot>
+          ) : (
+            <span className="text-3 tabular-nums" style={{ fontSize: 'var(--fs-caption)' }}>
+              {errorCount > 0 ? `${errorCount} 阻塞` : ''}
+              {errorCount > 0 && warningCount > 0 ? ' · ' : ''}
+              {warningCount > 0 ? `${warningCount} 提示` : ''}
+            </span>
+          )}
+        </div>
+
+        {healthIssues.length === 0 ? (
+          <div
+            className="rounded-lg border border-default p-2.5 flex items-center gap-2 text-2"
+            style={{ background: 'var(--surface-2)', fontSize: 'var(--fs-aux)' }}
+          >
+            <CheckCircleOutlined style={{ color: 'var(--success)' }} />
+            <span>几何、三电、感知盲区与法规红线均在合理区间。</span>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {healthIssues.map(issue => {
+              const isErr = issue.severity === 'error';
+              return (
+                <div
+                  key={issue.id}
+                  className="rounded-lg border p-2 flex flex-col gap-1 transition-colors"
+                  style={{
+                    background: 'var(--surface-2)',
+                    borderColor: 'var(--border-default)',
+                    borderLeft: `3px solid ${isErr ? 'var(--danger)' : 'var(--warning)'}`,
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div
+                      className="flex items-start gap-1.5 font-medium cursor-pointer hover:underline"
+                      style={{
+                        fontSize: 'var(--fs-aux)',
+                        color: isErr ? 'var(--danger-text)' : 'var(--warning-text)',
+                      }}
+                      onClick={() => onLocateParam(issue.targetKey, issue.domain)}
+                    >
+                      {isErr ? (
+                        <ExclamationCircleOutlined style={{ marginTop: 2, flexShrink: 0 }} />
+                      ) : (
+                        <WarningOutlined style={{ marginTop: 2, flexShrink: 0 }} />
+                      )}
+                      <span>{issue.title}</span>
+                    </div>
+
+                    <Tooltip title="定位到参数">
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<AimOutlined />}
+                        onClick={() => onLocateParam(issue.targetKey, issue.domain)}
+                        style={{ padding: 0, width: 20, height: 20, flexShrink: 0 }}
+                      />
+                    </Tooltip>
+                  </div>
+
+                  <div className="text-3" style={{ fontSize: 'var(--fs-caption)', lineHeight: 1.4 }}>
+                    {issue.detail}
+                  </div>
+
+                  {issue.quickFix && (
+                    <div className="mt-0.5">
+                      <Button
+                        size="small"
+                        icon={<ToolOutlined />}
+                        onClick={() =>
+                          onApplyQuickFix(issue.quickFix!.patch, issue.quickFix!.label)
+                        }
+                        style={{ fontSize: 'var(--fs-caption)', height: 22, padding: '0 8px' }}
+                      >
+                        {issue.quickFix.label}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

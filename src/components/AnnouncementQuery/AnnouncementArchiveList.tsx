@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Drawer, Dropdown, Modal, Segmented, Space, Tooltip, Typography, message } from 'antd';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Drawer, Dropdown, Modal, Segmented, Space, Spin, Tooltip, Typography, message } from 'antd';
 import GuideEmpty from '../common/GuideEmpty';
 import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../utils/libraryPathPrompt';
 import {
@@ -45,6 +45,8 @@ const { Text } = Typography;
 interface AnnouncementArchiveListProps {
     /** 「查看关联资产」跳转工作台并按公告号过滤（由外层接 App 的 tab 切换） */
     onOpenWorkbench?: () => void;
+    /** 外部注入搜索关键词（全局搜索 ⌘K 跳转公告中心时同步过滤归档列表） */
+    externalSearch?: { keyword: string; seq: number } | null;
 }
 
 type ArchiveView = 'grouped' | 'flat';
@@ -64,7 +66,7 @@ const initialView = (): ArchiveView => {
  * 平铺表格保留为辅视图；chips + 搜索两视图共用；纯视图层聚合。
  * 关联 = 纯公告号运行时 join（资产侧口径：announceNos ∪ vehicleModel），多对一。
  */
-const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpenWorkbench }) => {
+const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpenWorkbench, externalSearch }) => {
     const { assetLibraryPath, setPendingAnnounceNoFilter } = useVehicleStore(useShallow(state => ({
         assetLibraryPath: state.assetLibraryPath,
         setPendingAnnounceNoFilter: state.setPendingAnnounceNoFilter,
@@ -80,6 +82,7 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
     const [view, setView] = useState<ArchiveView>(initialView);
     const [chip, setChip] = useState<ArchiveChip>('all');
     const [search, setSearch] = useState('');
+    const deferredSearch = useDeferredValue(search);
     // 分组树受控展开（默认全折叠，不持久化；搜索时由派生值全展开）
     const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
     const [importOpen, setImportOpen] = useState(false);
@@ -87,14 +90,23 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
     const [orphanPdfPath, setOrphanPdfPath] = useState<string | null>(null);
     const [migrationOpen, setMigrationOpen] = useState(false);
     const [batchImportOpen, setBatchImportOpen] = useState(false);
-    // 公告参数查看抽屉：按需懒加载记录 JSON（scan 只回传元信息）
+    // 公告参数查看抽屉：按需懒加载记录（scan 只回传元信息）；seq 防止快速切换时旧请求回写覆盖新请求
     const [paramsDrawer, setParamsDrawer] = useState<{ open: boolean; info: AnnouncementInfo | null }>({ open: false, info: null });
     const [recordParams, setRecordParams] = useState<VehicleParameter[] | null>(null);
     const [paramsLoading, setParamsLoading] = useState(false);
+    const paramsReqSeqRef = useRef(0);
     // 批次对比抽屉
     const [diffState, setDiffState] = useState<{ open: boolean; announceNo: string; batches: AnnouncementInfo[] }>({
         open: false, announceNo: '', batches: [],
     });
+
+    // 接收来自全局搜索（⌘K）的筛选词
+    useEffect(() => {
+        if (externalSearch?.keyword) {
+            setSearch(externalSearch.keyword);
+            setChip('all');
+        }
+    }, [externalSearch]);
 
     useEffect(() => {
         loadFor(assetLibraryPath);
@@ -138,17 +150,20 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
     }, [infos, assets]);
 
     const filtered = useMemo(
-        () => filterArchiveInfos(infos, chip, search, linkedAssets),
-        [infos, chip, search, linkedAssets],
+        () => filterArchiveInfos(infos, chip, deferredSearch, linkedAssets),
+        [infos, chip, deferredSearch, linkedAssets],
     );
     const groups = useMemo(() => buildAnnouncementTree(filtered, linkedAssets), [filtered, linkedAssets]);
 
     /** 「清除筛选」只在这一行有筛选时出现（视图切换「分组/平铺」是呈现方式，不算筛选） */
     const filtersActive = chip !== 'all' || search.trim() !== '';
 
-    // 搜索时全展开命中路径；清空搜索回到用户手动展开态（当前实现：回到全折叠）
-    const searching = search.trim() !== '';
-    const effectiveExpanded = searching ? collectExpandableKeys(groups) : expandedKeys;
+    // 搜索时全展开命中路径；清空搜索自动回到用户此前手动展开的 expandedKeys
+    const searching = deferredSearch.trim() !== '';
+    const effectiveExpanded = useMemo(
+        () => (searching ? collectExpandableKeys(groups) : expandedKeys),
+        [searching, groups, expandedKeys],
+    );
 
     const switchView = (v: ArchiveView) => {
         setView(v);
@@ -257,11 +272,13 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
 
     const handleViewParams = async (info: AnnouncementInfo) => {
         if (!assetLibraryPath || !info.jsonFile) return;
+        const seq = ++paramsReqSeqRef.current;
         setParamsDrawer({ open: true, info });
         setRecordParams(null);
         setParamsLoading(true);
         try {
             const record = await readAnnouncementRecord(assetLibraryPath, info.jsonFile);
+            if (seq !== paramsReqSeqRef.current) return;
             if (!record) {
                 message.error('读取公告记录失败');
                 setParamsDrawer({ open: false, info: null });
@@ -269,11 +286,14 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
             }
             setRecordParams(record.parameters);
         } catch (e) {
+            if (seq !== paramsReqSeqRef.current) return;
             console.error('读取公告参数失败', e);
             message.error('读取公告参数失败');
             setParamsDrawer({ open: false, info: null });
         } finally {
-            setParamsLoading(false);
+            if (seq === paramsReqSeqRef.current) {
+                setParamsLoading(false);
+            }
         }
     };
 
@@ -334,7 +354,7 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
                         </Button>
                     </Dropdown>
                     <Tooltip title="刷新公告归档">
-                        <Button icon={<ReloadOutlined />} aria-label="刷新公告归档" onClick={handleRefresh} />
+                        <Button icon={<ReloadOutlined />} loading={loading} aria-label="刷新公告归档" onClick={handleRefresh} />
                     </Tooltip>
                 </>
             }
@@ -366,10 +386,7 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
                         width="sm"
                         placeholder="搜索车型名 / 公告号 / 批次"
                         value={search}
-                        onChange={v => {
-                            setSearch(v);
-                            if (!v.trim()) setExpandedKeys([]);
-                        }}
+                        onChange={setSearch}
                     />
                 </>
             }
@@ -386,6 +403,7 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
                     {view === 'grouped' ? (
                         <AnnouncementGroupedTable
                             fill
+                            loading={loading}
                             groups={groups}
                             linkedAssets={linkedAssets}
                             expandedKeys={effectiveExpanded}
@@ -443,7 +461,7 @@ const AnnouncementArchiveList: React.FC<AnnouncementArchiveListProps> = ({ onOpe
                 destroyOnHidden
             >
                 {paramsLoading ? (
-                    <div className="py-10 text-center text-3 text-sm">加载中…</div>
+                    <div className="py-12 flex justify-center"><Spin /></div>
                 ) : recordParams ? (
                     <ParametersTable data={recordParams} />
                 ) : null}

@@ -24,28 +24,20 @@ export default {
         info: { DEFAULT: 'var(--info)', ...obsidianBlue.colors.info },
         asset: obsidianBlue.colors.asset,
         graphite: obsidianBlue.colors.graphite,
-        primary: {
-          50: '#EFF6FF',
-          100: '#DBEAFE',
-          200: '#BFDBFE',
-          300: '#93C5FD',
-          400: '#60A5FA',
-          500: '#3B82F6',
-          600: '#2563EB',
-          700: '#1D4ED8',
-          800: '#1E40AF',
-          900: '#1E3A8A',
-        },
         surface: {
+          sidebar: 'var(--surface-sidebar)',
           1: 'var(--surface-1)',
           2: 'var(--surface-2)',
           3: 'var(--surface-3)',
+          hover: 'var(--surface-hover)',
+          active: 'var(--surface-active)',
         },
         // 边框语义色（tailwind 键形式，支持 hover: 等变体；
         // 非 variant 场景用 index.css 的 .border-default/.border-strong）
         line: {
           DEFAULT: 'var(--border-default)',
           strong: 'var(--border-strong)',
+          hover: 'var(--border-hover)',
         },
       },
       // 字体族 / 字号阶梯 / tabular-nums：全部来自专家 tokens（v4.1 字体方案），

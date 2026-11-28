@@ -41,7 +41,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
     productName, onGoRepair, fieldGroup, exportFormat,
     candidateProducts = [], readProductManualValues, readProductLibrary,
 }) => {
-    const { matchResults, setMatchResults, updateManualValue, uploadedFiles, assetFiles, setPurifyProduct, setRepairContext, assetLibraryPath, bumpFieldGroupsVersion, manualByProduct, setProductManualValue } = useVehicleStore(useShallow(state => ({
+    const { matchResults, setMatchResults, updateManualValue, uploadedFiles, assetFiles, setPurifyProduct, setRepairContext, assetLibraryPath, bumpFieldGroupsVersion, manualByProduct, setProductManualValue, setProductManualValuesBatch } = useVehicleStore(useShallow(state => ({
         matchResults: state.matchResults,
         setMatchResults: state.setMatchResults,
         updateManualValue: state.updateManualValue,
@@ -53,10 +53,12 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
         bumpFieldGroupsVersion: state.bumpFieldGroupsVersion,
         manualByProduct: state.smartFillManualByProduct,
         setProductManualValue: state.setProductManualValue,
+        setProductManualValuesBatch: state.setProductManualValuesBatch,
     })));
     
     // V3.0: 过滤状态
     const [searchText, setSearchText] = useState('');
+    const deferredSearchText = React.useDeferredValue(searchText);
     const [confidenceFilter, setConfidenceFilter] = useState<'all' | 'perfect' | 'imperfect'>('all');
     const [statusFilter, setStatusFilter] = useState<'all' | 'filled' | 'empty'>('all'); // 新增状态过滤
     // 记录哪些行处于手动输入模式
@@ -165,15 +167,18 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
         return { items };
     }, [groupMode, syncReference, productName, readProductManualValues, readProductLibrary, groupExport.fields]);
 
-    /** 行内视同：把该字段的参考值写成当前车型的修正值 */
+    /** 行内视同：一次批量写入当前车型的修正值（单次 set + 单次 persist） */
     const applySync = useCallback((fields: string[]) => {
         if (!productName || !syncDiff) return;
         const target = new Set(fields);
-        for (const item of syncDiff.items) {
-            if (target.has(item.field)) setProductManualValue(productName, item.field, item.referenceValue);
+        const batch = syncDiff.items
+            .filter(item => target.has(item.field))
+            .map(item => ({ field: item.field, value: item.referenceValue }));
+        if (batch.length > 0) {
+            setProductManualValuesBatch(productName, batch);
         }
         message.success(`已视同 ${fields.length} 个字段`);
-    }, [productName, syncDiff, setProductManualValue]);
+    }, [productName, syncDiff, setProductManualValuesBatch]);
 
     /**
      * 资产 key → 展示名。
@@ -194,11 +199,25 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
         [fieldGroup],
     );
 
-    /** 来源下拉的候选 = 当前参考车型的资产字段 */
-    const sourceFieldOptions = useMemo(
-        () => Array.from(new Set(library.map(p => p.name))).sort((a, b) => a.localeCompare(b, 'zh-CN')),
+    /** 来源下拉的候选 = 当前参考车型的资产字段（预构建 Select options，避免每行 render 重复 map 500 项） */
+    const sourceFieldSelectOptions = useMemo(
+        () => Array.from(new Set(library.map(p => p.name)))
+            .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+            .map(name => ({ value: name, label: name })),
         [library],
     );
+    const groupFieldByName = useMemo(() => {
+        const map = new Map<string, (typeof groupExport.fields)[number]>();
+        for (const f of groupExport.fields) map.set(f.field, f);
+        return map;
+    }, [groupExport]);
+    const syncDiffByField = useMemo(() => {
+        const map = new Map<string, NonNullable<typeof syncDiff>['items'][number]>();
+        if (syncDiff) {
+            for (const item of syncDiff.items) map.set(item.field, item);
+        }
+        return map;
+    }, [syncDiff]);
     /**
      * 选完来源写回字段组（sources 里只存一个候选；组合来源要去「字段与词表」配）。
      * 写回后立刻保存，避免用户在填报页改了却不生效。
@@ -225,7 +244,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
         try {
             await saveFieldGroups(assetLibraryPath, groups, getExportFormatsSync());
             bumpFieldGroupsVersion();
-            message.success(`已把「${field}」的来源固定为「${source}」`);
+            message.success(source ? `已把「${field}」的来源固定为「${source}」` : `已清除「${field}」的固定来源`);
         } catch (err) {
             console.error(err);
             message.error('保存来源失败');
@@ -245,8 +264,8 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
         let results = tableResults;
         
         // 字段搜索
-        if (searchText.trim()) {
-            const keywords = searchText
+        if (deferredSearchText.trim()) {
+            const keywords = deferredSearchText
                 .split('\n')
                 .map(k => k.trim().toLowerCase())
                 .filter(k => k.length > 0);
@@ -311,7 +330,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
         }
         
         return results;
-    }, [tableResults, searchText, confidenceFilter, statusFilter, quickFilter, enumLoaded, groupMode, requiredFilter, fieldGroup, syncFilter, syncDiff]);
+    }, [tableResults, deferredSearchText, confidenceFilter, statusFilter, quickFilter, enumLoaded, groupMode, requiredFilter, fieldGroup, syncFilter, syncDiff]);
 
     const handleCopy = () => {
         if (!filteredResults.length) {
@@ -415,8 +434,9 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
             dataIndex: 'requirementName',
             key: 'requirementName',
             width: 250,
+            ellipsis: { showTitle: false },
             render: (text: string) => (
-                <span className="inline-flex items-center gap-1.5 min-w-0">
+                <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
                     <b className="text-1 truncate" title={text}>{text}</b>
                     {groupMode && requiredSet.has(text) && (
                         <span className="text-danger flex-shrink-0" title="必填">*</span>
@@ -443,10 +463,11 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
             title: groupMode ? '取值来源' : '匹配库参数',
             key: 'matchedParam',
             width: 250,
+            ellipsis: { showTitle: false },
             render: (_: unknown, record: MatchItem) => {
                 // 字段组模式：下拉直接选资产字段，选完写回字段组的 sources（同组复用）
                 if (groupMode) {
-                    const resolved = groupExport.fields.find(f => f.field === record.requirementName);
+                    const resolved = groupFieldByName.get(record.requirementName);
                     const configured = fieldGroup?.sources?.[record.requirementName];
                     return (
                         <span className="flex items-center gap-1.5">
@@ -458,7 +479,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                                 optionFilterProp="label"
                                 value={resolved?.sources[0]}
                                 status={resolved && resolved.sources.length === 0 ? 'error' : undefined}
-                                options={sourceFieldOptions.map(name => ({ value: name, label: name }))}
+                                options={sourceFieldSelectOptions}
                                 onChange={value => handlePickSource(record.requirementName, value)}
                             />
                             {configured && (
@@ -486,8 +507,8 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                     ) : <span className="text-3">未匹配</span>;
                 }
                 return (
-                    <Tooltip title={`${record.matchedParam.group} / ${record.matchedParam.name}`}>
-                        <span className="text-1">
+                    <Tooltip title={`${record.matchedParam.group} / ${record.matchedParam.name}（${record.matchedParam.value}）`}>
+                        <span className="block truncate text-1">
                             {record.matchedParam.name}
                             <span className="text-3 ml-1">({record.matchedParam.value})</span>
                         </span>
@@ -521,12 +542,13 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                 return (
                     <div className="flex items-center gap-1.5">
                         {isManualMode ? (
-                            // 手动输入模式
+                            // 手动输入模式：key 携带 currentValue，切车型或视同采纳后立即刷新输入框内容
                             <Input
+                                key={`${record.id}:m:${currentValue}`}
                                 defaultValue={currentValue}
                                 onBlur={(e) => commitValue(record, e.target.value, true)}
                                 onKeyDown={(e) => { if (e.key === 'Enter') { commitValue(record, (e.target as HTMLInputElement).value, true); (e.target as HTMLInputElement).blur(); } }}
-                                placeholder="手动输入..."
+                                placeholder="手动输入…"
                                 style={{ flex: 1, minWidth: 0 }}
                                 className={isModified ? 'border-blue-400' : ''}
                             />
@@ -546,6 +568,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                         ) : (
                             // 无枚举时默认输入框；有自动匹配值时清空=显式空值，避免导出回退 N/A
                             <Input
+                                key={`${record.id}:a:${currentValue}`}
                                 defaultValue={currentValue}
                                 onBlur={(e) => commitValue(record, e.target.value, !!record.matchedParam)}
                                 onKeyDown={(e) => { if (e.key === 'Enter') commitValue(record, (e.target as HTMLInputElement).value, !!record.matchedParam); }}
@@ -557,7 +580,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
 
                         {/* 枚举不匹配：一行图标按钮，点击修复源数据（原先整块 RepairableValue 会把值显示第二遍） */}
                         {enumMismatch && (
-                            <Tooltip title={`“${currentValue}”不在枚举列表中，点击修复源数据`}>
+                            <Tooltip title={`「${currentValue}」不在枚举列表中，点击修复源数据`}>
                                 <Button
                                     size="small"
                                     type="text"
@@ -602,7 +625,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                     if (!syncDiff) {
                         return <span className="text-aux text-3">选择参考车型后显示</span>;
                     }
-                    const item = syncDiff.items.find(i => i.field === record.requirementName);
+                    const item = syncDiffByField.get(record.requirementName);
                     if (!item) {
                         return <span className="text-aux text-3">一致</span>;
                     }
@@ -622,7 +645,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                     );
                 },
             }] : [])
-    ], [assetSourceFile, triggerRepair, manualInputMode, enumLoaded, toggleManualMode, groupMode, groupExport.fields, fieldGroup, handlePickSource, sourceFieldOptions, requiredSet, commitValue, syncDiff, applySync]);
+    ], [assetSourceFile, triggerRepair, manualInputMode, enumLoaded, toggleManualMode, groupMode, groupFieldByName, fieldGroup, handlePickSource, sourceFieldSelectOptions, requiredSet, commitValue, syncDiff, syncDiffByField, applySync]);
 
     // 计算枚举不匹配的记录
     const enumMismatchItems = useMemo(() => {
@@ -661,7 +684,8 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
            此前是「手写 flex 标题行 + ListToolbar 只当筛选行」两套壳并存，
            正是 R7 抓到的半成品状态。 */}
         <ListToolbar
-            className="mt-3"
+            className="flex-1 min-h-0"
+            fill
             title="匹配结果"
             count={{ shown: filteredResults.length, total: tableResults.length }}
             actions={
@@ -698,7 +722,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                         menu={{
                             items: [
                                 { key: 'copy-csv', icon: <CopyOutlined />, label: '复制 CSV' },
-                                { key: 'download-csv', icon: <DownloadOutlined />, label: '下载 CSV' },
+                                { key: 'download-csv', icon: <DownloadOutlined />, label: '导出 CSV' },
                                 ...(enumMismatchItems.length > 0
                                     ? [
                                           { type: 'divider' as const },
@@ -913,10 +937,11 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                 可变高内容，估位与实际不符会让滚动条长度与定位失真。参照页（数据体检）
                 同样渲染全量行，量级相当（323 vs 437 行）。见表格行规范 §2.1/§3.2。 */}
             <DataTable
+                fill
                 dataSource={filteredResults}
                 columns={columns}
                 rowKey="id"
-                scrollY={600}
+                resetPageKey={`${confidenceFilter}|${statusFilter}|${quickFilter}|${syncFilter}|${requiredFilter}|${deferredSearchText}`}
             />
         </ListToolbar>
 

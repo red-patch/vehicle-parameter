@@ -42,10 +42,15 @@ tiny_http = "0.12"
 base64 = "0.22"
 getrandom = "0.2"
 percent-encoding = "2"
+flate2 = "1"
 # 自建中继（alma-relay 协议）：桌面出站 WSS，手机经中继访问 127.0.0.1 服务。
 # 中继只转发请求，不新增写路径；本机服务仍只绑回环（ADR-0004）。
 tokio = { version = "1", features = ["rt", "time", "sync", "net", "macros"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "0.26"
+rustls-pki-types = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 futures-util = "0.3"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }

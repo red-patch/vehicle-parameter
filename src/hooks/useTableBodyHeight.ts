@@ -27,8 +27,12 @@ const MIN_BODY_HEIGHT = 160;
 /** 分页条与表体之间的间距（antd `.ant-pagination` 的上下 margin 合计） */
 const PAGINATION_GAP = 16;
 
-export function useTableBodyHeight(ref: RefObject<HTMLElement | null>): number | undefined {
-    const active = useModuleActive();
+export function useTableBodyHeight(
+    ref: RefObject<HTMLElement | null>,
+    enabled = true,
+): number | undefined {
+    const moduleActive = useModuleActive();
+    const active = enabled && moduleActive;
     const [height, setHeight] = useState<number | undefined>(undefined);
 
     const measure = useCallback(() => {

@@ -2,11 +2,11 @@ import React from 'react';
 import { Tag, Tooltip, Checkbox } from 'antd';
 import {
     PlusOutlined, CheckOutlined, StarOutlined,
-    WarningOutlined, HistoryOutlined, StopOutlined, CloseCircleOutlined,
+    StopOutlined, CloseCircleOutlined,
     ExclamationCircleOutlined,
 } from '@ant-design/icons';
 import type { AssetFileInfo } from '../../../utils/assetManager';
-import { getAssetDisplayName, validateAssetName } from '../../../utils/assetNaming';
+import { getAssetDisplayName } from '../../../utils/assetNaming';
 import { KEY_VEHICLE_TAG } from '../../../utils/assetGovernance';
 
 /**
@@ -32,6 +32,8 @@ export interface AssetCardProps {
     onFocus: () => void;
     onToggleActive: () => void;
     onOpenInspector?: () => void;
+    /** 点击版本角标直达检查器「版本历史」页签 */
+    onOpenHistory?: () => void;
     onContextMenu?: (e: React.MouseEvent) => void;
     batchMode?: boolean;
     batchChecked?: boolean;
@@ -41,16 +43,23 @@ export interface AssetCardProps {
 }
 
 const MAX_VISIBLE_TAGS = 3;
+/** 复用日期格式化器，避免 500 张卡片每次渲染重复构造 Intl.DateTimeFormat */
+const DATE_FORMATTER = new Intl.DateTimeFormat('zh-CN');
+
+const formatShortDate = (iso: string): string => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : DATE_FORMATTER.format(d);
+};
 
 /** 完成率按档着色（口径同 AssetStatsBadge.fillRateTone） */
 const fillRateTone = (rate: number) =>
     rate >= 95 ? 'text-success-text' : rate >= 60 ? 'text-warning-text' : 'text-danger-text';
 
-const AssetCard: React.FC<AssetCardProps> = ({
+const AssetCard: React.FC<AssetCardProps> = React.memo(({
     info,
     tags,
     metaStatus,
-    isLatest,
+    isLatest: _isLatest,
     isActive,
     isFocused,
     displayName: displayNameProp,
@@ -59,6 +68,7 @@ const AssetCard: React.FC<AssetCardProps> = ({
     onFocus,
     onToggleActive,
     onOpenInspector,
+    onOpenHistory,
     onContextMenu,
     batchMode,
     batchChecked,
@@ -66,8 +76,8 @@ const AssetCard: React.FC<AssetCardProps> = ({
     layout = 'card',
 }) => {
     const displayName = displayNameProp ?? getAssetDisplayName(info.fileName, info.productName);
-    const namingValidation = validateAssetName(info.fileName, info.announceNos || []);
     const isKeyVehicle = tags.includes(KEY_VEHICLE_TAG);
+    const revisionCount = info.revisionCount ?? 1;
 
     const emptyParams = info.totalParams - info.filledParams;
     const fillRate = info.totalParams > 0
@@ -83,48 +93,48 @@ const AssetCard: React.FC<AssetCardProps> = ({
     const activateButton = (
         <Tooltip title={isActive ? '移出工作集' : '激活进工作集'}>
             <button
+                type="button"
                 className={`
-                    w-6 h-6 rounded-md border flex items-center justify-center flex-shrink-0
-                    transition-colors duration-150
+                    vp-pressable w-6 h-6 rounded-md border flex items-center justify-center flex-shrink-0
                     ${isActive
                         ? 'bg-brand-fill border-brand-fill text-white hover:opacity-90'
                         : 'surface-container border-line-strong text-3 hover:border-brand hover:text-brand'
                     }
                 `}
-                style={{ transitionTimingFunction: 'var(--ease-ui)' }}
                 onClick={e => { e.stopPropagation(); onToggleActive(); }}
             >
-                {isActive ? <CheckOutlined className="text-[11px]" /> : <PlusOutlined className="text-[11px]" />}
+                <span key={isActive ? 'on' : 'off'} className="vp-icon-pop inline-flex items-center justify-center">
+                    {isActive ? <CheckOutlined className="text-[11px]" /> : <PlusOutlined className="text-[11px]" />}
+                </span>
             </button>
         </Tooltip>
     );
 
-    // 共用：状态点 + 信号图标
+    // 共用：信号图标（资产治理 2.0：移除最新版圆点、历史标与命名噪音，新增轻量版本角标）
     const signals = (
         <>
-            {isLatest && (
-                <Tooltip title="最新版">
-                    <span className="w-1.5 h-1.5 rounded-full bg-brand flex-shrink-0" />
-                </Tooltip>
-            )}
             {isKeyVehicle && (
                 <Tooltip title="关键车型">
                     <StarOutlined className="text-[12px] text-warning flex-shrink-0" />
                 </Tooltip>
             )}
-            {!namingValidation.valid && (
-                <Tooltip title={namingValidation.errors.join('；')}>
-                    <WarningOutlined className="text-[12px] text-warning-text flex-shrink-0 cursor-help" />
+            {revisionCount > 1 && (
+                <Tooltip title={`累计 ${revisionCount} 个版本，点击查看历史与对比`}>
+                    <button
+                        type="button"
+                        className="px-1.5 py-0 rounded text-[11px] leading-[16px] surface-inset border border-default text-3 hover:text-brand hover:border-brand tabular-nums flex-shrink-0"
+                        onClick={e => {
+                            e.stopPropagation();
+                            (onOpenHistory ?? onOpenInspector)?.();
+                        }}
+                    >
+                        v{revisionCount}
+                    </button>
                 </Tooltip>
             )}
             {info.approvalStatus === '驳回' && (
                 <Tooltip title="准入审批驳回">
                     <CloseCircleOutlined className="text-[12px] text-danger-text flex-shrink-0" />
-                </Tooltip>
-            )}
-            {metaStatus === 'superseded' && (
-                <Tooltip title="历史版本">
-                    <HistoryOutlined className="text-[12px] text-3 flex-shrink-0" />
                 </Tooltip>
             )}
             {metaStatus === 'deprecated' && (
@@ -145,18 +155,22 @@ const AssetCard: React.FC<AssetCardProps> = ({
                 data-asset-file={fileName}
                 className={`
                     @container relative rounded-lg border pl-3 pr-2 py-1.5 cursor-pointer
-                    transition-colors duration-150 overflow-hidden flex items-center gap-3
+                    transition-[border-color,background-color] duration-[120ms] ease-[var(--ease-ui)] overflow-hidden flex items-center gap-3
                     ${isFocused
                         ? 'surface-inset border-brand'
                         : 'surface-container border-default hover:border-line-strong'
                     }
                 `}
-                style={{ transitionTimingFunction: 'var(--ease-ui)' }}
                 onClick={onFocus}
                 onDoubleClick={onOpenInspector}
                 onContextMenu={onContextMenu}
             >
-                {isFocused && <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-brand" />}
+                <div
+                    aria-hidden
+                    className={`absolute left-0 top-0 bottom-0 w-[3px] bg-brand origin-center transition-[transform,opacity] duration-[120ms] ease-[var(--ease-ui)] ${
+                        isFocused ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
+                    }`}
+                />
 
                 {/* 名称（按容器比例自适应：45cqw，clamp 240~860px；超长才 truncate） */}
                 <div
@@ -217,21 +231,23 @@ const AssetCard: React.FC<AssetCardProps> = ({
             data-asset-file={fileName}
             className={`
                 @container relative rounded-lg border px-3 py-2.5 cursor-pointer h-full
-                transition-colors duration-150 overflow-hidden
+                transition-[border-color,background-color] duration-[120ms] ease-[var(--ease-ui)] overflow-hidden
                 ${isFocused
                     ? 'surface-inset border-brand'
                     : 'surface-container border-default hover:border-line-strong'
                 }
             `}
-            style={{ transitionTimingFunction: 'var(--ease-ui)' }}
             onClick={onFocus}
             onDoubleClick={onOpenInspector}
             onContextMenu={onContextMenu}
         >
-            {/* 左侧 3px 选中条（信号：线，不填充） */}
-            {isFocused && (
-                <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-brand" />
-            )}
+            {/* 左侧 3px 选中条（信号：线，不填充；从中心纵展） */}
+            <div
+                aria-hidden
+                className={`absolute left-0 top-0 bottom-0 w-[3px] bg-brand origin-center transition-[transform,opacity] duration-[120ms] ease-[var(--ease-ui)] ${
+                    isFocused ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
+                }`}
+            />
 
             {/* 第一行：状态点 + 名称 + 信号图标 + 激活按钮 */}
             <div className="flex items-center gap-2">
@@ -244,13 +260,6 @@ const AssetCard: React.FC<AssetCardProps> = ({
                     </span>
                 )}
 
-                {/* 状态点：最新版 = 品牌色圆点（v4.1 信号纪律：点，不是块） */}
-                {isLatest && (
-                    <Tooltip title="最新版">
-                        <span className="w-1.5 h-1.5 rounded-full bg-brand flex-shrink-0" />
-                    </Tooltip>
-                )}
-
                 <div
                     className={`flex-1 min-w-0 truncate text-title ${isFocused ? 'font-semibold' : 'font-medium'} text-1`}
                     title={displayName}
@@ -258,53 +267,11 @@ const AssetCard: React.FC<AssetCardProps> = ({
                     {displayName}
                 </div>
 
-                {/* 信号图标（关键/命名问题/驳回/历史/废弃） */}
-                {isKeyVehicle && (
-                    <Tooltip title="关键车型">
-                        <StarOutlined className="text-[12px] text-warning flex-shrink-0" />
-                    </Tooltip>
-                )}
-                {!namingValidation.valid && (
-                    <Tooltip title={namingValidation.errors.join('；')}>
-                        <WarningOutlined className="text-[12px] text-warning-text flex-shrink-0 cursor-help" />
-                    </Tooltip>
-                )}
-                {info.approvalStatus === '驳回' && (
-                    <Tooltip title="准入审批驳回">
-                        <CloseCircleOutlined className="text-[12px] text-danger-text flex-shrink-0" />
-                    </Tooltip>
-                )}
-                {metaStatus === 'superseded' && (
-                    <Tooltip title="历史版本">
-                        <HistoryOutlined className="text-[12px] text-3 flex-shrink-0" />
-                    </Tooltip>
-                )}
-                {metaStatus === 'deprecated' && (
-                    <Tooltip title="已废弃">
-                        <StopOutlined className="text-[12px] text-3 flex-shrink-0" />
-                    </Tooltip>
-                )}
+                {/* 信号图标（关键 / 版本角标 / 驳回 / 废弃） */}
+                {signals}
 
                 {/* 激活按钮 */}
-                <Tooltip title={isActive ? '移出工作集' : '激活进工作集'}>
-                    <button
-                        className={`
-                            w-6 h-6 rounded-md border flex items-center justify-center flex-shrink-0
-                            transition-colors duration-150
-                            ${isActive
-                                ? 'bg-brand-fill border-brand-fill text-white hover:opacity-90'
-                                : 'surface-container border-line-strong text-3 hover:border-brand hover:text-brand'
-                            }
-                        `}
-                        style={{ transitionTimingFunction: 'var(--ease-ui)' }}
-                        onClick={e => {
-                            e.stopPropagation();
-                            onToggleActive();
-                        }}
-                    >
-                        {isActive ? <CheckOutlined className="text-[11px]" /> : <PlusOutlined className="text-[11px]" />}
-                    </button>
-                </Tooltip>
+                {activateButton}
             </div>
 
             {/* 第二行：指标带（参数总数/完成率/空值）+ 缺必填 chip（行动信号） */}
@@ -347,13 +314,13 @@ const AssetCard: React.FC<AssetCardProps> = ({
                     )}
                     {info.updatedAt && (
                         <span className="ml-auto tabular-nums text-caption text-4">
-                            {new Date(info.updatedAt).toLocaleDateString('zh-CN')}
+                            {formatShortDate(info.updatedAt)}
                         </span>
                     )}
                 </div>
             )}
         </div>
     );
-};
+});
 
 export default AssetCard;

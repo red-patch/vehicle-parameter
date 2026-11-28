@@ -102,12 +102,10 @@ const MIGRATED_LIST_PAGES: string[] = [
  * - SmartFiller/MatchResultTable.tsx → ListToolbar + FacetChips + SearchInput
  */
 const LEGACY_EXEMPT: Record<string, number> = {
-    'AssetLibrary/AssetListDrawer.tsx': 1,
     'ParameterWorkbench/AssetPool/AssetSidebar.tsx': 1,
     // 剩 1 处：AutoComplete 的内层 Input（带 options 下拉的组合框，非搜索框；
     // SearchInput 不支持 options）。这是文本级护栏的固有边界，见 R2 注释。
     'SmartFiller/ConfigManagerView.tsx': 1,
-    'SmartFiller/CoreFieldRuleComposer.tsx': 1,
 };
 
 /** glob 键是相对本文件的路径，归一为 `src/components/` 之后的相对路径 */
@@ -301,12 +299,8 @@ const LIST_LEGACY_EXEMPT: Record<string, Partial<Record<(typeof LIST_RULES)[numb
     'ParameterWorkbench/AssetGroupedView.tsx': { R14: 4 },
     'ParameterWorkbench/AssetPool/AssetCartCard.tsx': { R14: 2 },
     'ParameterWorkbench/AssetPool/AssetCard.tsx': { R14: 2 },
-    'ParameterWorkbench/AssetPool/AssetSidebar.tsx': { R14: 1 },
     'ParameterWorkbench/AssetPool/AssetFilterBar.tsx': { R14: 1 },
     'ParameterWorkbench/AssetBatchTagBar.tsx': { R14: 1, R13: 1 },
-    'VehicleDesigner/VehicleDesigner.tsx': { R14: 1 },
-    'VehicleDesigner/TopBar.tsx': { R14: 1 },
-    'VehicleDesigner/ParameterPanel/LinkedPair.tsx': { R14: 1 },
 };
 
 describe('列表区统一设计语言护栏（R11–R15）', () => {
@@ -358,5 +352,59 @@ describe('列表区统一设计语言护栏（R11–R15）', () => {
             }
         }
         expect([...new Set(missing)], `引用了未定义的 CSS 变量：\n${[...new Set(missing)].join('\n')}`).toEqual([]);
+    });
+});
+
+describe('文案与框架卫生护栏（R17–R20）', () => {
+    it('面向用户的文案不得泄露内部实现或残留错字/死入口（R17–R20）', () => {
+        const COPY_RULES = [
+            {
+                id: 'R17',
+                re: /_regulations\.json|_archive\/|WKWebView|旁路文件|热重载|详见控制台|显示废弃|拖拽我看|已闪电极速/g,
+                fix: '面向用户的文案不得暴露内部文件名/存储机制或残留死入口（AGENTS.md 文案约定）',
+            },
+            {
+                id: 'R18',
+                re: /下载\s*CSV|复制CSV|导出CSV/g,
+                fix: '使用「导出 CSV」「复制 CSV」（<动作> <格式> 两段式规范）',
+            },
+            {
+                id: 'R19',
+                re: /\bdestroyOnClose\b/g,
+                fix: 'Antd v6 已废弃 destroyOnClose，请改用 destroyOnHidden',
+            },
+            {
+                id: 'R20',
+                // 排除浏览器书签脚本字符串（在外部网站运行的 javascript: 代码）
+                re: /\balert\s*\(/g,
+                exemptFile: 'AnnouncementQuery/AnnouncementQuery.tsx',
+                fix: '应用内提示统一使用 Antd message / Modal，禁止原生 alert()',
+            },
+            {
+                id: 'R21',
+                re: /\b(?:bg|text|border|ring)-primary-(?:50|100|200|300|400|500|600|700|800|900)\b/g,
+                fix: '历史默认蓝 primary-* 已退役，请改用曜蓝语义 token（brand / bg-brand-fill / bg-brand-weak）',
+            },
+            {
+                id: 'R22',
+                re: /\bz-\[(?:999\d*|[2-9]\d{3,})\]|zIndex:\s*(?:999\d*|[2-9]\d{3,})\b/g,
+                fix: '禁止野生超高 z-index 魔法数，请使用 index.css 定义的 --z-* 层级 token',
+            },
+        ];
+
+        const offenders: string[] = [];
+        for (const [key, src] of Object.entries(SOURCES)) {
+            const rel = relKey(key);
+            if (rel.startsWith('__tests__/') || rel.includes('/__tests__/')) continue;
+            const code = stripComments(src);
+            for (const rule of COPY_RULES) {
+                if ('exemptFile' in rule && rule.exemptFile === rel) continue;
+                const matches = code.match(rule.re);
+                if (matches && matches.length > 0) {
+                    offenders.push(`${rel} → ${rule.id}（命中：${[...new Set(matches)].join(' / ')}）→ ${rule.fix}`);
+                }
+            }
+        }
+        expect(offenders, `出现文案或框架卫生违例：\n${offenders.join('\n')}`).toEqual([]);
     });
 });

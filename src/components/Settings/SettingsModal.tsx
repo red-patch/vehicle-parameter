@@ -1,5 +1,8 @@
 import React from 'react';
 import { Modal } from 'antd';
+import { CloseOutlined } from '@ant-design/icons';
+import { version } from '../../../package.json';
+import { APP_NAME } from '../../constants/app';
 import { useSettingsStore } from '../../store/settingsStore';
 import { SETTINGS_SECTIONS } from './sections';
 import { useSettingsHotkey } from './useSettingsHotkey';
@@ -10,10 +13,10 @@ import ShortcutsSection from './sections/ShortcutsSection';
 import DataSection from './sections/DataSection';
 
 /**
- * 设置面板（设计文档 §2 Q2：居中 Modal，左分类 + 右内容）。
+ * 设置面板（设计文档 §2 Q2：居中贴边双栏 Modal，左导航 + 右内容）。
  *
  * 开合由 `settingsStore.isOpen` 单点驱动；三个入口（⌘, / macOS 菜单事件 /
- * header 齿轮按钮）都只调 `store.open()`。快捷键监听也挂在这里，因为面板常驻
+ * 侧栏底部齿轮按钮）都只调 `store.open()`。快捷键监听也挂在这里，因为面板常驻
  * 挂载（`MainLayout` 中），生命周期比任何单个入口长。
  */
 const SettingsModal: React.FC = () => {
@@ -23,6 +26,11 @@ const SettingsModal: React.FC = () => {
     const setActiveSection = useSettingsStore(s => s.setActiveSection);
 
     useSettingsHotkey();
+
+    const activeMeta = React.useMemo(
+        () => SETTINGS_SECTIONS.find(s => s.key === activeSection) ?? SETTINGS_SECTIONS[0],
+        [activeSection],
+    );
 
     const content = React.useMemo(() => {
         switch (activeSection) {
@@ -37,43 +45,89 @@ const SettingsModal: React.FC = () => {
 
     return (
         <Modal
-            title="设置"
+            title={null}
             open={isOpen}
             onCancel={close}
             footer={null}
-            width={680}
+            closable={false}
+            centered
+            width={760}
             destroyOnHidden
-            styles={{ body: { padding: 0 } }}
+            rootClassName="vp-flush-modal"
+            styles={{ container: { padding: 0, overflow: 'hidden' }, body: { padding: 0 } }}
         >
-            <div className="flex min-h-[380px]">
-                <nav
-                    role="tablist"
-                    aria-label="设置分类"
-                    className="w-40 shrink-0 border-r border-default py-2"
-                >
-                    {SETTINGS_SECTIONS.map(section => {
-                        const active = section.key === activeSection;
-                        return (
-                            <button
-                                key={section.key}
-                                type="button"
-                                role="tab"
-                                aria-selected={active}
-                                onClick={() => setActiveSection(section.key)}
-                                className={`w-full flex items-center gap-2 px-4 py-2 text-left text-body transition-colors border-l-2 ${
-                                    active
-                                        ? 'text-1 font-medium surface-inset border-l-[var(--brand)]'
-                                        : 'text-2 border-l-transparent hover:text-1'
-                                }`}
-                            >
-                                <span className="text-3">{section.icon}</span>
-                                {section.label}
-                            </button>
-                        );
-                    })}
-                </nav>
-                <div className="flex-1 min-w-0 overflow-y-auto px-5 py-4 max-h-[70vh]">
-                    {content}
+            <div className="flex h-[560px] max-h-[82vh] surface-container">
+                {/* 左侧导航栏（贴边贯通，采用第二中性层 surface-sidebar） */}
+                <aside className="w-[192px] shrink-0 border-r border-default surface-sidebar flex flex-col justify-between">
+                    <div className="p-2.5 flex flex-col gap-1">
+                        <div className="px-2.5 pt-2 pb-2 text-title font-semibold text-1">
+                            设置
+                        </div>
+                        <nav
+                            role="tablist"
+                            aria-label="设置分类"
+                            className="flex flex-col gap-0.5"
+                        >
+                            {SETTINGS_SECTIONS.map(section => {
+                                const active = section.key === activeSection;
+                                return (
+                                    <button
+                                        key={section.key}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={active}
+                                        onClick={() => setActiveSection(section.key)}
+                                        className={`vp-pressable w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-left text-body ${
+                                            active
+                                                ? 'text-1 font-medium bg-brand-weak'
+                                                : 'text-2 hover:text-1 hover:bg-surface-hover'
+                                        }`}
+                                    >
+                                        <span className={`text-[14px] shrink-0 ${active ? 'text-brand' : 'text-3'}`}>
+                                            {section.icon}
+                                        </span>
+                                        <span className="truncate">{section.label}</span>
+                                    </button>
+                                );
+                            })}
+                        </nav>
+                    </div>
+
+                    <div className="px-4 py-3 border-t border-default text-caption text-3 flex flex-col gap-0.5">
+                        <div className="truncate font-medium text-2" title={APP_NAME}>{APP_NAME}</div>
+                        <div className="flex items-center justify-between gap-2 tabular-nums">
+                            <span className="font-mono">v{version}</span>
+                            <span>© {new Date().getFullYear()} 计皓琛</span>
+                        </div>
+                    </div>
+                </aside>
+
+                {/* 右侧内容区：固定页头 + 独立滚动内容 */}
+                <div className="flex-1 min-w-0 flex flex-col surface-container">
+                    <header className="h-[52px] shrink-0 px-6 border-b border-default flex items-center justify-between gap-3">
+                        <div key={activeSection} className="min-w-0 flex items-baseline gap-2.5 vp-fade-in">
+                            <h2 className="m-0 text-title font-semibold text-1 shrink-0">
+                                {activeMeta.label}
+                            </h2>
+                            <span className="text-aux text-3 truncate">
+                                {activeMeta.subtitle}
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={close}
+                            aria-label="关闭设置"
+                            className="vp-pressable w-7 h-7 rounded-md shrink-0 inline-flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover"
+                        >
+                            <CloseOutlined className="text-[12px]" />
+                        </button>
+                    </header>
+
+                    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+                        <div key={activeSection} className="vp-section-enter">
+                            {content}
+                        </div>
+                    </div>
                 </div>
             </div>
         </Modal>

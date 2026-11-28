@@ -100,6 +100,31 @@ describe('resolveAssetFacets 优先级', () => {
         });
         expect(o.announceNos).toEqual(['CCC333']);
     });
+
+    it('车型族群升格为资产级：人工覆盖 > 参数派生 > 历史组级兜底 > 标签兜底', () => {
+        const legacyGroupValues: FacetValues = {
+            groupLevel: { V6E: { vehicleFamily: '中面' } },
+            assetLevel: {},
+        };
+        // 仅历史组级兜底
+        expect(resolveAssetFacets({ ...base, values: legacyGroupValues }).vehicleFamily).toBe('中面');
+        // 参数派生胜过历史组级兜底
+        expect(resolveAssetFacets({
+            ...base,
+            values: legacyGroupValues,
+            info: { ...base.info, vehicleFamilyRaw: ' 大面 ' },
+        }).vehicleFamily).toBe('大面');
+        // 资产级人工修正胜过参数派生与历史组级
+        const withAssetOverride: FacetValues = {
+            groupLevel: { V6E: { vehicleFamily: '中面' } },
+            assetLevel: { 'a.json': { vehicleFamily: '轻卡' } },
+        };
+        expect(resolveAssetFacets({
+            ...base,
+            values: withAssetOverride,
+            info: { ...base.info, vehicleFamilyRaw: '大面' },
+        }).vehicleFamily).toBe('轻卡');
+    });
 });
 
 describe('addVocabValue（就地收词）', () => {

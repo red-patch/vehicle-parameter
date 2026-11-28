@@ -55,6 +55,7 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
     { id: 'global.escape', scope: 'global', combo: 'escape', description: '关闭最顶层的弹窗 / 抽屉' },
     { id: 'global.settings', scope: 'global', combo: 'mod+,', description: '打开设置面板' },
     { id: 'global.global-search', scope: 'global', combo: 'mod+k', description: '打开全局搜索面板' },
+    { id: 'global.toggle-sidebar', scope: 'global', combo: 'mod+\\', description: '折叠 / 展开左侧导航栏' },
 
     // ── 车型资产池（useAssetPoolHotkeys，仅资产面板可见时生效） ──
     { id: 'pool.save-view', scope: 'assetPool', combo: 'mod+shift+s', description: '保存当前视图' },
@@ -87,8 +88,9 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 
     // ── 整车设计（VehicleDesigner，仅设计器可见时生效） ──
     { id: 'designer.side', scope: 'vehicleDesigner', combo: '1', description: '切换到侧视图' },
-    { id: 'designer.front', scope: 'vehicleDesigner', combo: '2', description: '切换到前视图' },
-    { id: 'designer.3d', scope: 'vehicleDesigner', combo: '3', description: '切换到 3D 视图' },
+    { id: 'designer.top', scope: 'vehicleDesigner', combo: '2', description: '切换到俯视图' },
+    { id: 'designer.front', scope: 'vehicleDesigner', combo: '3', description: '切换到前视图' },
+    { id: 'designer.3d', scope: 'vehicleDesigner', combo: '4', description: '切换到 3D 视图' },
     { id: 'designer.undo', scope: 'vehicleDesigner', combo: 'mod+z', description: '撤销' },
     { id: 'designer.redo', scope: 'vehicleDesigner', combo: 'mod+shift+z', description: '重做' },
 
@@ -97,8 +99,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
         id: 'system.save-view',
         scope: 'system',
         combo: 'mod+s',
-        description: '保存当前视图（原生菜单通道）',
-        note: '占住系统保留键，避免 WKWebView 弹「保存页面」；转发给前端',
+        description: '保存当前视图',
+        note: '仅在车型资产页生效，通过系统菜单触发',
     },
 ];
 

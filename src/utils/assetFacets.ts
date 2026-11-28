@@ -33,6 +33,7 @@ export interface GroupFacetValue {
 
 export interface AssetFacetOverride {
     manufacturer?: string;
+    vehicleFamily?: string;
     batteryBrand?: string;
     capacityKwh?: number;
     admissionLevel?: string;
@@ -237,6 +238,7 @@ export interface ResolveFacetsInput {
     /** 扫描派生（公告号已有；P3 起含厂商/电池品牌/电量/等级，未派生时为 null） */
     info: Pick<AssetFileInfo, 'announceNos' | 'vehicleModel'> & {
         manufacturerRaw?: string | null;
+        vehicleFamilyRaw?: string | null;
         batteryBrandRaw?: string | null;
         capacityRaw?: string | null;
         admissionLevelRaw?: string | null;
@@ -293,13 +295,20 @@ export const resolveAssetFacets = (input: ResolveFacetsInput): ResolvedFacets =>
     const derivedBrand = resolveByAlias(vocab.batteryBrand, info.batteryBrandRaw);
     const derivedLevel = normalizeAdmissionLevel(info.admissionLevelRaw);
     const derivedCapacity = normalizeCapacity(info.capacityRaw);
+    const derivedFamilyRaw = (info.vehicleFamilyRaw ?? '').trim();
+    const derivedFamily = derivedFamilyRaw
+        ? (vocab.vehicleFamily.find(f => norm(f) === norm(derivedFamilyRaw)) ?? derivedFamilyRaw)
+        : null;
 
     return {
         manufacturer: override.manufacturer
             ?? derivedManufacturer
             ?? groupValue.manufacturer
             ?? tagFallback(tags, vocab.manufacturer),
-        vehicleFamily: groupValue.vehicleFamily ?? tagFallback(tags, vocab.vehicleFamily),
+        vehicleFamily: override.vehicleFamily
+            ?? derivedFamily
+            ?? groupValue.vehicleFamily
+            ?? tagFallback(tags, vocab.vehicleFamily),
         batteryBrand: override.batteryBrand ?? derivedBrand ?? tagFallback(tags, vocab.batteryBrand),
         capacityKwh: override.capacityKwh ?? derivedCapacity,
         admissionLevel: override.admissionLevel ?? derivedLevel

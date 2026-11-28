@@ -1,0 +1,18 @@
+{
+  "name": "整车产品工作台 VPW · 手机查看",
+  "short_name": "VPW 车型",
+  "description": "只读查阅本地整车参数资产与多车横向对比",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7f9",
+  "theme_color": "#2f54eb",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

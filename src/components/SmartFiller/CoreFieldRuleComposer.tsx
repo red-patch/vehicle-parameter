@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react'
-import { Button, Empty, Input, Tag, Typography } from 'antd'
-import { DeleteOutlined, ImportOutlined, SearchOutlined } from '@ant-design/icons'
+import { Button, Empty, Input, Popconfirm, Tag, Typography } from 'antd'
+import { DeleteOutlined, ImportOutlined } from '@ant-design/icons'
 import { buildFieldSearchResults, parseFieldBatchInput } from './coreFieldRules'
+import SearchInput from '../common/SearchInput'
 
 const { Text } = Typography
 const { TextArea } = Input
@@ -77,12 +78,11 @@ const CoreFieldRuleComposer: React.FC<CoreFieldRuleComposerProps> = ({
           <Text type="secondary">{description}</Text>
         </div>
 
-        <Input
+        <SearchInput
           value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
+          onChange={setKeyword}
           placeholder="搜索字段并加入规则"
-          prefix={<SearchOutlined className="text-3" />}
-          allowClear
+          width="fluid"
         />
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -158,7 +158,15 @@ const CoreFieldRuleComposer: React.FC<CoreFieldRuleComposerProps> = ({
             <div className="mt-4 flex flex-wrap gap-2">
               <Button size="small" aria-label="去重" onClick={dedupeFields}>去重</Button>
               <Button size="small" aria-label="排序" onClick={sortFields}>排序</Button>
-              <Button size="small" danger aria-label="清空" icon={<DeleteOutlined />} onClick={clearFields}>清空</Button>
+              <Popconfirm
+                title={`确认清空已选的 ${selectedFields.length} 个字段？`}
+                onConfirm={clearFields}
+                okText="确认"
+                cancelText="取消"
+                disabled={selectedFields.length === 0}
+              >
+                <Button size="small" danger disabled={selectedFields.length === 0} aria-label="清空" icon={<DeleteOutlined />}>清空</Button>
+              </Popconfirm>
               <Button size="small" aria-label="批量导入" icon={<ImportOutlined />} onClick={() => setBatchOpen((prev) => !prev)}>批量导入</Button>
             </div>
 

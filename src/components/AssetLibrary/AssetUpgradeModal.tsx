@@ -5,7 +5,8 @@ import { CheckCircleOutlined, CloudUploadOutlined, ExclamationCircleOutlined, Hi
 import { useShallow } from 'zustand/react/shallow';
 import type { AssetUpgradeCategory, AssetUpgradeItem, SheetData, SheetParseConfig, SheetPreview, UpgradeDecision } from '../../types';
 import { useVehicleStore } from '../../store/vehicleStore';
-import { loadAssetFile, saveAssetFile, setAssetFileTags, type AssetFileInfo } from '../../utils/assetManager';
+import { loadAssetFile, setAssetFileTags, type AssetFileInfo } from '../../utils/assetManager';
+import { commitSingleAsset } from '../../utils/assetCommit';
 import { applyAssetUpgradeDraft, buildAssetUpgradeDraft, buildAssetUpgradePreview } from '../../utils/assetUpgrade';
 import { parseExcelAsync } from '../../utils/excelParserAsync';
 import { openWorkbookAsync, parseHandleAsync, releaseWorkbookHandle } from '../../utils/excelParserAsync';
@@ -15,6 +16,7 @@ import type { ReportFormat } from '../../utils/reportExport';
 import SaveAssetModal from './SaveAssetModal';
 import ExcelPreviewDialog from '../ParameterWorkbench/ExcelPreviewDialog';
 import { compactPagination } from '../common/tablePresets';
+import StatusDot from '../common/StatusDot';
 
 const { Text } = Typography;
 
@@ -305,17 +307,37 @@ const AssetUpgradeModal: React.FC<AssetUpgradeModalProps> = ({
         }
 
         const mergedParameters = applyAssetUpgradeDraft(assetUpgradeDraft);
-        await saveAssetFile(assetLibraryPath, fileName, assetUpgradeDraft.assetProductName, mergedParameters);
-        await setAssetFileTags(
-            assetLibraryPath,
-            fileName.endsWith('.json') ? fileName : `${fileName}.json`,
-            getMergedTags(assetTags)
+        const normalizedTarget = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
+        const isInPlaceUpdate = normalizedTarget.toLowerCase() === assetInfo.fileName.toLowerCase();
+        const commitRes = await commitSingleAsset(assetLibraryPath, isInPlaceUpdate
+            ? {
+                action: 'update',
+                liveFileName: assetInfo.fileName,
+                productName: assetUpgradeDraft.assetProductName,
+                parameters: mergedParameters,
+                source: 'upgrade-import',
+                sourceFile: assetUpgradeDraft.importedFileName,
+                note: `单车升级导入（${assetUpgradeDraft.importedFileName}）`,
+            }
+            : {
+                action: 'create',
+                baseName: fileName.replace(/\.json$/iu, ''),
+                productName: assetUpgradeDraft.assetProductName,
+                parameters: mergedParameters,
+                source: 'upgrade-import',
+                sourceFile: assetUpgradeDraft.importedFileName,
+                note: `从 ${assetInfo.fileName} 升级检出为独立活体`,
+            },
         );
+        if (!commitRes.ok) {
+            throw new Error(commitRes.error || '提交升级资产失败');
+        }
+        const savedFileName = commitRes.fileName;
+        if (!isInPlaceUpdate) {
+            await setAssetFileTags(assetLibraryPath, savedFileName, getMergedTags(assetTags));
+        }
 
-        const latest = await loadAssetFile(
-            assetLibraryPath,
-            fileName.endsWith('.json') ? fileName : `${fileName}.json`
-        );
+        const latest = await loadAssetFile(assetLibraryPath, savedFileName);
         if (latest) {
             const store = useVehicleStore.getState();
             if (store.activeAssets.includes(latest.fileName)) {
@@ -327,9 +349,9 @@ const AssetUpgradeModal: React.FC<AssetUpgradeModalProps> = ({
         }
 
         message.success(
-            fileName.replace(/\.json$/iu, '') === assetInfo.fileName.replace(/\.json$/iu, '')
-                ? '资产升级已覆盖保存'
-                : '资产升级已另存为新版本'
+            isInPlaceUpdate
+                ? '资产升级已合并更新活体（旧版已自动存入版本历史）'
+                : `资产升级已检出为独立活体：${savedFileName}`
         );
         await onSaved();
         handleClose();
@@ -613,18 +635,26 @@ const AssetUpgradeModal: React.FC<AssetUpgradeModalProps> = ({
                                     </div>
 
                                     {preview && (
-                                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-4">
+                                        <div className="rounded-lg border border-[var(--brand-border)] bg-brand-weak p-4 space-y-4">
                                             <div className="flex items-center justify-between gap-3 flex-wrap">
                                                 <div>
-                                                    <div className="font-semibold text-1">最终覆盖预览</div>
-                                                    <div className="text-sm text-3 mt-1">
+                                                    <div className="text-title font-semibold text-1">最终覆盖预览</div>
+                                                    <div className="text-aux text-3 mt-0.5">
                                                         先看摘要，再按需展开明细。这里展示的是当前决策下最终会形成的结果。
                                                     </div>
                                                 </div>
                                                 {preview.summary.pendingCount > 0 ? (
-                                                    <Tag color="warning">仍有 {preview.summary.pendingCount} 项未决策</Tag>
+                                                    <StatusDot tone="warning">
+                                                        <span className="text-aux text-warning-text font-medium">
+                                                            仍有 {preview.summary.pendingCount} 项未决策
+                                                        </span>
+                                                    </StatusDot>
                                                 ) : (
-                                                    <Tag color="success">已形成可保存的最终结果</Tag>
+                                                    <StatusDot tone="success">
+                                                        <span className="text-aux text-success-text font-medium">
+                                                            已形成可保存的最终结果
+                                                        </span>
+                                                    </StatusDot>
                                                 )}
                                             </div>
 

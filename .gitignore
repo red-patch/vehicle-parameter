@@ -17,6 +17,7 @@ dist-ssr
 
 # Tauri / Rust
 src-tauri/target/
+src-tauri/mobile-dist/
 src-tauri/Cargo.lock
 
 # Editor directories and files

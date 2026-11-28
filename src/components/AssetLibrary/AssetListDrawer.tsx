@@ -3,7 +3,8 @@ import { Drawer, Input, List, Button, message, Tooltip, Modal, Tag } from 'antd'
 import GuideEmpty from '../common/GuideEmpty';
 import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../utils/libraryPathPrompt';
 import type { InputRef } from 'antd';
-import { CloudDownloadOutlined, SearchOutlined, FolderOpenOutlined, EditOutlined, DeleteOutlined, CheckOutlined, CloseOutlined, UndoOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import { CloudDownloadOutlined, FolderOpenOutlined, EditOutlined, DeleteOutlined, CheckOutlined, CloseOutlined, UndoOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import SearchInput from '../common/SearchInput';
 import { getAssetFiles, loadAssetFile, renameAssetFile, archiveAssetFile, loadAssetMeta, saveAssetMeta, type AssetMetaMap } from '../../utils/assetManager';
 import { buildDeprecateMeta, buildRestoreMeta } from '../../utils/assetGovernance';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -70,7 +71,7 @@ const AssetListDrawer: React.FC<AssetListDrawerProps> = ({ visible, onClose }) =
             const sheetData = await loadAssetFile(assetLibraryPath, fileName);
             if (sheetData) {
                 addFile(sheetData);
-                message.success(`已闪电极速加载: ${fileName.replace('.json', '')}`);
+                message.success(`已载入资产：${fileName.replace('.json', '')}`);
                 onClose();
             } else {
                 message.error('加载资产失败，文件可能已损坏或移动');
@@ -97,7 +98,7 @@ const AssetListDrawer: React.FC<AssetListDrawerProps> = ({ visible, onClose }) =
                     await saveAssetMeta(assetLibraryPath, buildDeprecateMeta(metaMap, [fileName]));
                     removeActiveAsset(fileName, fileName.replace(/\.json$/i, ''));
                     bumpAssetVersion();
-                    message.success(`已标记废弃: ${fileName}（可恢复）`);
+                    message.success(`已标记废弃：${fileName}（可恢复）`);
                     loadFiles();
                 } catch (error) {
                     console.error('删除失败', error);
@@ -114,7 +115,7 @@ const AssetListDrawer: React.FC<AssetListDrawerProps> = ({ visible, onClose }) =
         try {
             await saveAssetMeta(assetLibraryPath, buildRestoreMeta(metaMap, [fileName]));
             bumpAssetVersion();
-            message.success(`已恢复: ${fileName}`);
+            message.success(`已恢复：${fileName}`);
             loadFiles();
         } catch (error) {
             console.error('恢复失败', error);
@@ -129,7 +130,7 @@ const AssetListDrawer: React.FC<AssetListDrawerProps> = ({ visible, onClose }) =
         Modal.confirm({
             title: '彻底删除该资产？',
             icon: <ExclamationCircleOutlined className="text-danger" />,
-            content: `「${fileName}」将移入归档目录 _archive/，标签与治理标注一并清除。此操作不可在界面内撤销。`,
+            content: `「${fileName}」将归档清理并清除标签与治理标注，此操作不可在界面内撤销。`,
             okText: '彻底删除',
             okType: 'danger',
             cancelText: '取消',
@@ -139,7 +140,7 @@ const AssetListDrawer: React.FC<AssetListDrawerProps> = ({ visible, onClose }) =
                     if (success) {
                         removeActiveAsset(fileName, fileName.replace(/\.json$/i, ''));
                         bumpAssetVersion();
-                        message.success(`已归档清理: ${fileName}`);
+                        message.success(`已归档清理：${fileName}`);
                         loadFiles();
                     } else {
                         message.error('归档失败，文件可能不存在');
@@ -223,13 +224,12 @@ const AssetListDrawer: React.FC<AssetListDrawerProps> = ({ visible, onClose }) =
                 />
             ) : (
                 <div className="flex flex-col h-full">
-                    <Input
-                        placeholder="搜索车型资产..."
-                        prefix={<SearchOutlined className="text-3" />}
+                    <SearchInput
+                        placeholder="搜索车型资产…"
                         value={searchText}
-                        onChange={e => setSearchText(e.target.value)}
+                        onChange={setSearchText}
+                        width="fluid"
                         className="mb-4"
-                        allowClear
                     />
                     
                     <div className="flex-1 overflow-auto">

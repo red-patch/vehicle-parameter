@@ -1,5 +1,5 @@
 import { getAssetDisplayName } from './assetNaming';
-import { deriveCarIdentityKey } from './assetGovernance';
+import { deriveCarIdentityKey, deriveVehicleGroupKey } from './assetGovernance';
 import type { AssetMetaMap, AssetFileInfo } from './assetManager';
 
 /**
@@ -180,9 +180,14 @@ export const buildAliasSource = (
     latestSet: Set<string>,
     groupKeyOf?: (info: AssetFileInfo) => string,
 ): AliasSource => {
+    const effectiveNos = (info: AssetFileInfo): string[] =>
+        [info.vehicleModel, ...(info.announceNos || [])].filter((k): k is string => Boolean(k));
+    const resolveGroup = (info: AssetFileInfo): string =>
+        groupKeyOf ? groupKeyOf(info) : deriveVehicleGroupKey(info.fileName, info.productName);
+
     const byKey = new Map<string, AssetFileInfo[]>();
     infos.forEach(info => {
-        const key = deriveCarIdentityKey(info, info.announceNos || [], groupKeyOf ? groupKeyOf(info) : info.fileName);
+        const key = deriveCarIdentityKey(info, effectiveNos(info), resolveGroup(info));
         const bucket = byKey.get(key);
         if (bucket) bucket.push(info);
         else byKey.set(key, [info]);
@@ -206,7 +211,7 @@ export const buildAliasSource = (
         identityKeyOf: (fileName) => {
             const info = infoByFile.get(fileName);
             if (!info) return null;
-            return deriveCarIdentityKey(info, info.announceNos || [], groupKeyOf ? groupKeyOf(info) : info.fileName);
+            return deriveCarIdentityKey(info, effectiveNos(info), resolveGroup(info));
         },
         siblingsOf: (key) => index.get(key) ?? [],
     };

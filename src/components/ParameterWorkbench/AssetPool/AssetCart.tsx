@@ -22,11 +22,12 @@ export interface AssetCartProps {
     onFocusFile: (fileName: string | null) => void;
     onLocateAsset?: (fileName: string) => void;
     onGoCompare?: () => void;
+    onGoFill?: () => void;
     /** 收起浮层（浮动购物车模式） */
     onClose?: () => void;
 }
 
-const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoCompare, onClose }) => {
+const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoCompare, onGoFill, onClose }) => {
     const {
         removeActiveAsset,
         setCompareProducts,
@@ -61,10 +62,14 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
         };
         const byKey = new Map<string, Row>();
 
-        // 1) 本地 Excel 车
+        const selectedSet = new Set(selectedProductNames);
+        if (selectedSet.size === 0) return [];
+
+        // 1) 本地 Excel 车（只汇总已在工作集中的键）
         uploadedFiles.forEach(fileData => {
             fileData.data.forEach(param => {
                 const identity = getVehicleInstanceMetaFromParam('excel', fileData, param);
+                if (!selectedSet.has(identity.key)) return;
                 let row = byKey.get(identity.key);
                 if (!row) {
                     row = {
@@ -84,25 +89,24 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
             });
         });
 
-        // 2) 资产车（资产版优先，不进同键覆盖本地车）
+        // 2) 资产车（只处理选中的资产，避免对 500 份未选中资产调用 getProductData）
         snapshot.infos.forEach(info => {
             const instanceKey = buildVehicleInstanceKey('asset', info.fileName, info.productName);
-            if (!byKey.has(instanceKey)) {
-                const params = getProductData(uploadedFiles, instanceKey, assetFiles);
-                byKey.set(instanceKey, {
-                    key: instanceKey, fileName: info.fileName, productName: info.productName,
-                    displayName: resolveAssetDisplayName(info, aliasSource),
-                    totalParams: info.totalParams, filledParams: info.filledParams,
-                    requiredMissing: requiredBaseline
-                        ? params.filter(p => requiredBaseline.has(p.name) && String(p.value ?? '').trim() === '').length
-                        : 0,
-                    source: 'asset',
-                });
-            }
+            if (!selectedSet.has(instanceKey) || byKey.has(instanceKey)) return;
+            const params = requiredBaseline ? getProductData(uploadedFiles, instanceKey, assetFiles) : [];
+            byKey.set(instanceKey, {
+                key: instanceKey, fileName: info.fileName, productName: info.productName,
+                displayName: resolveAssetDisplayName(info, aliasSource),
+                totalParams: info.totalParams, filledParams: info.filledParams,
+                requiredMissing: requiredBaseline
+                    ? params.filter(p => requiredBaseline.has(p.name) && String(p.value ?? '').trim() === '').length
+                    : 0,
+                source: 'asset',
+            });
         });
 
-        // 3) 只保留在工作集（selectedProductNames）中的
-        return Array.from(byKey.values()).filter(v => selectedProductNames.includes(v.key));
+        // 3) 按工作集顺序返回
+        return Array.from(byKey.values());
     }, [snapshot.infos, aliasSource, uploadedFiles, assetFiles, selectedProductNames, requiredBaseline]);
 
     // 点车卡：资产车反向定位；本地 Excel 车无左栏目标，仅选中
@@ -152,7 +156,7 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
                     </span>
                     {onClose && (
                         <button
-                            className="w-5 h-5 rounded flex items-center justify-center text-3 hover:text-1 hover:surface-inset transition-colors duration-150"
+                            className="w-5 h-5 rounded flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover transition-colors duration-150"
                             style={{ transitionTimingFunction: 'var(--ease-ui)' }}
                             onClick={onClose}
                             title="收起"
@@ -187,11 +191,16 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
 
             {/* 底部 CTA */}
             {activeVehicles.length > 0 && (
-                <div className="flex-none px-3 py-3 border-t border-default">
+                <div className="flex-none px-3 py-3 border-t border-default flex items-center gap-2">
+                    {onGoFill && (
+                        <Button className="flex-1" onClick={onGoFill}>
+                            去填报
+                        </Button>
+                    )}
                     <Button
                         type="primary"
                         icon={<ArrowRightOutlined />}
-                        block
+                        className="flex-1"
                         onClick={handleGoCompare}
                     >
                         去对比

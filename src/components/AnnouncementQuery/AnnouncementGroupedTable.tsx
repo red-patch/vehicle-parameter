@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Empty, Space, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -39,6 +39,7 @@ interface AnnouncementGroupedTableProps {
     onCompareBatches: (group: VehicleGroup, node: AnnounceNode) => void;
     /** 撑满外层剩余高度：表头固定、只有表体滚动（设计 2026-10-23-列表页表头固定 §2） */
     fill?: boolean;
+    loading?: boolean;
 }
 
 type TreeRow =
@@ -73,8 +74,9 @@ const AnnouncementGroupedTable: React.FC<AnnouncementGroupedTableProps> = ({
     onImportNewBatch,
     onCompareBatches,
     fill = false,
+    loading = false,
 }) => {
-    const rows: TreeRow[] = groups.map(group => {
+    const rows: TreeRow[] = useMemo(() => groups.map(group => {
         if (group.unsorted) {
             return {
                 kind: 'group',
@@ -112,9 +114,9 @@ const AnnouncementGroupedTable: React.FC<AnnouncementGroupedTableProps> = ({
             };
         });
         return { kind: 'group', key: `g:${group.key}`, group, children };
-    });
+    }), [groups]);
 
-    const columns: ColumnsType<TreeRow> = [
+    const columns: ColumnsType<TreeRow> = useMemo(() => [
         {
             title: '车型 / 公告号 / 批次',
             key: 'title',
@@ -269,7 +271,20 @@ const AnnouncementGroupedTable: React.FC<AnnouncementGroupedTableProps> = ({
                 );
             },
         },
-    ];
+    ], [
+        linkedAssets,
+        onClaimOrphan,
+        onCompareBatches,
+        onCopyPdf,
+        onDelete,
+        onImportForGroup,
+        onImportNewBatch,
+        onOpenPdf,
+        onReveal,
+        onViewGroupLinked,
+        onViewLinked,
+        onViewParams,
+    ]);
 
     return (
         <DataTable<TreeRow>
@@ -277,7 +292,7 @@ const AnnouncementGroupedTable: React.FC<AnnouncementGroupedTableProps> = ({
             rowKey={r => r.key}
             columns={columns}
             dataSource={rows}
-            loading={false}
+            loading={loading}
             pagination={false}
             expandable={{
                 expandedRowKeys: expandedKeys,

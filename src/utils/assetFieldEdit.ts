@@ -2,11 +2,10 @@ import type { VehicleParameter } from '../types';
 import type { AssetFacetOverride, ResolvedFacets } from './assetFacets';
 
 /**
- * 资产级可覆盖的受控属性维度。注意与 assetFacets 的 FacetDimKey 不同：
- * FacetDimKey 含组级专属的 vehicleFamily，却因电量归一为数值而未含 capacityKwh；
- * 本抽屉只碰资产级 4 维（含数值型电量），故单列此类型。
+ * 资产级可覆盖的受控属性维度（资产治理 2.0：车型组退场后，车型族群升格为资产级受控属性，
+ * 可在批量字段维护抽屉中按搜索/筛选结果一键批量设置）。
  */
-export type AssetFacetDim = 'manufacturer' | 'batteryBrand' | 'capacityKwh' | 'admissionLevel';
+export type AssetFacetDim = 'manufacturer' | 'vehicleFamily' | 'batteryBrand' | 'capacityKwh' | 'admissionLevel';
 
 /**
  * 批量字段维护的纯逻辑（设计：docs/plans/2026-10-13-batch-field-maintenance-design.md）。
@@ -120,12 +119,12 @@ export const applyParamFieldEdit = (
         matched += 1;
         if (isSameFieldValue(p.value, value)) return p;
         changed += 1;
-        return { ...p, value, updatedAt: nowIso };
+        return { ...p, value, updatedAt: nowIso, editedBy: 'manual' as const };
     });
 
     if (matched === 0) {
         const id = group ? `${group}::${name}` : name;
-        return [...params, { id, group: group || '批量维护', name, value, updatedAt: nowIso }];
+        return [...params, { id, group: group || '批量维护', name, value, updatedAt: nowIso, editedBy: 'manual' as const }];
     }
     return changed === 0 ? params : next;
 };
@@ -144,10 +143,11 @@ export const isWritableTarget = (target: FieldTarget | null): target is FieldTar
 /** facet 维度中文名（供下拉展示） */
 export const FACET_DIM_LABELS: Record<AssetFacetDim, string> = {
     manufacturer: '主机厂',
+    vehicleFamily: '车型族群',
     batteryBrand: '电池品牌',
     capacityKwh: '电量',
     admissionLevel: '准入等级',
 };
 
-/** 本抽屉只处理资产级可覆盖的 4 个维度（车型族群是组级专属，不在此列） */
-export const ASSET_LEVEL_FACET_DIMS: AssetFacetDim[] = ['manufacturer', 'batteryBrand', 'capacityKwh', 'admissionLevel'];
+/** 资产级可批量维护的 5 个受控属性维度 */
+export const ASSET_LEVEL_FACET_DIMS: AssetFacetDim[] = ['vehicleFamily', 'manufacturer', 'batteryBrand', 'capacityKwh', 'admissionLevel'];

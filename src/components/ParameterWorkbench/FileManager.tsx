@@ -7,13 +7,31 @@ import { useShallow } from 'zustand/react/shallow';
 import { openWorkbookAsync, parseHandleAsync, releaseWorkbookHandle } from '../../utils/excelParserAsync';
 import type { SheetData, SheetPreview, SheetParseConfig } from '../../types';
 import ExcelPreviewDialog from './ExcelPreviewDialog';
-import AssetListDrawer from '../AssetLibrary/AssetListDrawer';
 import ImportDiffModal from '../AssetLibrary/ImportDiffModal';
 import SheetPickerModal from './SheetPickerModal';
-import { loadAssetTags, saveAssetTags, getAssetFilesWithInfo, loadAssetMeta, saveAssetMeta, loadAssetFile, saveAssetsBatch } from '../../utils/assetManager';
-import { compareSheets } from '../../utils/comparator';
-import { buildImportCandidate, classifyImportBatch, defaultDecisionFor } from '../../utils/assetImportDedup';
-import { buildSupersedeMeta } from '../../utils/assetGovernance';
+import { formatErrorMessage } from '../../utils/errorMessage';
+import {
+    loadAssetTags,
+    saveAssetTags,
+    getAssetFilesWithInfo,
+    loadAssetMeta,
+    loadAssetFile,
+    type AssetFileInfo,
+} from '../../utils/assetManager';
+import { loadFacetValues, loadFacetVocab } from '../../utils/assetFacets';
+import { deriveVehicleGroupKey, resolveVehicleGroupKey } from '../../utils/assetGovernance';
+import {
+    classifyImportCandidatesV2,
+    type MatchKind,
+} from '../../utils/assetIdentity';
+import {
+    applyConflictStrategyToPlan,
+    applyFieldMergePlan,
+    buildFieldMergePlan,
+    type FieldMergePlan,
+} from '../../utils/assetMerge';
+import { commitAssetsBatch, revertImportBatch, type CommitAssetItem } from '../../utils/assetCommit';
+import FieldMergeModal from '../AssetLibrary/FieldMergeModal';
 import { ensureTagsInDefaultGroup, getAssetTagGroupsSync } from '../../utils/assetTagGroups';
 import { clearImportTransients } from '../../utils/importTransients';
 import TagSelector from '../common/TagSelector';
@@ -22,17 +40,43 @@ import SearchInput from '../common/SearchInput';
 import CountLabel from '../common/CountLabel';
 import StatusDot, { type StatusTone } from '../common/StatusDot';
 
-/** 判定 → 徽章/选项元数据 */
-const VERDICT_META: Record<'new' | 'updated' | 'suspect', { label: string; tone: StatusTone }> = {
-  new: { label: '新增', tone: 'success' },
-  updated: { label: '更新已有', tone: 'warning' },
-  suspect: { label: '疑似重复', tone: 'danger' },
+type PreviewVerdict = 'unchanged' | 'safe_increment' | 'conflict' | 'new' | 'suspect';
+type PreviewDecision = 'save' | 'merge' | 'skip';
+
+/** 判定 → 徽章/选项元数据（资产治理 2.0 五分类） */
+const VERDICT_META: Record<PreviewVerdict, { label: string; tone: StatusTone }> = {
+  unchanged: { label: '无变化', tone: 'neutral' },
+  safe_increment: { label: '安全增量', tone: 'success' },
+  conflict: { label: '有变更冲突', tone: 'warning' },
+  new: { label: '全新车型', tone: 'info' },
+  suspect: { label: '疑似归属', tone: 'danger' },
 };
-const DECISION_OPTIONS = {
-  new: [{ value: 'save', label: '保存入库' }, { value: 'skip', label: '跳过' }],
-  updated: [{ value: 'keep-new', label: '并存为新版本' }, { value: 'replace', label: '替换旧版内容' }, { value: 'skip', label: '跳过' }],
-  suspect: [{ value: 'skip', label: '跳过' }, { value: 'save', label: '仍按新车保存' }],
+
+const DECISION_OPTIONS: Record<PreviewVerdict, { value: PreviewDecision; label: string }[]> = {
+  unchanged: [{ value: 'skip', label: '自动跳过' }, { value: 'save', label: '仍按新车保存' }],
+  safe_increment: [{ value: 'merge', label: '增量合并活体' }, { value: 'skip', label: '跳过' }, { value: 'save', label: '拆为独立款' }],
+  conflict: [{ value: 'merge', label: '按方案合并' }, { value: 'skip', label: '跳过' }, { value: 'save', label: '拆为独立款' }],
+  new: [{ value: 'save', label: '新增活体入库' }, { value: 'skip', label: '跳过' }],
+  suspect: [{ value: 'skip', label: '跳过' }, { value: 'merge', label: '归并到所选活体' }, { value: 'save', label: '按新款独立入库' }],
 };
+
+interface PendingImportProduct {
+  name: string;
+  count: number;
+  checked?: boolean;
+  customName?: string;
+  tags?: string[];
+  verdict: PreviewVerdict;
+  matchKind?: MatchKind | 'batch_duplicate';
+  reason?: string;
+  matchedFiles: string[];
+  /** merge 决策作用的目标活体文件（支持多等级归属勾选多个） */
+  targetFiles: string[];
+  decision: PreviewDecision;
+  mergePlan?: FieldMergePlan | null;
+  promotedSlots?: { admissionLevel?: string; modelYear?: string };
+  productNameChanged?: boolean;
+}
 
 interface FileManagerProps {
     hiddenAssetButton?: boolean;
@@ -103,26 +147,71 @@ const FileManager: React.FC<FileManagerProps> = () => {
       if (!productGroups.has(key)) productGroups.set(key, []);
       productGroups.get(key)!.push(p);
     });
-    let products = Array.from(productGroups.entries()).map(([name, params]) => ({ name, count: params.length, checked: true }));
+    let products: PendingImportProduct[] = Array.from(productGroups.entries()).map(([name, params]) => ({
+      name,
+      count: params.length,
+      checked: true,
+      verdict: 'new',
+      matchedFiles: [],
+      targetFiles: [],
+      decision: 'save',
+    }));
 
-    // 导入三分类查重（ADR-0002）：新增 / 更新已有 / 疑似重复
+    // 资产治理 2.0：两段式身份查重 + 活体索引 + Rust/TS 内容指纹直判无变化
     if (assetLibraryPath) {
       try {
-        const [infos, meta] = await Promise.all([
+        const [infos, meta, vocab, facetValues] = await Promise.all([
           getAssetFilesWithInfo(assetLibraryPath),
           loadAssetMeta(assetLibraryPath),
+          loadFacetVocab(assetLibraryPath),
+          loadFacetValues(assetLibraryPath),
         ]);
-        const candidates = Array.from(productGroups.entries()).map(([name, params]) =>
-          buildImportCandidate(params, name, name)
-        );
-        const results = classifyImportBatch(candidates, infos, meta);
-        products = products.map((p, i) => ({
-          ...p,
-          verdict: results[i].verdict,
-          reason: results[i].reason,
-          matchedFiles: results[i].matchedFiles,
-          decision: defaultDecisionFor(results[i].verdict),
+        const liveInfos = infos.filter(i => {
+          const st = meta[i.fileName]?.status;
+          return st !== 'deprecated' && st !== 'superseded';
+        });
+        setLiveAssetsSnapshot(liveInfos);
+        const candidates = Array.from(productGroups.entries()).map(([name, params]) => ({
+          fileName: name,
+          productName: name,
+          params,
+          groupKey: deriveVehicleGroupKey(name, name),
         }));
+        const results = classifyImportCandidatesV2(
+          candidates,
+          infos,
+          meta,
+          info => resolveVehicleGroupKey(info, meta[info.fileName]),
+          vocab,
+          facetValues,
+        );
+        products = products.map((p, i) => {
+          const r = results[i];
+          const verdict: PreviewVerdict = r.verdict === 'unchanged'
+            ? 'unchanged'
+            : r.verdict === 'updated'
+              ? 'safe_increment' // 二次字段精化后再细分 safe_increment / conflict / unchanged
+              : r.verdict === 'suspect'
+                ? 'suspect'
+                : 'new';
+          const decision: PreviewDecision = verdict === 'unchanged' || verdict === 'suspect'
+            ? 'skip'
+            : verdict === 'new'
+              ? 'save'
+              : 'merge';
+          return {
+            ...p,
+            checked: verdict !== 'unchanged',
+            verdict,
+            matchKind: r.matchKind,
+            reason: r.reason,
+            matchedFiles: r.matchedFiles,
+            targetFiles: r.matchedFiles.length > 0 ? [r.matchedFiles[0]] : [],
+            decision,
+            promotedSlots: r.promotedSlots,
+            productNameChanged: r.productNameChanged,
+          };
+        });
       } catch (e) {
         console.warn('导入查重失败，全部按新增处理', e);
       }
@@ -159,82 +248,180 @@ const FileManager: React.FC<FileManagerProps> = () => {
 
   const handleConfirmSave = async () => {
     if (!assetLibraryPath) { warnLibraryPathMissing('error'); return; }
-    const selected = pendingProducts.filter(p => p.checked !== false && (p.decision ?? 'save') !== 'skip');
-    if (selected.length === 0) { message.warning('请至少选择一个要保存的车型（处理方式为「跳过」的不会保存）'); return; }
+    const selected = pendingProducts.filter(p => p.checked !== false && p.decision !== 'skip');
+    if (selected.length === 0) { message.warning('请至少选择一个要处理的车型（处理方式为「跳过」的不会写入）'); return; }
 
+    const skippedCount = pendingProducts.length - selected.length;
     setImportSaving({ active: true, done: 0, total: selected.length });
     try {
-      // 组装批量项：replace → 固定文件名；save/keep-new → 基名。
-      // 整批一次 IPC 交给 Rust（save_assets_batch）：唯一名解析（批内重名由已占用
-      // 集合保证不互覆）+ N 个文件写盘都在线程池完成，主线程只发一次请求。
-      const planned = selected.map(prod => ({
-        prod,
-        decision: prod.decision ?? defaultDecisionFor(prod.verdict ?? 'new'),
-      }));
-      const items = planned.map(({ prod, decision }) => {
-        const params = pendingProductData.filter(p => (p.productName || pendingPendingFileName) === prod.name);
-        if (decision === 'replace' && prod.matchedFiles && prod.matchedFiles.length > 0) {
-          // 替换旧版内容：写入命中文件本身，文件名不变（用户显式选择）
-          const targetBase = prod.matchedFiles[0].replace(/\.json$/i, '');
-          return { fixedFileName: prod.matchedFiles[0], productName: targetBase, parameters: params };
-        }
-        // save / keep-new：唯一文件名落盘，永不静默覆盖（ADR-0002）
-        return { baseName: prod.customName || prod.name, productName: prod.customName || prod.name, parameters: params };
-      });
+      const paramsByProduct = new Map<string, import('../../types').VehicleParameter[]>();
+      for (const p of pendingProductData) {
+        const key = p.productName || pendingPendingFileName;
+        const list = paramsByProduct.get(key);
+        if (list) list.push(p);
+        else paramsByProduct.set(key, [p]);
+      }
 
-      const results = await saveAssetsBatch(assetLibraryPath, items);
-      setImportSaving({ active: true, done: results.filter(r => r.ok).length, total: selected.length });
+      const nowIso = new Date().toISOString();
+      const commitItems: CommitAssetItem[] = [];
+      const itemMeta: Array<{ prod: PendingImportProduct; isNew: boolean }> = [];
+      let effectiveSkipped = skippedCount;
+
+      for (const prod of selected) {
+        const incomingParams = paramsByProduct.get(prod.name) ?? [];
+        if (prod.decision === 'merge') {
+          const targets = prod.targetFiles.length > 0 ? prod.targetFiles : prod.matchedFiles.slice(0, 1);
+          if (targets.length === 0) {
+            effectiveSkipped += 1;
+            continue;
+          }
+          for (const targetFile of targets) {
+            const liveSheet = await loadAssetFile(assetLibraryPath, targetFile);
+            if (!liveSheet) {
+              effectiveSkipped += 1;
+              continue;
+            }
+            const liveProdName = liveSheet.productName || targetFile.replace(/\.json$/i, '');
+            const plan = (targetFile === prod.matchedFiles[0] && prod.mergePlan)
+              ? prod.mergePlan
+              : buildFieldMergePlan(liveSheet.data, incomingParams);
+            const { mergedParams, diffSummary, hasEffectiveChange } = applyFieldMergePlan(
+              liveSheet.data,
+              plan,
+              liveProdName,
+              nowIso,
+            );
+            if (!hasEffectiveChange) {
+              effectiveSkipped += 1;
+              continue;
+            }
+            const noteParts: string[] = [];
+            if (prod.promotedSlots?.admissionLevel) noteParts.push(`初准转正 → ${prod.promotedSlots.admissionLevel}级`);
+            if (prod.promotedSlots?.modelYear) noteParts.push(`补齐年款 → ${prod.promotedSlots.modelYear}款`);
+            commitItems.push({
+              action: 'update',
+              liveFileName: targetFile,
+              productName: liveProdName,
+              parameters: mergedParams,
+              variant: liveSheet.variant,
+              source: 'batch-import',
+              sourceFile: pendingPendingFileName,
+              note: noteParts.length > 0 ? noteParts.join('，') : undefined,
+              diffSummary,
+            });
+            itemMeta.push({ prod, isNew: false });
+          }
+        } else {
+          // save：按全新车型/独立款新增活体
+          const finalName = (prod.customName || prod.name).trim();
+          commitItems.push({
+            action: 'create',
+            baseName: finalName,
+            productName: finalName,
+            parameters: incomingParams.map(p => ({ ...p, productName: finalName, editedBy: 'import' })),
+            source: 'batch-import',
+            sourceFile: pendingPendingFileName,
+          });
+          itemMeta.push({ prod, isNew: true });
+        }
+      }
+
+      if (commitItems.length === 0) {
+        message.info('所选车型经字段级比对均无实质变更，无需写盘');
+        setConfirmModalVisible(false);
+        releaseImportTransients();
+        return;
+      }
+
+      const { batchId, results } = await commitAssetsBatch(assetLibraryPath, commitItems, {
+        recordBatch: {
+          sourceFileName: pendingPendingFileName,
+          skippedCount: effectiveSkipped,
+        },
+        nowIso,
+      });
+      setImportSaving({ active: true, done: results.filter(r => r.ok).length, total: commitItems.length });
 
       const failures = results.filter(r => !r.ok);
       if (failures.length > 0) {
-        message.warning(`${failures.length} 个文件写入失败（如 ${failures[0].fileName}：${failures[0].error ?? '未知错误'}）`);
+        message.warning(`${failures.length} 个文件提交失败（如 ${failures[0].fileName}：${failures[0].error ?? '未知错误'}）`);
       }
 
-      const supersedePairs: { oldFileName: string; newFileName: string }[] = [];
-      const tagEntries: [string, string[]][] = [];
+      const tagEntries: Array<{ fileName: string; tags: string[]; mergeExisting: boolean }> = [];
       const allNewTags = new Set<string>();
-      let replacedCount = 0;
-      let okCount = 0;
+      let createdCount = 0;
+      let mergedCount = 0;
+
       results.forEach((r, i) => {
         if (!r.ok) return;
-        okCount++;
-        const { prod, decision } = planned[i];
-        if (decision === 'keep-new' && prod.matchedFiles) {
-          prod.matchedFiles.forEach(old => supersedePairs.push({ oldFileName: old, newFileName: r.fileName }));
-        }
+        const { prod, isNew } = itemMeta[i];
+        if (isNew) createdCount += 1;
+        else mergedCount += 1;
         if (prod.tags && prod.tags.length > 0) {
-          tagEntries.push([r.fileName, prod.tags]);
+          tagEntries.push({ fileName: r.fileName, tags: prod.tags, mergeExisting: !isNew });
           prod.tags.forEach(t => allNewTags.add(t));
         }
-        if (decision === 'replace') replacedCount++;
       });
 
-      // 标签一次性合并写（原先逐行 load+save 整个标签文件，N 行 = 2N 次全量 IO）
+      // 标签一次性写盘：新增直接写，合并活体仅追加不覆盖既有标签（如关键车型）
       if (tagEntries.length > 0) {
         const tags = await loadAssetTags(assetLibraryPath);
-        tagEntries.forEach(([fileName, list]) => { tags[fileName] = list; });
+        tagEntries.forEach(({ fileName, tags: list, mergeExisting }) => {
+          tags[fileName] = mergeExisting
+            ? Array.from(new Set([...(tags[fileName] || []), ...list]))
+            : list;
+        });
         await saveAssetTags(assetLibraryPath, tags);
       }
-      // 更新已有 → 旧版本标记为历史版本（主文件标记随新版本继承），一次读写
-      if (supersedePairs.length > 0) {
-        const meta = await loadAssetMeta(assetLibraryPath);
-        await saveAssetMeta(assetLibraryPath, buildSupersedeMeta(meta, supersedePairs));
-      }
-      // 新建标签同步到标签分组的"其他"分组
       if (allNewTags.size > 0) {
         const groupsUpdated = await ensureTagsInDefaultGroup(assetLibraryPath, Array.from(allNewTags));
         if (groupsUpdated) bumpAssetTagGroupsVersion();
       }
+
       bumpAssetVersion();
       setConfirmModalVisible(false);
       setPendingFileName('');
       releaseImportTransients();
-      const savedCount = okCount - replacedCount;
-      const parts = [];
-      if (savedCount > 0) parts.push(`保存 ${savedCount} 个`);
-      if (replacedCount > 0) parts.push(`替换旧版内容 ${replacedCount} 个`);
-      if (supersedePairs.length > 0) parts.push(`${supersedePairs.length} 个旧版本已标记为历史`);
-      message.success(`已导入至资产库：${parts.join('，')}（入库不等于加入工作区，可在资产面板筛选后加载）`);
+
+      const parts: string[] = [];
+      if (createdCount > 0) parts.push(`新增 ${createdCount} 台活体`);
+      if (mergedCount > 0) parts.push(`增量合并 ${mergedCount} 台（旧版已存版本历史）`);
+      if (effectiveSkipped > 0) parts.push(`跳过 ${effectiveSkipped} 台`);
+
+      if (batchId) {
+        const key = `import-ok-${batchId}`;
+        message.success({
+          key,
+          duration: 8,
+          content: (
+            <span className="inline-flex items-center gap-2">
+              <span>已导入至资产库：{parts.join('，')}</span>
+              <Button
+                size="small"
+                type="link"
+                className="!p-0 !h-auto"
+                onClick={async () => {
+                  message.destroy(key);
+                  const hide = message.loading('正在撤销本次导入批次…', 0);
+                  try {
+                    const rv = await revertImportBatch(assetLibraryPath, batchId);
+                    bumpAssetVersion();
+                    message.success(`已撤销本次导入：归档新增 ${rv.archivedCreated} 台，回滚更新 ${rv.restoredUpdated} 台`);
+                  } catch (e) {
+                    message.error(formatErrorMessage('撤销批次失败', e));
+                  } finally {
+                    hide();
+                  }
+                }}
+              >
+                撤销本次导入
+              </Button>
+            </span>
+          ),
+        });
+      } else {
+        message.success(`已导入至资产库：${parts.join('，')}`);
+      }
     } finally {
       setImportSaving({ active: false, done: 0, total: 0 });
     }
@@ -247,13 +434,9 @@ const FileManager: React.FC<FileManagerProps> = () => {
   const [sheetPickerData, setSheetPickerData] = useState<{ name: string; totalRows: number }[]>([]);
   const [preselectedDisabledSheets, setPreselectedDisabledSheets] = useState<Set<string>>(new Set());
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
-  const [pendingProducts, setPendingProducts] = useState<{
-    name: string; count: number; checked?: boolean; customName?: string; tags?: string[];
-    verdict?: 'new' | 'updated' | 'suspect'; reason?: string; matchedFiles?: string[];
-    decision?: 'save' | 'keep-new' | 'replace' | 'skip';
-    /** 内容二次比对：与现有资产无实质差异（仅空模板字段） */
-    identical?: boolean;
-  }[]>([]);
+  const [pendingProducts, setPendingProducts] = useState<PendingImportProduct[]>([]);
+  const [liveAssetsSnapshot, setLiveAssetsSnapshot] = useState<AssetFileInfo[]>([]);
+  const [mergeModalState, setMergeModalState] = useState<{ open: boolean; idx: number }>({ open: false, idx: -1 });
   const [diffState, setDiffState] = useState<{
     open: boolean; baseFileName: string; targetName: string;
     base: SheetData | null; target: SheetData | null;
@@ -271,31 +454,31 @@ const FileManager: React.FC<FileManagerProps> = () => {
     }
     clearImportTransients({ setPreviewData, setDiffState });
   }, []);
-  // 大批量导入预览：分类筛选 + 搜索（477 条级别的批次用）
-  const [verdictFilter, setVerdictFilter] = useState<'all' | 'new' | 'updated' | 'suspect'>('all');
+  // 大批量导入预览：五分类筛选 + 搜索
+  const [verdictFilter, setVerdictFilter] = useState<'all' | PreviewVerdict>('all');
   const [confirmSearch, setConfirmSearch] = useState('');
   const contentRefineDoneRef = useRef(false);
-  // 批量落盘进度（275 行级别：并发分块写 + 进度反馈）
+  // 批量落盘进度
   const [importSaving, setImportSaving] = useState<{ active: boolean; done: number; total: number }>({ active: false, done: 0, total: 0 });
 
-  /** 查看 diff：命中文件（现有资产） vs 本次导入数据 */
-  const openDiff = async (prod: { name: string; customName?: string; matchedFiles?: string[] }) => {
-    const matched = prod.matchedFiles?.[0];
-    if (!assetLibraryPath || !matched) return;
-    const base = await loadAssetFile(assetLibraryPath, matched);
-    const params = pendingProductData.filter(p => (p.productName || pendingPendingFileName) === prod.name);
-    const target: SheetData = {
-      fileName: `${prod.customName || prod.name}.json`,
-      data: params,
-      rawHeaders: ['参数分组', '参数名称', '参数值'],
-    };
-    setDiffState({
-      open: true,
-      baseFileName: matched,
-      targetName: prod.customName || prod.name,
-      base,
-      target,
-    });
+  /** 打开字段级合并裁定弹窗（若尚未加载该行 mergePlan 则即时读盘计算） */
+  const openMergeReview = async (idx: number) => {
+    const prod = pendingProducts[idx];
+    const targetFile = prod?.targetFiles[0] || prod?.matchedFiles[0];
+    if (!assetLibraryPath || !prod || !targetFile) return;
+    if (!prod.mergePlan) {
+      try {
+        const liveSheet = await loadAssetFile(assetLibraryPath, targetFile);
+        if (!liveSheet) { message.warning('无法读取目标活体资产'); return; }
+        const incoming = pendingProductData.filter(p => (p.productName || pendingPendingFileName) === prod.name);
+        const plan = buildFieldMergePlan(liveSheet.data, incoming);
+        setPendingProducts(prev => prev.map((row, i) => (i === idx ? { ...row, mergePlan: plan } : row)));
+      } catch (e) {
+        message.error(formatErrorMessage('计算字段差异失败', e));
+        return;
+      }
+    }
+    setMergeModalState({ open: true, idx });
   };
   const [pendingProductData, setPendingProductData] = useState<import('../../types').VehicleParameter[]>([]);
   const [pendingPendingFileName, setPendingPendingFileName] = useState('');
@@ -312,14 +495,15 @@ const FileManager: React.FC<FileManagerProps> = () => {
       }).catch(() => {});
     }
   }, [confirmModalVisible, assetLibraryPath]);
-  const [assetDrawerVisible, setAssetDrawerVisible] = useState(false);
 
-  // 三分类统计（统计条点击即筛选）
+  // 五分类统计（统计条点击即筛选）
   const verdictCounts = useMemo(() => ({
     all: pendingProducts.length,
+    safe_increment: pendingProducts.filter(p => p.verdict === 'safe_increment').length,
+    conflict: pendingProducts.filter(p => p.verdict === 'conflict').length,
     new: pendingProducts.filter(p => p.verdict === 'new').length,
-    updated: pendingProducts.filter(p => p.verdict === 'updated').length,
     suspect: pendingProducts.filter(p => p.verdict === 'suspect').length,
+    unchanged: pendingProducts.filter(p => p.verdict === 'unchanged').length,
   }), [pendingProducts]);
 
   // 表格行：附原始下标（状态更新用），按分类 tab + 搜索过滤
@@ -332,48 +516,88 @@ const FileManager: React.FC<FileManagerProps> = () => {
       return p.name.toLowerCase().includes(kw) || (p.customName || '').toLowerCase().includes(kw);
     }), [pendingProducts, verdictFilter, confirmSearch]);
 
-  // 内容二次精化：对「更新已有」的行加载现有资产做参数比对，
-  // 无实质差异（变更/缺失/有值新增均为 0，仅空模板字段）的自动改为跳过——
-  // 身份命中只说明"是同一辆车"，内容一致时不该制造新版本。
+  // 字段级二次精化：仅对命中活体且内容指纹不同的行加载活体 JSON 计算 FieldMergePlan，
+  // 细分为：无变化（自动跳过）/ 安全增量（自动合并）/ 冲突更新（区分系统变更与人工精校）。
   useEffect(() => {
     if (!confirmModalVisible || contentRefineDoneRef.current || !assetLibraryPath) return;
-    const targets = pendingProducts.filter(p => p.verdict === 'updated' && p.matchedFiles?.[0]);
+    const targets = pendingProducts
+      .map((p, idx) => ({ p, idx }))
+      .filter(({ p }) => p.verdict === 'safe_increment' && p.matchedFiles.length > 0);
     contentRefineDoneRef.current = true;
     if (targets.length === 0) return;
     let cancelled = false;
     (async () => {
-      const results = await Promise.all(targets.map(async p => {
-        try {
-          if (!p.matchedFiles?.length) return null;
-          const base = await loadAssetFile(assetLibraryPath, p.matchedFiles[0]);
-          if (!base) return null;
-          const params = pendingProductData.filter(x => (x.productName || pendingPendingFileName) === p.name);
-          const targetSheet: SheetData = {
-            fileName: `${p.customName || p.name}.json`,
-            data: params,
-            rawHeaders: ['参数分组', '参数名称', '参数值'],
+      const paramsByProduct = new Map<string, import('../../types').VehicleParameter[]>();
+      for (const x of pendingProductData) {
+        const key = x.productName || pendingPendingFileName;
+        const list = paramsByProduct.get(key);
+        if (list) list.push(x);
+        else paramsByProduct.set(key, [x]);
+      }
+      const updates = new Map<number, { plan: FieldMergePlan }>();
+      const CHUNK = 8;
+      for (let i = 0; i < targets.length; i += CHUNK) {
+        if (cancelled) return;
+        const slice = targets.slice(i, i + CHUNK);
+        const batchResults = await Promise.all(slice.map(async ({ p, idx }) => {
+          try {
+            const base = await loadAssetFile(assetLibraryPath, p.matchedFiles[0]);
+            if (!base) return null;
+            const incoming = paramsByProduct.get(p.name) ?? [];
+            const plan = buildFieldMergePlan(base.data, incoming);
+            return { idx, plan };
+          } catch {
+            return null;
+          }
+        }));
+        batchResults.forEach(item => { if (item) updates.set(item.idx, { plan: item.plan }); });
+      }
+      if (cancelled || updates.size === 0) return;
+      let autoSkipped = 0;
+      setPendingProducts(prev => prev.map((p, idx) => {
+        const hit = updates.get(idx);
+        if (!hit) return p;
+        const { plan } = hit;
+        if (plan.category === 'unchanged') {
+          autoSkipped += 1;
+          return {
+            ...p,
+            checked: false,
+            verdict: 'unchanged',
+            decision: 'skip',
+            mergePlan: plan,
+            reason: '字段内容无实质差异（仅空模板列或空白差异），已自动跳过',
           };
-          const diff = compareSheets(base, targetSheet, 'content');
-          const substantive = diff.modified.length
-            + diff.removed.length
-            + diff.added.filter(a => String(a.value ?? '').trim() !== '').length;
-          return substantive === 0 ? p.name : null;
-        } catch {
-          return null;
         }
+        if (plan.category === 'conflict') {
+          const { sourceConflict, manualConflict, fillEmpty, newField } = plan.summary;
+          const desc = [
+            sourceConflict > 0 ? `系统变更 ${sourceConflict}` : '',
+            manualConflict > 0 ? `人工精校保护 ${manualConflict}` : '',
+            fillEmpty + newField > 0 ? `安全补全 ${fillEmpty + newField}` : '',
+          ].filter(Boolean).join(' · ');
+          return {
+            ...p,
+            verdict: 'conflict',
+            decision: 'merge',
+            mergePlan: plan,
+            reason: `${p.reason ? `${p.reason}；` : ''}${desc}`,
+          };
+        }
+        const inc = plan.summary.fillEmpty + plan.summary.newField;
+        return {
+          ...p,
+          verdict: 'safe_increment',
+          decision: 'merge',
+          mergePlan: plan,
+          reason: `${p.reason ? `${p.reason}；` : ''}纯安全增量（+${inc} 项）`,
+        };
       }));
-      if (cancelled) return;
-      const identicalNames = new Set(results.filter(Boolean));
-      if (identicalNames.size === 0) return;
-      setPendingProducts(prev => prev.map(p => (
-        identicalNames.has(p.name) && p.verdict === 'updated' && p.decision === 'keep-new'
-          ? { ...p, identical: true, decision: 'skip', reason: '内容与现有资产一致（仅空模板字段差异），已自动改为跳过' }
-          : p
-      )));
-      message.info(`${identicalNames.size} 个「更新已有」经内容比对无实质差异，已自动改为跳过`);
+      if (autoSkipped > 0) {
+        message.info(`${autoSkipped} 台命中活体经字段比对无实质变化，已自动改为跳过`);
+      }
     })();
     return () => { cancelled = true; };
-    // 仅在弹窗打开后跑一次（contentRefineDoneRef 兜底），不随行状态重跑
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [confirmModalVisible]);
 
@@ -411,37 +635,74 @@ const FileManager: React.FC<FileManagerProps> = () => {
       <SheetPickerModal open={sheetPickerOpen} sheets={sheetPickerData}
         onConfirm={handleSheetPickerConfirm} onSkip={handleSheetPickerSkip} onCancel={handleSheetPickerCancel} />
       
-      {/* 多车型导入确认弹窗 */}
+      {/* 多车型导入确认弹窗（资产治理 2.0：五分类 + 字段级增量合并） */}
       {confirmModalVisible && (
         <Modal
           open={confirmModalVisible}
-          title="确认导入车型"
-          width={980}
-          onCancel={handleConfirmModalCancel}
+          title="确认导入车型（增量合并）"
+          width={1060}
+          closable={!importSaving.active}
+          maskClosable={!importSaving.active}
+          keyboard={!importSaving.active}
+          onCancel={() => { if (!importSaving.active) handleConfirmModalCancel(); }}
           footer={[
             <Button key="cancel" disabled={importSaving.active}
               onClick={handleConfirmModalCancel}>取消</Button>,
             <Button key="confirm" type="primary" loading={importSaving.active} onClick={handleConfirmSave}>
               {importSaving.active
-                ? `保存中…（${importSaving.total} 个）`
-                : `保存至资产库 (${pendingProducts.filter(p => p.checked !== false && (p.decision ?? 'save') !== 'skip').length})`}
+                ? `提交中…（${importSaving.total} 个）`
+                : `提交至资产库 (${pendingProducts.filter(p => p.checked !== false && p.decision !== 'skip').length})`}
             </Button>,
           ]}
         >
-          <div className="mb-3 text-body text-2">
-            解析发现 {pendingProducts.length} 个车型，已与资产库查重。点分类查看，逐行或批量处理：
+          <div className="mb-3 text-body text-2 flex items-center justify-between flex-wrap gap-2">
+            <span>
+              解析发现 <b>{pendingProducts.length}</b> 台车型，已按两段式身份与活体资产完成比对（无变化自动跳过，合并前旧活体自动存入版本历史）：
+            </span>
+            {verdictCounts.conflict > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setPendingProducts(prev => prev.map(p => (
+                      p.verdict === 'conflict' && p.mergePlan
+                        ? { ...p, mergePlan: applyConflictStrategyToPlan(p.mergePlan, 'use_new', false) }
+                        : p
+                    )));
+                    message.success('已批量设为：采纳系统变更，继续保护人工精校字段');
+                  }}
+                >
+                  冲突批量采纳（保人工）
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setPendingProducts(prev => prev.map(p => (
+                      p.verdict === 'conflict' && p.mergePlan
+                        ? { ...p, mergePlan: applyConflictStrategyToPlan(p.mergePlan, 'keep_old', true) }
+                        : p
+                    )));
+                    message.info('已批量设为：全部冲突字段保留旧值');
+                  }}
+                >
+                  冲突全部留旧
+                </Button>
+              </span>
+            )}
           </div>
 
-          {/* 筛选行（列表区设计语言 §5.3）：维度在左、搜索在右；工具条控件一律 default 32 */}
+          {/* 筛选行：五分类 Segmented 在左、搜索在右 */}
           <div className="flex items-center gap-3 mb-2 flex-wrap">
             <Segmented
               value={verdictFilter}
-              onChange={v => setVerdictFilter(v as 'all' | 'new' | 'updated' | 'suspect')}
+              onChange={v => setVerdictFilter(v as 'all' | PreviewVerdict)}
               options={[
                 { label: <CountLabel label="全部" count={verdictCounts.all} />, value: 'all' },
-                { label: <CountLabel label="新增" count={verdictCounts.new} />, value: 'new' },
-                { label: <CountLabel label="更新已有" count={verdictCounts.updated} />, value: 'updated' },
-                { label: <CountLabel label="疑似重复" count={verdictCounts.suspect} />, value: 'suspect' },
+                { label: <CountLabel label="安全增量" count={verdictCounts.safe_increment} />, value: 'safe_increment' },
+                { label: <CountLabel label="有冲突" count={verdictCounts.conflict} />, value: 'conflict' },
+                { label: <CountLabel label="全新车型" count={verdictCounts.new} />, value: 'new' },
+                { label: <CountLabel label="疑似归属" count={verdictCounts.suspect} />, value: 'suspect' },
+                { label: <CountLabel label="无变化" count={verdictCounts.unchanged} />, value: 'unchanged' },
               ]}
             />
             <SearchInput
@@ -462,7 +723,6 @@ const FileManager: React.FC<FileManagerProps> = () => {
                 ...p,
                 tags: p.checked !== false ? [...new Set([...(p.tags || []), ...tag])] : p.tags,
               })));
-              // 新标签也同步到可用列表
               setAllImportTags(prev => {
                 const merged = new Set(prev);
                 tag.forEach(t => merged.add(t));
@@ -478,7 +738,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
             allImportTags={allImportTags}
           />
 
-          {/* 分页表格：勾选 / 判定 / 处理 / 文件名 / 标签 / diff */}
+          {/* 分页表格 */}
           <Table
             size="small"
             rowKey={r => String(r.__idx)}
@@ -488,7 +748,6 @@ const FileManager: React.FC<FileManagerProps> = () => {
             rowSelection={{
               selectedRowKeys: pendingProducts.flatMap((p, i) => (p.checked !== false ? [String(i)] : [])),
               onChange: (keys) => {
-                // 表头全选只作用于当前筛选视图内的行，视图外的保持原状
                 const keySet = new Set((keys as string[]).map(String));
                 const viewKeys = new Set(confirmTableRows.map(r => String(r.__idx)));
                 setPendingProducts(prev => prev.map((p, i) => (
@@ -499,10 +758,9 @@ const FileManager: React.FC<FileManagerProps> = () => {
             }}
             columns={[
               {
-                // 一格一行（§7）：参数数原先叠在车型名下方（行高 52），拆成独立数字列
-                title: '车型',
+                title: '导入车型',
                 dataIndex: 'name',
-                width: 190,
+                width: 180,
                 ellipsis: { showTitle: false },
                 render: (_, prod) => (
                   <Tooltip title={prod.name} placement="topLeft">
@@ -513,34 +771,33 @@ const FileManager: React.FC<FileManagerProps> = () => {
               {
                 title: '参数',
                 dataIndex: 'count',
-                width: 56,
+                width: 52,
                 ...NUMERIC_COLUMN,
               },
               {
                 title: '判定',
                 key: 'verdict',
-                width: 96,
-                render: (_, prod) => prod.verdict ? (
+                width: 102,
+                render: (_, prod) => (
                   <StatusDot tone={VERDICT_META[prod.verdict].tone}>{VERDICT_META[prod.verdict].label}</StatusDot>
-                ) : <span className="text-3">—</span>,
+                ),
               },
               {
-                // 980 宽弹窗里各列加起来超宽时，无宽度的这一列被挤到 0（实测只剩「判」一个字）
-                title: '判定说明 / diff',
+                title: '判定说明 / 字段方案',
                 key: 'reason',
-                width: 130,
+                width: 190,
                 ellipsis: true,
                 render: (_, prod) => (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%' }}>
-                    {prod.identical && (
-                      <Tag className="m-0" style={{ flexShrink: 0 }}>内容一致</Tag>
+                    {prod.promotedSlots?.admissionLevel && (
+                      <Tag className="m-0 flex-shrink-0">转正{prod.promotedSlots.admissionLevel}级</Tag>
                     )}
                     <Tooltip title={prod.reason}>
                       <span className="text-3 truncate">{prod.reason || ''}</span>
                     </Tooltip>
-                    {(prod.matchedFiles?.length ?? 0) > 0 && (
-                      <Button size="small" type="link" className="p-0 flex-shrink-0" onClick={() => openDiff(prod)}>
-                        diff
+                    {(prod.targetFiles.length > 0 || prod.matchedFiles.length > 0) && prod.verdict !== 'unchanged' && (
+                      <Button size="small" type="link" className="p-0 flex-shrink-0" onClick={() => void openMergeReview(prod.__idx)}>
+                        字段方案
                       </Button>
                     )}
                   </span>
@@ -549,38 +806,67 @@ const FileManager: React.FC<FileManagerProps> = () => {
               {
                 title: '处理',
                 key: 'decision',
-                width: 140,
-                render: (_, prod) => prod.verdict ? (
+                width: 138,
+                render: (_, prod) => (
                   <Select
                     size="small"
-                    value={prod.decision ?? 'save'}
-                    style={{ width: 124 }}
-                    onChange={value => {
+                    value={prod.decision}
+                    style={{ width: 126 }}
+                    onChange={(value: PreviewDecision) => {
                       const next = [...pendingProducts];
-                      next[prod.__idx] = { ...next[prod.__idx], decision: value };
+                      next[prod.__idx] = {
+                        ...next[prod.__idx],
+                        decision: value,
+                        checked: value !== 'skip',
+                      };
                       setPendingProducts(next);
                     }}
                     options={DECISION_OPTIONS[prod.verdict]}
                   />
-                ) : null,
+                ),
               },
               {
-                title: '文件名',
-                key: 'customName',
-                width: 180,
+                title: '目标活体 / 新文件名',
+                key: 'target',
+                width: 210,
                 render: (_, prod) => (
-                  <Input
-                    size="small"
-                    value={prod.customName ?? prod.name}
-                    onChange={e => {
-                      const next = [...pendingProducts];
-                      next[prod.__idx] = { ...next[prod.__idx], customName: e.target.value };
-                      setPendingProducts(next);
-                    }}
-                    placeholder="文件名"
-                    onClick={e => e.stopPropagation()}
-                    addonAfter=".json"
-                  />
+                  prod.decision === 'merge' ? (
+                    <Select
+                      size="small"
+                      mode={prod.matchKind === 'multi_slot_attach' ? 'multiple' : undefined}
+                      maxTagCount="responsive"
+                      showSearch
+                      optionFilterProp="label"
+                      style={{ width: '100%' }}
+                      placeholder="选择归并目标活体"
+                      value={prod.matchKind === 'multi_slot_attach' ? prod.targetFiles : (prod.targetFiles[0] ?? undefined)}
+                      onChange={(val) => {
+                        const arr = Array.isArray(val) ? val : (val ? [val] : []);
+                        const next = [...pendingProducts];
+                        next[prod.__idx] = { ...next[prod.__idx], targetFiles: arr, mergePlan: null };
+                        setPendingProducts(next);
+                      }}
+                      options={
+                        (prod.matchedFiles.length > 0
+                          ? prod.matchedFiles
+                          : liveAssetsSnapshot.map(i => i.fileName)
+                        ).map(fn => ({ value: fn, label: fn.replace(/\.json$/i, '') }))
+                      }
+                    />
+                  ) : (
+                    <Input
+                      size="small"
+                      value={prod.customName ?? prod.name}
+                      onChange={e => {
+                        const next = [...pendingProducts];
+                        next[prod.__idx] = { ...next[prod.__idx], customName: e.target.value };
+                        setPendingProducts(next);
+                      }}
+                      placeholder="文件名"
+                      onClick={e => e.stopPropagation()}
+                      addonAfter=".json"
+                    />
+                  )
                 ),
               },
               {
@@ -594,7 +880,6 @@ const FileManager: React.FC<FileManagerProps> = () => {
                       const next = [...pendingProducts];
                       next[prod.__idx] = { ...next[prod.__idx], tags };
                       setPendingProducts(next);
-                      // 新建的标签立即加入可用列表
                       setAllImportTags(prev => {
                         const merged = new Set(prev);
                         tags.forEach(t => merged.add(t));
@@ -607,12 +892,11 @@ const FileManager: React.FC<FileManagerProps> = () => {
             ]}
           />
           <div className="mt-2 text-aux text-3">
-            仅保存至资产库，不自动加入待分析工作区（需要分析时在资产面板筛选后「⚡新增到工作区」）；处理方式为「跳过」的不会保存。
+            增量合并会原地更新活体（保留既有标签、别名与受控属性），原活体自动备份至版本历史且支持整批撤销。
           </div>
         </Modal>
       )}
 
-      <AssetListDrawer visible={assetDrawerVisible} onClose={() => setAssetDrawerVisible(false)} />
       <ImportDiffModal
         open={diffState.open}
         baseFileName={diffState.baseFileName}
@@ -620,6 +904,23 @@ const FileManager: React.FC<FileManagerProps> = () => {
         base={diffState.base}
         target={diffState.target}
         onClose={() => setDiffState(prev => ({ ...prev, open: false, base: null, target: null }))}
+      />
+
+      <FieldMergeModal
+        open={mergeModalState.open && mergeModalState.idx >= 0 && Boolean(pendingProducts[mergeModalState.idx])}
+        liveFileName={
+          mergeModalState.idx >= 0
+            ? (pendingProducts[mergeModalState.idx]?.targetFiles[0] || pendingProducts[mergeModalState.idx]?.matchedFiles[0] || '')
+            : ''
+        }
+        incomingName={mergeModalState.idx >= 0 ? (pendingProducts[mergeModalState.idx]?.name || '') : ''}
+        plan={mergeModalState.idx >= 0 ? (pendingProducts[mergeModalState.idx]?.mergePlan ?? null) : null}
+        onChangePlan={(nextPlan) => {
+          setPendingProducts(prev => prev.map((row, i) => (
+            i === mergeModalState.idx ? { ...row, mergePlan: nextPlan } : row
+          )));
+        }}
+        onClose={() => setMergeModalState({ open: false, idx: -1 })}
       />
     </>
   );

@@ -1,14 +1,15 @@
-import React, { useState, useMemo, useCallback } from 'react';
-import { Modal, Tabs, InputNumber, Select, Button, Tag, Tooltip, message } from 'antd';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import { Modal, Tabs, InputNumber, Select, Button, Tooltip, message } from 'antd';
 import { CheckOutlined, ReloadOutlined, InfoCircleOutlined, StopOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import type { SheetPreview, SheetParseConfig, ColumnRole } from '../../types';
 import { detectHorizontalSheet } from '../../utils/excelParserHorizontal';
+import StatusDot from '../common/StatusDot';
 
 interface Props {
     open: boolean;
     previews: SheetPreview[];
     fileName: string;
-    onConfirm: (configs: SheetParseConfig[]) => void;
+    onConfirm: (configs: SheetParseConfig[]) => void | Promise<void>;
     onCancel: () => void;
     preselectedDisabledSheets?: Set<string>;
 }
@@ -18,14 +19,14 @@ interface ColumnConfig {
     customName?: string;
 }
 
-const ROLE_OPTIONS: { value: ColumnRole; label: string; color: string }[] = [
-    { value: 'skip', label: '跳过', color: 'default' },
-    { value: 'name', label: '参数名', color: 'blue' },
-    { value: 'group', label: '分组', color: 'green' },
-    { value: 'product', label: '产品值', color: 'orange' },
+const ROLE_OPTIONS: { value: ColumnRole; label: string; badgeClass: string }[] = [
+    { value: 'skip', label: '跳过', badgeClass: 'surface-inset text-3 border-default' },
+    { value: 'name', label: '参数名', badgeClass: 'bg-brand-weak text-brand border-[var(--brand-border)]' },
+    { value: 'group', label: '分组', badgeClass: 'bg-success-weak text-success-text border-success' },
+    { value: 'product', label: '产品值', badgeClass: 'bg-warning-weak text-warning-text border-warning' },
 ];
 
-const roleColor = (role: ColumnRole) => ROLE_OPTIONS.find(r => r.value === role)?.color || 'default';
+const roleBadgeClass = (role: ColumnRole) => ROLE_OPTIONS.find(r => r.value === role)?.badgeClass || 'surface-inset text-3 border-default';
 const roleLabel = (role: ColumnRole) => ROLE_OPTIONS.find(r => r.value === role)?.label || '跳过';
 
 const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfirm, onCancel, preselectedDisabledSheets }) => {
@@ -300,8 +301,16 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
         return { headerRows, dataRows, productCols, estimated: dataRows * productCols };
     }, [currentPreview, config]);
 
-    // 构建并提交配置
-    const handleConfirm = () => {
+    const [confirming, setConfirming] = useState(false);
+
+    // 打开/切换文件时复位 confirming
+    useEffect(() => {
+        if (open) setConfirming(false);
+    }, [open, fileName]);
+
+    // 构建并提交配置（支持异步 onConfirm 防连点）
+    const handleConfirm = async () => {
+        if (confirming) return;
         if (enabledSheetCount === 0) {
             message.warning('请至少启用一个 Sheet 参与解析');
             return;
@@ -312,7 +321,12 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
             return;
         }
 
-        onConfirm(parsedConfigsPreview);
+        setConfirming(true);
+        try {
+            await onConfirm(parsedConfigsPreview);
+        } finally {
+            setConfirming(false);
+        }
     };
 
     // 判断行是否为表头行
@@ -340,16 +354,20 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
             width="90vw"
             style={{ top: 20 }}
             styles={{ body: { maxHeight: 'calc(100vh - 160px)', overflowY: 'auto', overflowX: 'hidden', padding: '12px 16px' } }}
-            onCancel={onCancel}
+            onCancel={() => { if (!confirming) onCancel(); }}
+            closable={!confirming}
+            maskClosable={!confirming}
+            keyboard={!confirming}
             footer={[
-                <Button key="cancel" onClick={onCancel}>取消</Button>,
+                <Button key="cancel" disabled={confirming} onClick={onCancel}>取消</Button>,
                 <Tooltip key="tip" title={validation.valid ? '' : validation.message}>
                     <Button
                         key="confirm"
                         type="primary"
                         icon={<CheckOutlined />}
+                        loading={confirming}
                         disabled={enabledSheetCount === 0 || (!validation.valid && !!config?.enabled)}
-                        onClick={handleConfirm}
+                        onClick={() => void handleConfirm()}
                     >
                         确认解析
                     </Button>
@@ -362,9 +380,9 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                 onChange={key => setActiveSheet(Number(key))}
                 size="small"
                 tabBarExtraContent={
-                    <Tag color="processing" style={{ marginRight: 8 }}>
+                    <span className="mr-2 inline-flex items-center px-2 py-0.5 rounded bg-brand-weak text-brand text-aux tabular-nums">
                         已启用 {enabledSheetCount}/{previews.length} 个 Sheet
-                    </Tag>
+                    </span>
                 }
                 items={previews.map((p, idx) => {
                     const cfg = getConfig(p);
@@ -396,11 +414,13 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
             {currentPreview && config && (
                 <>
                     {/* 控制栏 */}
-                    <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Tag color={config.enabled ? 'blue' : 'default'}>
-                                {config.enabled ? '当前页参与解析' : '当前页已跳过'}
-                            </Tag>
+                    <div className="flex items-center gap-4 mb-3 flex-wrap">
+                        <div className="flex items-center gap-2">
+                            <StatusDot tone={config.enabled ? 'success' : 'neutral'}>
+                                <span className="text-aux">
+                                    {config.enabled ? '当前页参与解析' : '当前页已跳过'}
+                                </span>
+                            </StatusDot>
                             <Button
                                 size="small"
                                 type={config.enabled ? 'dashed' : 'default'}
@@ -414,8 +434,8 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                             <Button size="small" onClick={enableAllSheets}>全部启用</Button>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>表头行：</span>
+                        <div className="flex items-center gap-1.5 text-body text-2">
+                            <span>表头行：</span>
                             <InputNumber
                                 size="small"
                                 min={1}
@@ -434,7 +454,7 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                                 }}
                                 style={{ width: 60 }}
                             />
-                            <span style={{ fontSize: 13, color: 'var(--text-3)' }}>~</span>
+                            <span className="text-3">~</span>
                             <InputNumber
                                 size="small"
                                 min={config.headerStart + 1}
@@ -452,11 +472,11 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                                 }}
                                 style={{ width: 60 }}
                             />
-                            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>行</span>
+                            <span>行</span>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>数据起始行：</span>
+                        <div className="flex items-center gap-1.5 text-body text-2">
+                            <span>数据起始行：</span>
                             <InputNumber
                                 size="small"
                                 min={config.headerEnd + 2}
@@ -469,7 +489,7 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                                 }}
                                 style={{ width: 60 }}
                             />
-                            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>行</span>
+                            <span>行</span>
                         </div>
 
                         <Button
@@ -482,38 +502,41 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                         </Button>
 
                         <Tooltip title="点击列头下拉框可切换列角色（参数名/分组/产品值/跳过）。若需跳过整个 Sheet，请使用上方「跳过当前 Sheet」按钮或点击 Sheet 标签上的跳过图标。">
-                            <InfoCircleOutlined style={{ color: 'var(--text-3)' }} />
+                            <InfoCircleOutlined className="text-3" />
                         </Tooltip>
                     </div>
 
                     {/* 横向格式提示：参数为列、车型为行，解析端自动处理 */}
                     {isCurrentHorizontal && config.enabled && (
-                        <div style={{ marginBottom: 8 }}>
-                            <Tag color="geekblue">横向格式（参数为列、车型为行）— 确认后将自动按横向解析，无需配置列角色</Tag>
+                        <div className="mb-2.5 rounded-md border border-[var(--brand-border)] bg-brand-weak px-3 py-1.5 text-aux text-brand">
+                            横向格式（参数为列、车型为行）— 确认后将自动按横向解析，无需配置列角色
                         </div>
                     )}
 
                     {/* 统计摘要 */}
                     {currentSheetStats && !isCurrentHorizontal && (
-                        <div style={{ marginBottom: 8, display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12, color: 'var(--text-2)' }}>
-                            <Tag color="default">表头 {currentSheetStats.headerRows} 行</Tag>
-                            <Tag color="default">数据 {currentSheetStats.dataRows} 行</Tag>
-                            <Tag color="default">产品 {currentSheetStats.productCols} 列</Tag>
-                            <Tag color="default">预计提取 {currentSheetStats.estimated} 个参数</Tag>
+                        <div className="mb-2.5 flex items-center gap-2 flex-wrap text-caption text-2 tabular-nums">
+                            <span className="px-2 py-0.5 rounded surface-inset border border-default">表头 {currentSheetStats.headerRows} 行</span>
+                            <span className="px-2 py-0.5 rounded surface-inset border border-default">数据 {currentSheetStats.dataRows} 行</span>
+                            <span className="px-2 py-0.5 rounded surface-inset border border-default">产品 {currentSheetStats.productCols} 列</span>
+                            <span className="px-2 py-0.5 rounded surface-inset border border-default">预计提取 {currentSheetStats.estimated} 个参数</span>
                         </div>
                     )}
 
                     {/* 预览表格 */}
-                    <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 280px)', border: '1px solid var(--border-default)', borderRadius: 6, opacity: config.enabled ? 1 : 0.55, filter: config.enabled ? 'none' : 'grayscale(30%)' }}>
-                        <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: colCount * 100 }}>
+                    <div
+                        className="overflow-auto rounded-md border border-default"
+                        style={{ maxHeight: 'calc(100vh - 280px)', opacity: config.enabled ? 1 : 0.55, filter: config.enabled ? 'none' : 'grayscale(30%)' }}
+                    >
+                        <table className="border-collapse text-aux tabular-nums" style={{ minWidth: colCount * 100 }}>
                             {/* 列角色标签行 */}
                             <thead>
                                 <tr>
-                                    <th style={{ padding: '4px 8px', background: 'var(--surface-3)', border: '1px solid var(--border-default)', width: 40, fontSize: 11, color: 'var(--text-3)' }}>
+                                    <th className="px-2 py-1 surface-inset border border-default w-10 text-caption text-3">
                                         #
                                     </th>
                                     {Array.from({ length: colCount }, (_, ci) => (
-                                        <th key={ci} style={{ padding: '4px 6px', background: 'var(--surface-3)', border: '1px solid var(--border-default)', minWidth: 80 }}>
+                                        <th key={ci} className="px-1.5 py-1 surface-inset border border-default min-w-[80px]">
                                             <Select
                                                 size="small"
                                                 value={getColumnRole(ci)}
@@ -530,13 +553,10 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                                                         disabled={!config.enabled}
                                                         onChange={e => setProductName(ci, e.target.value)}
                                                         placeholder="产品名"
-                                                        style={{
-                                                            marginTop: 2, width: '100%', fontSize: 11, padding: '1px 4px',
-                                                            border: '1px solid var(--border-default)', borderRadius: 3, outline: 'none'
-                                                        }}
+                                                        className="mt-0.5 w-full text-caption px-1 py-0.5 rounded-[3px] border border-default surface-container text-1 outline-none"
                                                     />
                                                     <span
-                                                        style={{ fontSize: 'var(--fs-caption)', color: 'var(--brand)', cursor: 'pointer', display: 'block', marginTop: 2, textAlign: 'right' }}
+                                                        className="block mt-0.5 text-right text-caption text-brand cursor-pointer"
                                                         onClick={() => keepOnlyThisProductColumn(ci)}
                                                     >
                                                         仅此列
@@ -590,17 +610,22 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                     </div>
 
                     {/* 配置摘要 */}
-                    <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                    <div className="mt-3 flex items-center gap-2 flex-wrap text-caption">
                         {!config.enabled ? (
-                            <Tag color="default">当前 Sheet 将被完全跳过，不参与解析</Tag>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded surface-inset border border-default text-3">
+                                当前 Sheet 将被完全跳过，不参与解析
+                            </span>
                         ) : (
                             Array.from(config.columns.entries())
                                 .filter(([, col]) => col.role !== 'skip')
                                 .map(([idx, col]) => (
-                                    <Tag key={idx} color={roleColor(col.role)}>
+                                    <span
+                                        key={idx}
+                                        className={`inline-flex items-center px-2 py-0.5 rounded border tabular-nums ${roleBadgeClass(col.role)}`}
+                                    >
                                         列{idx + 1}: {roleLabel(col.role)}
                                         {col.role === 'product' && col.customName ? ` (${col.customName})` : ''}
-                                    </Tag>
+                                    </span>
                                 ))
                         )}
                     </div>
