@@ -1,283 +1,201 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import {
+  Billboard,
+  ContactShadows,
+  Edges,
+  Environment,
+  Grid,
+  Html,
+  Lightformer,
+  Line,
   OrbitControls,
   PerspectiveCamera,
-  Environment,
-  ContactShadows,
-  Grid,
-  Edges,
   Text,
-  Html,
-  Line,
-  Billboard,
-  Lightformer
 } from '@react-three/drei';
+import { Button, Checkbox, Popover } from 'antd';
+import { TagOutlined } from '@ant-design/icons';
 import { configureTextBuilder } from 'troika-three-text';
-import type { VehicleParams } from './types';
+import { useThemeStore } from '../../store/themeStore';
+import { deriveAllMetrics } from './deriveParams';
+import type { CanvasOverlays, SavedConfig, VehicleParams } from './types';
 
-// 本地字体 — 标注均为 ASCII + 数字，latin 子集 woff 足够（~18KB）。
-// 未配置时 troika 默认从 jsDelivr CDN 拉取 unicode-font-resolver 元数据 + 字体，
-// 离线/弱网下 <Text> 持续 suspend 会拖死整个 3D 场景。
-// 必须在任何 <Text> 首次渲染前调用（troika 首次请求后配置即失效）。
+// 本地拉丁字体：离线/弱网不挂起 3D 场景
 configureTextBuilder({ defaultFontURL: '/fonts/Roboto-Regular.woff' });
 
-// 单位转换: mm -> m
 const mm2m = (mm: number): number => mm / 1000;
 
-// 标注开关：key -> 是否显示（值恒为 boolean）
 type AnnotationSettings = Record<string, boolean>;
 
-// 已保存配置槽位（叠加显示源）
-interface SavedSlot {
-  id: number;
-  name: string;
-  params: VehicleParams;
-}
-
-// 场景内展示的单个配置（当前配置 id 为字符串 'current'，槽位为数字 id）
 interface DisplayConfig {
   id: number | string;
   name: string;
   params: VehicleParams;
 }
 
-// 标注项配置
 const ANNOTATION_CONFIG = [
-  { key: 'length', label: '整车长度', group: 'length' },
-  { key: 'frame', label: '底盘长度', group: 'length' },
-  { key: 'sensor', label: '智驾长度', group: 'length' },
-  { key: 'wheelbase', label: '轴距', group: 'chassis' },
-  { key: 'overhangFront', label: '前悬', group: 'chassis' },
-  { key: 'overhangRear', label: '后悬', group: 'chassis' },
-  { key: 'cargoLength', label: '货厢长度', group: 'cargo' },
-  { key: 'cargoVolume', label: '货厢容积', group: 'cargo' },
-  { key: 'cargoOverhang', label: '货厢超出', group: 'cargo' },
-  { key: 'height', label: '整车高度', group: 'height' },
-  { key: 'deck', label: '货台高度', group: 'height' },
-  { key: 'width', label: '整车宽度', group: 'width' },
-  { key: 'trackWidth', label: '轮距', group: 'width' },
+  { key: 'length', label: '整车总长' },
+  { key: 'width', label: '整车总宽' },
+  { key: 'height', label: '整车总高' },
+  { key: 'cargoVolume', label: '内空容积' },
+  { key: 'wheelbase', label: '轴距' },
+  { key: 'frame', label: '底盘长度' },
+  { key: 'overhangFront', label: '前悬' },
+  { key: 'overhangRear', label: '后悬' },
+  { key: 'cargoLength', label: '货厢长度' },
+  { key: 'deck', label: '货台高度' },
+  { key: 'sensor', label: '智驾长度' },
+  { key: 'trackWidth', label: '轮距' },
 ];
 
-// 标注控制面板组件
-const AnnotationControlPanel = ({ settings, onChange }: {
+const DEFAULT_ANNOTATIONS: AnnotationSettings = {
+  length: true,
+  width: true,
+  height: true,
+  cargoVolume: true,
+  wheelbase: false,
+  frame: false,
+  overhangFront: false,
+  overhangRear: false,
+  cargoLength: false,
+  deck: false,
+  sensor: false,
+  trackWidth: false,
+};
+
+const AnnotationControlPanel = ({
+  settings,
+  onChange,
+}: {
   settings: AnnotationSettings;
   onChange: (settings: AnnotationSettings) => void;
 }) => {
-  const [expanded, setExpanded] = useState(false);
-  const allVisible = Object.values(settings).every(v => v);
+  const [open, setOpen] = useState(false);
+  const activeCount = Object.values(settings).filter(Boolean).length;
 
   const toggleAll = (value: boolean) => {
-    const newSettings: AnnotationSettings = {};
+    const next: AnnotationSettings = {};
     ANNOTATION_CONFIG.forEach(item => {
-      newSettings[item.key] = value;
+      next[item.key] = value;
     });
-    onChange(newSettings);
+    onChange(next);
   };
 
-  const toggleItem = (key: string) => {
-    onChange({ ...settings, [key]: !settings[key] });
-  };
+  const content = (
+    <div className="w-[180px] flex flex-col gap-1.5">
+      <div className="flex items-center justify-between pb-1.5 border-b border-default">
+        <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+          3D 尺寸标注项
+        </span>
+        <div className="flex gap-1">
+          <Button size="small" type="link" onClick={() => toggleAll(true)} style={{ padding: '0 4px' }}>
+            全选
+          </Button>
+          <Button size="small" type="link" onClick={() => toggleAll(false)} style={{ padding: '0 4px' }}>
+            清空
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-col gap-1 max-h-[260px] overflow-y-auto">
+        {ANNOTATION_CONFIG.map(item => (
+          <Checkbox
+            key={item.key}
+            checked={Boolean(settings[item.key])}
+            onChange={() => onChange({ ...settings, [item.key]: !settings[item.key] })}
+          >
+            <span style={{ fontSize: 'var(--fs-aux)' }}>{item.label}</span>
+          </Checkbox>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
-    <div style={{
-      position: 'absolute',
-      top: '12px',
-      right: '12px',
-      zIndex: 100,
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-    }}>
-      {/* 主控制按钮 */}
-      <div style={{
-        display: 'flex',
-        gap: '6px',
-        marginBottom: expanded ? '8px' : '0',
-      }}>
-        <button
-          onClick={() => toggleAll(!allVisible)}
-          style={{
-            background: allVisible ? 'rgba(59, 130, 246, 0.9)' : 'rgba(100, 116, 139, 0.9)',
-            color: 'white',
-            border: 'none',
-            borderRadius: '6px',
-            padding: '6px 12px',
-            fontSize: '12px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px',
-            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-          }}
-        >
-          {allVisible ? '🏷️ 隐藏标注' : '🏷️ 显示标注'}
-        </button>
-        <button
-          onClick={() => setExpanded(!expanded)}
-          style={{
-            background: expanded ? 'rgba(59, 130, 246, 0.9)' : 'rgba(100, 116, 139, 0.9)',
-            color: 'white',
-            border: 'none',
-            borderRadius: '6px',
-            padding: '6px 10px',
-            fontSize: '12px',
-            cursor: 'pointer',
-            boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-          }}
-        >
-          {expanded ? '▲' : '▼'}
-        </button>
-      </div>
-
-      {/* 展开的多选面板 */}
-      {expanded && (
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.95)',
-          borderRadius: '8px',
-          padding: '12px',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-          minWidth: '160px',
-        }}>
-          <div style={{
-            fontSize: '11px',
-            color: '#64748b',
-            marginBottom: '8px',
-            fontWeight: '600',
-          }}>
-            选择显示的标注
-          </div>
-          <div style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '4px',
-          }}>
-            {ANNOTATION_CONFIG.map(item => (
-              <label
-                key={item.key}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  fontSize: '12px',
-                  color: '#334155',
-                  cursor: 'pointer',
-                  padding: '4px 6px',
-                  borderRadius: '4px',
-                  background: settings[item.key] ? 'rgba(59, 130, 246, 0.1)' : 'transparent',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={settings[item.key]}
-                  onChange={() => toggleItem(item.key)}
-                  style={{ cursor: 'pointer' }}
-                />
-                {item.label}
-              </label>
-            ))}
-          </div>
-          <div style={{
-            marginTop: '10px',
-            paddingTop: '10px',
-            borderTop: '1px solid #e2e8f0',
-            display: 'flex',
-            gap: '6px',
-          }}>
-            <button
-              onClick={() => toggleAll(true)}
-              style={{
-                flex: 1,
-                background: '#3b82f6',
-                color: 'white',
-                border: 'none',
-                borderRadius: '4px',
-                padding: '6px',
-                fontSize: '11px',
-                cursor: 'pointer',
-              }}
-            >
-              全选
-            </button>
-            <button
-              onClick={() => toggleAll(false)}
-              style={{
-                flex: 1,
-                background: '#64748b',
-                color: 'white',
-                border: 'none',
-                borderRadius: '4px',
-                padding: '6px',
-                fontSize: '11px',
-                cursor: 'pointer',
-              }}
-            >
-              清空
-            </button>
-          </div>
-        </div>
-      )}
+    <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 'var(--z-sticky)' }}>
+      <Popover
+        content={content}
+        trigger="click"
+        placement="bottomRight"
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <Button size="small" icon={<TagOutlined />}>
+          标注 ({activeCount}/{ANNOTATION_CONFIG.length})
+        </Button>
+      </Popover>
     </div>
   );
 };
 
-
-// 轮胎组件
-const Wheel = ({ position, isGhost }: { position: [number, number, number]; isGhost: boolean }) => (
+/** 真实轮径 + 真实胎宽 + 轮毂盖细节（修复旧版写死 0.36m Bug） */
+const Wheel = ({
+  position,
+  radius,
+  width,
+  isGhost,
+}: {
+  position: [number, number, number];
+  radius: number;
+  width: number;
+  isGhost: boolean;
+}) => (
   <group position={position}>
     <mesh rotation={[Math.PI / 2, 0, 0]} castShadow={!isGhost}>
-      <cylinderGeometry args={[0.36, 0.36, 0.22, 32]} />
+      <cylinderGeometry args={[radius, radius, width, 32]} />
       <meshPhysicalMaterial
-        color={isGhost ? "#94a3b8" : "#1a1a1a"}
-        roughness={0.8}
-        metalness={0.2}
+        color={isGhost ? '#94a3b8' : '#181c24'}
+        roughness={0.78}
+        metalness={0.18}
         transparent={isGhost}
-        opacity={isGhost ? 0.2 : 1}
+        opacity={isGhost ? 0.25 : 1}
         wireframe={isGhost}
       />
     </mesh>
     {!isGhost && (
       <mesh rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.18, 0.18, 0.23, 16]} />
-        <meshPhysicalMaterial color="#666" roughness={0.3} metalness={0.8} />
+        <cylinderGeometry args={[radius * 0.54, radius * 0.54, width + 0.014, 18]} />
+        <meshPhysicalMaterial color="#8a93a5" roughness={0.28} metalness={0.82} />
       </mesh>
     )}
   </group>
 );
 
-
-
-// 3D 尺寸标注组件
-const DimensionLine3D = ({ start, end, label, offset = [0, 0, 0], color = "#64748b" }: {
+const DimensionLine3D = ({
+  start,
+  end,
+  label,
+  offset = [0, 0, 0],
+  color = '#64748b',
+  outlineColor = '#ffffff',
+}: {
   start: [number, number, number];
   end: [number, number, number];
   label: string;
   offset?: [number, number, number];
   color?: string;
+  outlineColor?: string;
 }) => {
   const s = new THREE.Vector3(...start);
   const e = new THREE.Vector3(...end);
   const off = new THREE.Vector3(...offset);
-
   const sOff = s.clone().add(off);
   const eOff = e.clone().add(off);
   const center = sOff.clone().lerp(eOff, 0.5);
 
   return (
     <group>
-      {/* 标注横线 */}
-      <Line points={[sOff, eOff]} color={color} lineWidth={1} />
-      {/* 两端引线 */}
-      <Line points={[s, sOff]} color={color} lineWidth={0.5} dashed dashScale={2} opacity={0.5} transparent />
-      <Line points={[e, eOff]} color={color} lineWidth={0.5} dashed dashScale={2} opacity={0.5} transparent />
-      {/* 标注文字 */}
-      <Billboard position={center} follow={true} lockX={false} lockY={false} lockZ={false}>
+      <Line points={[sOff, eOff]} color={color} lineWidth={1.2} />
+      <Line points={[s, sOff]} color={color} lineWidth={0.6} dashed dashScale={2} opacity={0.5} transparent />
+      <Line points={[e, eOff]} color={color} lineWidth={0.6} dashed dashScale={2} opacity={0.5} transparent />
+      <Billboard position={center} follow>
         <Text
-          fontSize={0.25}
+          fontSize={0.22}
           color={color}
           anchorX="center"
           anchorY="bottom"
-          outlineWidth={0.02}
-          outlineColor="#ffffff"
+          outlineWidth={0.022}
+          outlineColor={outlineColor}
         >
           {label}
         </Text>
@@ -286,279 +204,327 @@ const DimensionLine3D = ({ start, end, label, offset = [0, 0, 0], color = "#6474
   );
 };
 
-// 内部 VehicleModel 组件更新，增加 isGhost 和 annotationSettings
-const VehicleModel = ({ params, isGhost, annotationSettings = {} }: {
+const VehicleModel = ({
+  params,
+  isGhost,
+  isDark,
+  overlays,
+  annotationSettings = {},
+}: {
   params: VehicleParams;
   isGhost: boolean;
+  isDark: boolean;
+  overlays: CanvasOverlays;
   annotationSettings?: AnnotationSettings;
 }) => {
-  // 根据 annotationSettings 判断各项标注是否显示
-  // 如果 settings 中某个 key 为 true，则显示对应标注
-  const showLength = annotationSettings.length !== false;
-  const showFrame = annotationSettings.frame !== false;
-  const showSensor = annotationSettings.sensor !== false;
-  const showWheelbase = annotationSettings.wheelbase !== false;
-  const showOverhangFront = annotationSettings.overhangFront !== false;
-  const showOverhangRear = annotationSettings.overhangRear !== false;
-  const showCargoLength = annotationSettings.cargoLength !== false;
-  const showCargoVolume = annotationSettings.cargoVolume !== false;
-  const showCargoOverhang = annotationSettings.cargoOverhang !== false;
-  const showHeight = annotationSettings.height !== false;
-  const showDeck = annotationSettings.deck !== false;
-  const showWidth = annotationSettings.width !== false;
-  const showTrackWidth = annotationSettings.trackWidth !== false;
+  const derived = useMemo(() => deriveAllMetrics(params), [params]);
 
   const {
-    overallLength, overallWidth, overallHeight,
-    wheelbase, trackWidth, wheelRadius,
-    chassisOverhangFront, chassisOverhangRear,
-    platformHeight, cargoLength, cargoWidth, cargoHeight,
-    frontModuleLength, sensorTopHeight,
-    chassisGroundClearance, chassisWidth, actualOverallLength, cargoGap, chassisLength,
-    innerCargoLength, innerCargoWidth, innerCargoHeight, innerCargoVolume
+    overallLength,
+    overallWidth,
+    overallHeight,
+    wheelbase,
+    trackWidth,
+    wheelRadius,
+    chassisOverhangFront,
+    chassisOverhangRear,
+    platformHeight,
+    cargoLength,
+    cargoWidth,
+    cargoHeight,
+    frontModuleLength,
+    sensorTopHeight,
+    chassisGroundClearance,
+    chassisWidth,
+    actualOverallLength,
+    cargoGap,
+    chassisLength,
+    innerCargoVolume,
   } = params;
 
-  // 转换为米
   const L = mm2m(overallLength);
-  // V3.10: Chassis Length independent
   const CL = mm2m(chassisLength || overallLength);
-
-  const W = mm2m(overallWidth); // Keep for overall logic if needed
-  const CW = mm2m(chassisWidth || overallWidth); // Chassis Width
-  const H = mm2m(overallHeight); // Converted overallHeight
+  const W = mm2m(overallWidth);
+  const CW = mm2m(chassisWidth || overallWidth);
+  const H = mm2m(overallHeight);
   const wb = mm2m(wheelbase);
   const tw = mm2m(trackWidth);
   const wr = mm2m(wheelRadius);
+  const tireW = mm2m(derived.tireWidth);
   const ohF = mm2m(chassisOverhangFront);
   const pH = mm2m(platformHeight);
   const cL = mm2m(cargoLength);
   const cW = mm2m(cargoWidth);
   const cH = mm2m(cargoHeight);
   const fmL = mm2m(frontModuleLength);
-  const fmH = mm2m(sensorTopHeight - platformHeight);
-  const gc = mm2m(chassisGroundClearance || 250);
-  const gap = mm2m(cargoGap || 0); // V3.9: Gap
+  const fmH = Math.max(0.2, mm2m(sensorTopHeight - platformHeight));
+  const gc = mm2m(chassisGroundClearance || 200);
+  const gap = mm2m(cargoGap || 0);
+  const packThickM = mm2m(derived.batteryPackThicknessMm);
 
-  const chassisThickness = pH - gc;
+  const chassisThickness = Math.max(0.08, pH - gc);
   const chassisY = gc + chassisThickness / 2;
   const cargoY = pH + cH / 2;
   const frontModuleY = pH + fmH / 2;
 
-  const chassisCenterX = (L / 2) - (CL / 2); // Center of Chassis Mesh
+  const chassisCenterX = L / 2 - CL / 2;
   const frontModuleX = L / 2 - fmL / 2;
-  // cX = frontModuleRearEdge - gap - halfCargoLength
-  const cargoX = (L / 2 - fmL) - gap - (cL / 2);
+  const cargoX = L / 2 - fmL - gap - cL / 2;
   const frontWheelX = L / 2 - ohF;
   const rearWheelX = frontWheelX - wb;
+  const lidarX = L / 2 - mm2m(params.lidarSetbackMm);
+  const lidarY = mm2m(params.sensorTopHeight);
 
-  // V3.10: Cargo Overhang specific 3D annotation
-  const coh = params.cargoRearOverhang || 0; // Length Overhang
-  const cohM = mm2m(coh);
-  // Width Overhang: how much cargo extends beyond chassis width
-  const widthOH = Math.max(0, cargoWidth - (chassisWidth || cargoWidth));
+  const groundZ = W / 2 + 0.9;
+  const labelOutline = isDark ? '#0e131b' : '#ffffff';
+  const dimMuted = isDark ? '#94a3b8' : '#475569';
+  const dimBrand = isDark ? '#8da1f7' : '#2f44d8';
 
-  // Volume Calculation (using INNER dimensions)
-  const vol = innerCargoVolume || ((innerCargoLength || cargoLength) * (innerCargoWidth || cargoWidth) * (innerCargoHeight || cargoHeight) / 1e9);
+  const cargoColor =
+    params.bodyType === 'cold_chain'
+      ? '#e0f2fe'
+      : params.bodyType === 'sweeper'
+        ? '#d1fae5'
+        : '#dbeafe';
 
-  const ghostProps = isGhost ? {
-    opacity: 0.3,
-    transparent: true,
-    wireframe: false,
-    color: "#f97316"  // 橙色使对比更明显
-  } : {};
+  const ghostProps = isGhost
+    ? { opacity: 0.28, transparent: true, color: '#f97316' }
+    : {};
 
-  // 尺寸标注点计算
-  const groundZ = W / 2 + 1; // 侧面标注的 Z 偏移平面
+  const blindM = derived.frontBlindSpotM;
 
   return (
     <group>
-      {/* 底盘 */}
+      {/* 底盘车架 */}
       <mesh position={[chassisCenterX, chassisY, 0]} castShadow={!isGhost} receiveShadow={!isGhost}>
-        <boxGeometry args={[CL, Math.max(chassisThickness, 0.05), CW]} />
+        <boxGeometry args={[CL, chassisThickness, CW]} />
         {isGhost ? (
           <meshBasicMaterial {...ghostProps} />
         ) : (
-          <meshPhysicalMaterial color="#475569" roughness={0.4} metalness={0.1} />
+          <meshPhysicalMaterial color="#334155" roughness={0.45} metalness={0.2} />
         )}
-        <Edges color={isGhost ? "#f97316" : "#1e293b"} threshold={15} lineWidth={isGhost ? 2 : 1} />
+        <Edges color={isGhost ? '#f97316' : '#64748b'} threshold={15} lineWidth={1} />
       </mesh>
 
-      {/* 货厢 */}
+      {/* 底盘中置电池包 */}
+      {!isGhost && overlays.battery && (
+        <mesh position={[(frontWheelX + rearWheelX) / 2, gc + packThickM / 2, 0]}>
+          <boxGeometry args={[wb * 0.65, packThickM, CW * 0.78]} />
+          <meshPhysicalMaterial color="#0c9a68" roughness={0.35} metalness={0.25} />
+          <Edges color="#5bd0a2" threshold={15} lineWidth={1} />
+        </mesh>
+      )}
+
+      {/* 货厢 / 上装 */}
       <mesh position={[cargoX, cargoY, 0]} castShadow={!isGhost} receiveShadow={!isGhost}>
         <boxGeometry args={[cL, cH, cW]} />
         {isGhost ? (
           <meshBasicMaterial {...ghostProps} />
         ) : (
-          <meshPhysicalMaterial color="#bae6fd" transparent opacity={0.7} roughness={0.4} metalness={0.1} />
+          <meshPhysicalMaterial
+            color={cargoColor}
+            transparent
+            opacity={0.76}
+            roughness={0.35}
+            metalness={0.08}
+          />
         )}
-        <Edges color={isGhost ? "#f97316" : "#0284c7"} threshold={15} lineWidth={isGhost ? 2 : 1} />
+        <Edges color={isGhost ? '#f97316' : dimBrand} threshold={15} lineWidth={1.2} />
       </mesh>
 
-      {/* 智驾模组 */}
+      {/* 冷链冷机外机（冷链形态细节） */}
+      {!isGhost && params.bodyType === 'cold_chain' && (
+        <mesh position={[cargoX + cL / 2 + 0.08, pH + cH - 0.22, 0]} castShadow>
+          <boxGeometry args={[0.16, 0.34, Math.min(cW * 0.65, 0.9)]} />
+          <meshPhysicalMaterial color="#94a3b8" roughness={0.3} metalness={0.5} />
+          <Edges color="#475569" threshold={15} lineWidth={1} />
+        </mesh>
+      )}
+
+      {/* 智驾前舱 */}
       <mesh position={[frontModuleX, frontModuleY, 0]} castShadow={!isGhost} receiveShadow={!isGhost}>
         <boxGeometry args={[fmL, fmH, CW]} />
         {isGhost ? (
           <meshBasicMaterial {...ghostProps} />
         ) : (
-          <meshPhysicalMaterial color="#fed7aa" roughness={0.4} metalness={0.1} />
+          <meshPhysicalMaterial color="#fdba74" roughness={0.38} metalness={0.12} />
         )}
-        <Edges color={isGhost ? "#f97316" : "#ea580c"} threshold={15} lineWidth={isGhost ? 2 : 1} />
+        <Edges color={isGhost ? '#f97316' : '#d97706'} threshold={15} lineWidth={1.2} />
       </mesh>
 
-      {/* 轮胎 */}
-      <group>
-        <Wheel position={[frontWheelX, wr, tw / 2]} isGhost={isGhost} />
-        <Wheel position={[frontWheelX, wr, -tw / 2]} isGhost={isGhost} />
-        <Wheel position={[rearWheelX, wr, tw / 2]} isGhost={isGhost} />
-        <Wheel position={[rearWheelX, wr, -tw / 2]} isGhost={isGhost} />
-      </group>
-
+      {/* 顶置激光雷达 + 前向补盲 */}
       {!isGhost && (
-        <line>
-          <bufferGeometry>
-            <bufferAttribute
-              attach="attributes-position"
-              args={[new Float32Array([rearWheelX, 0.02, 0, frontWheelX, 0.02, 0]), 3]}
-            />
-          </bufferGeometry>
-          <lineBasicMaterial color="#ef4444" linewidth={2} />
-        </line>
+        <>
+          <mesh position={[lidarX, lidarY + 0.055, 0]} castShadow>
+            <cylinderGeometry args={[0.075, 0.085, 0.11, 24]} />
+            <meshPhysicalMaterial color="#0f172a" roughness={0.25} metalness={0.7} />
+          </mesh>
+          {params.hasFrontBlindLidar && (
+            <mesh position={[L / 2 + 0.02, pH + 0.12, 0]}>
+              <boxGeometry args={[0.05, 0.08, 0.18]} />
+              <meshPhysicalMaterial color="#0c9a68" roughness={0.3} metalness={0.5} />
+            </mesh>
+          )}
+        </>
       )}
 
-      {/* 尺寸标注 (仅在非 Ghost 模式下显示) */}
-      {!isGhost && (
-        <group>
-          {/* 1. 整车长度 (使用实际长度) - 最外层 */}
-          {showLength && (
-            <DimensionLine3D
-              start={[L/2, 0, groundZ]}
-              end={[-L/2, 0, groundZ]}
-              label={`L ${Math.round(actualOverallLength || overallLength)}`}
-              offset={[0, 0, 1.2]}
-            />
-          )}
-          {/* 1.1 底盘/车架长度 - 中间层 */}
-          {showFrame && (
-            <DimensionLine3D
-              start={[L/2, 0, groundZ]}
-              end={[L/2 - CL, 0, groundZ]}
-              label={`Frame ${chassisLength || overallLength}`}
-              offset={[0, 0, 0.9]}
-              color="#475569"
-            />
-          )}
-          {/* 1.2 智驾模组长度 */}
-          {showSensor && (
-            <DimensionLine3D
-              start={[frontModuleX + fmL/2, fmH + pH + 0.2, CW/2 + 0.1]}
-              end={[frontModuleX - fmL/2, fmH + pH + 0.2, CW/2 + 0.1]}
-              label={`Sensor ${frontModuleLength}`}
-              offset={[0, 0, 0]}
-              color="#ea580c"
-            />
-          )}
+      {/* 四轮（真实轮径 + 胎宽） */}
+      <group>
+        <Wheel position={[frontWheelX, wr, tw / 2]} radius={wr} width={tireW} isGhost={isGhost} />
+        <Wheel position={[frontWheelX, wr, -tw / 2]} radius={wr} width={tireW} isGhost={isGhost} />
+        <Wheel position={[rearWheelX, wr, tw / 2]} radius={wr} width={tireW} isGhost={isGhost} />
+        <Wheel position={[rearWheelX, wr, -tw / 2]} radius={wr} width={tireW} isGhost={isGhost} />
+      </group>
 
-          {/* 2. 轴距 */}
-          {showWheelbase && (
+      {/* 3D 近场盲区地面示意 */}
+      {!isGhost && overlays.perception && blindM > 0.05 && (
+        <group>
+          <mesh position={[L / 2 + blindM / 2, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[blindM, CW * 0.9]} />
+            <meshBasicMaterial color="#e5484d" transparent opacity={0.26} side={THREE.DoubleSide} />
+          </mesh>
+          <Line
+            points={[
+              [lidarX, lidarY, 0],
+              [L / 2 + blindM, 0.02, 0],
+            ]}
+            color="#0c9a68"
+            lineWidth={1.5}
+          />
+          <Billboard position={[L / 2 + blindM / 2, 0.25, 0]} follow>
+            <Text
+              fontSize={0.18}
+              color="#e5484d"
+              outlineWidth={0.02}
+              outlineColor={labelOutline}
+            >
+              {`盲区 ${blindM}m`}
+            </Text>
+          </Billboard>
+        </group>
+      )}
+
+      {/* 3D 尺寸标注 */}
+      {!isGhost && overlays.dimensions && (
+        <group>
+          {annotationSettings.length && (
+            <DimensionLine3D
+              start={[L / 2, 0, groundZ]}
+              end={[-L / 2, 0, groundZ]}
+              label={`总长 ${Math.round(actualOverallLength || overallLength)}`}
+              offset={[0, 0, 1.0]}
+              color={dimBrand}
+              outlineColor={labelOutline}
+            />
+          )}
+          {annotationSettings.frame && (
+            <DimensionLine3D
+              start={[L / 2, 0, groundZ]}
+              end={[L / 2 - CL, 0, groundZ]}
+              label={`底盘 ${Math.round(chassisLength)}`}
+              offset={[0, 0, 0.72]}
+              color={dimMuted}
+              outlineColor={labelOutline}
+            />
+          )}
+          {annotationSettings.wheelbase && (
             <DimensionLine3D
               start={[frontWheelX, 0, groundZ]}
               end={[rearWheelX, 0, groundZ]}
-              label={`WB ${wheelbase}`}
-              offset={[0, 0, 0.6]}
+              label={`轴距 ${Math.round(wheelbase)}`}
+              offset={[0, 0, 0.44]}
+              color={dimMuted}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 3. 前悬 */}
-          {showOverhangFront && (
+          {annotationSettings.overhangFront && (
             <DimensionLine3D
-              start={[L/2, 0, groundZ]}
+              start={[L / 2, 0, groundZ]}
               end={[frontWheelX, 0, groundZ]}
-              label={`OH(F) ${chassisOverhangFront}`}
-              offset={[0, 0, 0.3]}
+              label={`前悬 ${Math.round(chassisOverhangFront)}`}
+              offset={[0, 0, 0.18]}
+              color={dimMuted}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 4. 后悬 */}
-          {showOverhangRear && (
+          {annotationSettings.overhangRear && (
             <DimensionLine3D
               start={[rearWheelX, 0, groundZ]}
-              end={[L/2 - CL, 0, groundZ]}
-              label={`OH(R) ${chassisOverhangRear}`}
-              offset={[0, 0, 0.3]}
+              end={[L / 2 - CL, 0, groundZ]}
+              label={`后悬 ${Math.round(chassisOverhangRear)}`}
+              offset={[0, 0, 0.18]}
+              color={dimMuted}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 5. 货厢尺寸 */}
-          {showCargoLength && (
+          {annotationSettings.cargoLength && (
             <DimensionLine3D
-              start={[cargoX + cL/2, cargoY + cH/2 + 0.2, 0]}
-              end={[cargoX - cL/2, cargoY + cH/2 + 0.2, 0]}
-              label={`Box L ${cargoLength}`}
-              offset={[0, 0.2, 0]}
-              color="#0ea5e9"
+              start={[cargoX + cL / 2, cargoY + cH / 2 + 0.15, 0]}
+              end={[cargoX - cL / 2, cargoY + cH / 2 + 0.15, 0]}
+              label={`厢长 ${Math.round(cargoLength)}`}
+              offset={[0, 0.18, 0]}
+              color={dimBrand}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 5.1 货厢容积公式 */}
-          {showCargoVolume && (
+          {annotationSettings.sensor && (
+            <DimensionLine3D
+              start={[frontModuleX + fmL / 2, fmH + pH + 0.18, CW / 2 + 0.1]}
+              end={[frontModuleX - fmL / 2, fmH + pH + 0.18, CW / 2 + 0.1]}
+              label={`智驾 ${Math.round(frontModuleLength)}`}
+              color="#d97706"
+              outlineColor={labelOutline}
+            />
+          )}
+          {annotationSettings.cargoVolume && (
             <Billboard position={[cargoX, cargoY, 0]}>
-               <Text fontSize={0.16} color="#0ea5e9" outlineWidth={0.02} outlineColor="#ffffff">
-                 {`Vol: ${Math.round(innerCargoLength || cargoLength)}*${Math.round(innerCargoWidth || cargoWidth)}*${Math.round(innerCargoHeight || cargoHeight)}=${typeof vol === 'number' ? vol.toFixed(1) : vol}m3`}
-               </Text>
+              <Text
+                fontSize={0.2}
+                color={dimBrand}
+                outlineWidth={0.022}
+                outlineColor={labelOutline}
+              >
+                {`${innerCargoVolume} m³`}
+              </Text>
             </Billboard>
           )}
-
-          {/* 5.2 货箱超出标注 - 显示超出底盘的长宽 */}
-          {showCargoOverhang && (coh > 10 || widthOH > 0) && (
-             <>
-               {coh > 10 && (
-                 <DimensionLine3D
-                    start={[L/2 - CL, 0, groundZ]}
-                    end={[L/2 - CL - cohM, 0, groundZ]}
-                    label={`OH ${Math.round(coh)}`}
-                    offset={[0, 0, 1.0]}
-                    color="#dc2626"
-                 />
-               )}
-               <Billboard position={[cargoX, cargoY - 0.3, 0]}>
-                   <Text fontSize={0.12} color="#dc2626" outlineWidth={0.02} outlineColor="#ffffff" anchorY="top">
-                     {`OH: L+${Math.round(coh)} W+${Math.round(widthOH)}`}
-                   </Text>
-               </Billboard>
-             </>
-          )}
-
-          {/* 6. 整车高度 */}
-          {showHeight && (
+          {annotationSettings.height && (
             <DimensionLine3D
-              start={[-L/2, 0, -groundZ]}
-              end={[-L/2, H, -groundZ]}
-              label={`H ${overallHeight}`}
-              offset={[-0.5, 0, 0]}
+              start={[-L / 2, 0, -groundZ]}
+              end={[-L / 2, H, -groundZ]}
+              label={`总高 ${Math.round(overallHeight)}`}
+              offset={[-0.4, 0, 0]}
+              color={dimBrand}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 7. 货台高度 */}
-          {showDeck && (
-             <DimensionLine3D
-              start={[L/2, 0, -groundZ]}
-              end={[L/2, pH, -groundZ]}
-              label={`Deck ${platformHeight}`}
-              offset={[0.5, 0, 0]}
+          {annotationSettings.deck && (
+            <DimensionLine3D
+              start={[L / 2, 0, -groundZ]}
+              end={[L / 2, pH, -groundZ]}
+              label={`货台 ${Math.round(platformHeight)}`}
+              offset={[0.4, 0, 0]}
+              color={dimMuted}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 8. 整车宽度 (前部) */}
-          {showWidth && (
+          {annotationSettings.width && (
             <DimensionLine3D
-              start={[frontModuleX + fmL/2, fmH + pH + 0.5, W/2]}
-              end={[frontModuleX + fmL/2, fmH + pH + 0.5, -W/2]}
-              label={`W ${overallWidth}`}
+              start={[L / 2 + 0.25, H + 0.2, W / 2]}
+              end={[L / 2 + 0.25, H + 0.2, -W / 2]}
+              label={`总宽 ${Math.round(overallWidth)}`}
               offset={[0, 0.2, 0]}
+              color={dimBrand}
+              outlineColor={labelOutline}
             />
           )}
-          {/* 9. 轮距 (前轮) */}
-          {showTrackWidth && (
+          {annotationSettings.trackWidth && (
             <DimensionLine3D
-              start={[frontWheelX, wr + 0.5, tw/2]}
-              end={[frontWheelX, wr + 0.5, -tw/2]}
-              label={`Track ${trackWidth}`}
-              offset={[0, 0, 0]}
-              color="#94a3b8"
+              start={[frontWheelX, wr + 0.45, tw / 2]}
+              end={[frontWheelX, wr + 0.45, -tw / 2]}
+              label={`轮距 ${Math.round(trackWidth)}`}
+              color={dimMuted}
+              outlineColor={labelOutline}
             />
           )}
         </group>
@@ -567,49 +533,43 @@ const VehicleModel = ({ params, isGhost, annotationSettings = {} }: {
   );
 };
 
-// 场景内容组件
-const VehicleScene = ({ configs, annotationSettings }: {
+const VehicleScene = ({
+  configs,
+  annotationSettings,
+  overlays,
+  isDark,
+}: {
   configs: DisplayConfig[];
   annotationSettings: AnnotationSettings;
+  overlays: CanvasOverlays;
+  isDark: boolean;
 }) => {
-  // 计算布局参数
-  const spacing = 4; // 模型间距（米）
+  const spacing = 4.2;
   const totalWidth = (configs.length - 1) * spacing;
   const startZ = -totalWidth / 2;
-
-  // 计算相机位置（基于最长车辆）
-  const maxL = Math.max(...configs.map(c => mm2m(c.params.overallLength)));
-  // 根据模型数量和车长适当拉远相机
-  const cameraDistance = Math.max(maxL * 1.8, 6) + (configs.length > 1 ? configs.length * 2 : 0);
+  const maxL = Math.max(...configs.map(c => mm2m(c.params.actualOverallLength || c.params.overallLength)));
+  const cameraDistance = Math.max(maxL * 1.75, 5.8) + (configs.length > 1 ? configs.length * 1.8 : 0);
 
   return (
     <>
       <PerspectiveCamera
         makeDefault
-        position={[cameraDistance, cameraDistance * 0.8, cameraDistance]}
-        fov={45}
+        position={[cameraDistance, cameraDistance * 0.72, cameraDistance]}
+        fov={42}
         near={0.1}
-        far={100}
+        far={120}
       />
-      <OrbitControls
-        makeDefault
-        minDistance={2}
-        maxDistance={40}
-        enablePan={true}
-        target={[0, 1, 0]}
-      />
+      <OrbitControls makeDefault minDistance={2} maxDistance={40} enablePan target={[0, 0.9, 0]} />
 
-      {/* 光照系统 */}
-      <ambientLight intensity={0.4} />
+      <ambientLight intensity={isDark ? 0.5 : 0.45} />
       <directionalLight
         position={[10, 15, 10]}
         intensity={1.2}
         castShadow
         shadow-mapSize={[2048, 2048]}
       />
-      <directionalLight position={[-5, 5, -5]} intensity={0.5} />
+      <directionalLight position={[-6, 6, -6]} intensity={0.45} />
 
-      {/* 本地程序化环境光 — 替代 preset="city" 网络 HDRI，修复 WebGL 上下文丢失 + 离线可用 */}
       <Environment resolution={256}>
         <group rotation={[-Math.PI / 3, 0, 1]}>
           <Lightformer form="circle" intensity={4} position={[0, 5, -9]} scale={2} />
@@ -624,50 +584,41 @@ const VehicleScene = ({ configs, annotationSettings }: {
         args={[40, 40]}
         cellSize={0.5}
         cellThickness={0.5}
-        cellColor="#94a3b8"
+        cellColor={isDark ? '#1e293b' : '#cbd5e1'}
         sectionSize={2}
         sectionThickness={1}
-        sectionColor="#64748b"
-        fadeDistance={50}
+        sectionColor={isDark ? '#334155' : '#94a3b8'}
+        fadeDistance={48}
         fadeStrength={1}
         followCamera={false}
       />
 
-      <ContactShadows
-        position={[0, 0, 0]}
-        opacity={0.4}
-        scale={30}
-        blur={2}
-        far={5}
-      />
+      <ContactShadows position={[0, 0, 0]} opacity={isDark ? 0.55 : 0.35} scale={30} blur={2} far={5} />
 
       <Suspense fallback={null}>
         {configs.map((config, index) => {
           const zOffset = startZ + index * spacing;
           return (
             <group key={config.id || index} position={[0, 0, zOffset]}>
-              {/* 模型标题标签 */}
-              <Html position={[0, mm2m(config.params.overallHeight) + 1.5, 0]} center>
-                <div style={{
-                  background: index === 0 ? 'rgba(37, 99, 235, 0.9)' : 'rgba(255, 255, 255, 0.9)',
-                  color: index === 0 ? 'white' : '#1e293b',
-                  padding: '4px 12px',
-                  borderRadius: '12px',
-                  fontSize: '14px',
-                  fontWeight: 'bold',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-                  fontFamily: 'system-ui',
-                  border: index === 0 ? 'none' : '1px solid #e2e8f0',
-                  whiteSpace: 'nowrap',
-                  pointerEvents: 'none'
-                }}>
-                  {index === 0 ? "Current Config" : `#${index} ${config.name}`}
+              <Html position={[0, mm2m(config.params.overallHeight) + 1.2, 0]} center>
+                <div
+                  className="px-2.5 py-1 rounded-full font-medium whitespace-nowrap pointer-events-none border"
+                  style={{
+                    background: index === 0 ? 'var(--brand-fill)' : 'var(--surface-elevated)',
+                    color: index === 0 ? 'var(--text-on-brand)' : 'var(--text-1)',
+                    borderColor: index === 0 ? 'var(--brand-fill)' : 'var(--border-popover)',
+                    fontSize: 12,
+                  }}
+                >
+                  {index === 0 ? '当前设计方案' : `#${index} ${config.name}`}
                 </div>
               </Html>
 
               <VehicleModel
                 params={config.params}
                 isGhost={false}
+                isDark={isDark}
+                overlays={overlays}
                 annotationSettings={annotationSettings}
               />
             </group>
@@ -678,55 +629,53 @@ const VehicleScene = ({ configs, annotationSettings }: {
   );
 };
 
-// 主组件：单场景多模型
-const Vehicle3D = ({ params, selectedSlots = [] }: {
+const Vehicle3D = ({
+  params,
+  overlays,
+  selectedSlots = [],
+}: {
   params: VehicleParams;
-  selectedSlots?: SavedSlot[];
+  overlays: CanvasOverlays;
+  selectedSlots?: SavedConfig[];
 }) => {
-  // 构建显示列表: [当前配置, ...选中配置]
+  const isDark = useThemeStore(s => s.isDarkMode);
+  const [annotationSettings, setAnnotationSettings] = useState<AnnotationSettings>(DEFAULT_ANNOTATIONS);
+
   const displayConfigs: DisplayConfig[] = [
-    { id: 'current', name: '当前配置', params },
-    ...selectedSlots
+    { id: 'current', name: '当前设计', params },
+    ...selectedSlots,
   ];
 
-  // 标注设置状态 - 默认全部显示
-  const [annotationSettings, setAnnotationSettings] = useState<AnnotationSettings>(() => {
-    const initial: AnnotationSettings = {};
-    ANNOTATION_CONFIG.forEach(item => {
-      initial[item.key] = true;
-    });
-    return initial;
-  });
-
   return (
-    <div className="w-full h-full relative bg-slate-200">
-      {/* 全局标注控制面板 */}
-      <AnnotationControlPanel
-        settings={annotationSettings}
-        onChange={setAnnotationSettings}
-      />
+    <div
+      className="w-full h-full relative"
+      style={{ background: isDark ? '#0E131B' : '#EEF2F7' }}
+    >
+      <AnnotationControlPanel settings={annotationSettings} onChange={setAnnotationSettings} />
 
       <Canvas shadows dpr={[1, 2]}>
         <VehicleScene
           configs={displayConfigs}
           annotationSettings={annotationSettings}
+          overlays={overlays}
+          isDark={isDark}
         />
       </Canvas>
 
-      {/* 操作提示 */}
-      <div style={{
-        position: 'absolute',
-        bottom: '12px',
-        left: '12px',
-        background: 'rgba(0,0,0,0.6)',
-        color: 'white',
-        padding: '6px 12px',
-        borderRadius: '6px',
-        fontSize: '11px',
-        fontFamily: 'monospace',
-        pointerEvents: 'none'
-      }}>
-        🖱️ 左键旋转 | 右键平移 | 滚轮缩放 | 全局同步控制
+      <div
+        className="px-2.5 py-1 rounded-md border pointer-events-none select-none"
+        style={{
+          position: 'absolute',
+          bottom: 12,
+          left: 12,
+          background: 'var(--surface-elevated)',
+          borderColor: 'var(--border-popover)',
+          color: 'var(--text-2)',
+          fontSize: 11,
+          fontFamily: 'var(--font-mono)',
+        }}
+      >
+        左键旋转 · 右键平移 · 滚轮缩放
       </div>
     </div>
   );

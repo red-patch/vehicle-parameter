@@ -1,281 +1,326 @@
-import { Alert, Input, Typography } from 'antd';
-import { ColumnWidthOutlined, ThunderboltOutlined, InboxOutlined } from '@ant-design/icons';
-import Section from './Section';
-import InputGroup from './InputGroup';
-import LinkedPair from './LinkedPair';
-import type { VehicleParams } from '../types';
-import type { RatioStatus } from '../useVehicleParams';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Input, Segmented, Select, Switch } from 'antd';
+import SearchInput from '../../common/SearchInput';
+import { CARGO_UNIT_SPECS, REGULATION_PROFILES } from '../engine/presets';
+import ConstraintControls from './ConstraintControls';
+import ParamRow from './ParamRow';
+import { SLIDER_PARAM_LIST, type SliderParamMeta } from './paramDefs';
+import type {
+  CargoUnitId,
+  DerivedMetrics,
+  DesignerDomain,
+  HealthIssue,
+  LinkageDelta,
+  RegulationProfileId,
+  VehicleParams,
+} from '../types';
 
 interface ParameterPanelProps {
   params: VehicleParams;
-  handleChange: (key: keyof VehicleParams, value: number) => void;
-  handleTireChange: (val: string) => void;
-  hasWheelConflict: boolean;
-  ratioInfo: { ratio: string; status: RatioStatus; msg: string };
-  isRearOverhangTooShort: boolean;
-  lastEditedKey: string;
+  derived: DerivedMetrics;
+  activeDomain: DesignerDomain;
+  onDomainChange: (d: DesignerDomain) => void;
+  focusedParamKey: keyof VehicleParams | null;
+  recentDeltas: LinkageDelta[];
+  highlightedKeys: Set<string>;
+  healthIssues: HealthIssue[];
+  onPreview: (key: keyof VehicleParams, value: number | string | boolean | null) => void;
+  onCommitSlider: () => void;
+  onCommitChange: (key: keyof VehicleParams, value: number | string | boolean | null) => void;
+  onTireChange: (val: string) => void;
+  onSolveTargetVolume: (targetVolumeM3: number) => void;
 }
 
-const readonlyRowStyle: React.CSSProperties = {
-  display: 'flex',
-  justifyContent: 'space-between',
-  alignItems: 'center',
-  backgroundColor: 'var(--surface-2)',
-  padding: 8,
-  borderRadius: 8,
-  border: '1px solid var(--border-default)',
-  marginBottom: 8,
-};
+const DOMAIN_OPTIONS: Array<{ label: string; value: DesignerDomain }> = [
+  { label: '几何', value: 'geometry' },
+  { label: '三电', value: 'powertrain' },
+  { label: '机动感知', value: 'dynamics' },
+  { label: '装载法规', value: 'cargo' },
+];
 
 const ParameterPanel = ({
   params,
-  handleChange,
-  handleTireChange,
-  hasWheelConflict,
-  ratioInfo,
-  lastEditedKey,
+  derived,
+  activeDomain,
+  onDomainChange,
+  focusedParamKey,
+  recentDeltas,
+  highlightedKeys,
+  healthIssues,
+  onPreview,
+  onCommitSlider,
+  onCommitChange,
+  onTireChange,
+  onSolveTargetVolume,
 }: ParameterPanelProps) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const deltaByKey = useMemo(
+    () => new Map(recentDeltas.map(d => [d.key, d])),
+    [recentDeltas],
+  );
+  const alertKeys = useMemo(
+    () => new Set(healthIssues.filter(i => i.severity === 'error').map(i => i.targetKey)),
+    [healthIssues],
+  );
+
+  // 点击体检条目定位时自动滚动至目标参数行
+  useEffect(() => {
+    if (!focusedParamKey || !scrollContainerRef.current) return;
+    const el = scrollContainerRef.current.querySelector(
+      `[data-param-key="${String(focusedParamKey)}"]`,
+    );
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [focusedParamKey, activeDomain]);
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+
+  const visibleSliders = useMemo(() => {
+    if (trimmedQuery) {
+      return SLIDER_PARAM_LIST.filter(
+        item =>
+          item.label.toLowerCase().includes(trimmedQuery) ||
+          String(item.key).toLowerCase().includes(trimmedQuery),
+      );
+    }
+    return SLIDER_PARAM_LIST.filter(item => item.domain === activeDomain);
+  }, [activeDomain, trimmedQuery]);
+
+  const renderSlider = (meta: SliderParamMeta) => (
+    <ParamRow
+      key={String(meta.key)}
+      paramKey={String(meta.key)}
+      label={meta.label}
+      value={Number(params[meta.key] ?? 0)}
+      unit={meta.unit}
+      min={meta.min}
+      max={meta.max}
+      step={meta.step}
+      formulaHint={meta.formulaHint}
+      alert={alertKeys.has(meta.key)}
+      focused={focusedParamKey === meta.key}
+      highlightedDelta={
+        highlightedKeys.has(String(meta.key)) ? deltaByKey.get(String(meta.key)) : undefined
+      }
+      onPreview={v => onPreview(meta.key, v)}
+      onCommitSlider={onCommitSlider}
+      onCommitInput={v => onCommitChange(meta.key, v)}
+    />
+  );
+
+  const causalPreview = recentDeltas.slice(0, 3);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Section 1: 整车定义 */}
-      <Section
-        title="1. 整车定义"
-        defaultExpanded
-        valueSummary={`${Math.round(params.overallLength)}×${Math.round(params.overallWidth)}×${params.overallHeight}`}
-        icon={<ColumnWidthOutlined />}
-      >
-        <InputGroup
-          label="底盘长度"
-          value={params.chassisLength}
-          unit="mm"
-          min={3000}
-          max={6000}
-          step={50}
-          highlight
-          onChange={(v) => handleChange('chassisLength', v)}
+    <div className="w-[308px] xl:w-[356px] shrink-0 surface-container border-r border-default flex flex-col min-h-0">
+      {/* 顶部域切换 + 全局参数检索 */}
+      <div className="p-3 border-b border-default flex flex-col gap-2 shrink-0">
+        <Segmented
+          block
+          size="small"
+          value={activeDomain}
+          onChange={v => onDomainChange(v as DesignerDomain)}
+          options={DOMAIN_OPTIONS}
         />
-        <div style={readonlyRowStyle}>
-          <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 500 }}>
-            整车长度(计算)
-          </Typography.Text>
-          <span style={{ fontFamily: 'monospace', fontWeight: 700, color: params.overallLength > params.chassisLength ? 'var(--warning-text)' : 'var(--text-1)' }}>
-            {Math.round(params.overallLength)}mm
-          </span>
-        </div>
-        <div style={readonlyRowStyle}>
-          <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 500 }}>
-            整车宽度(计算)
-          </Typography.Text>
-          <span style={{ fontFamily: 'monospace', color: 'var(--text-1)' }}>{Math.round(params.overallWidth)}mm</span>
-        </div>
-        <InputGroup
-          label="整车高度"
-          value={params.overallHeight}
-          unit="mm"
-          min={2000}
-          max={3000}
-          highlight
-          onChange={(v) => handleChange('overallHeight', v)}
+        <SearchInput
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder="搜索全部 30+ 整车参数…"
+          width="fluid"
         />
-      </Section>
+      </div>
 
-      {/* Section 2: 姿态角 */}
-      <Section
-        title="2. 姿态角"
-        defaultExpanded
-        valueSummary={`α${params.approachAngle}° β${params.departureAngle}°`}
-        icon={<ThunderboltOutlined />}
-      >
-        <LinkedPair
-          primaryLabel="接近角 α"
-          primaryKey="approachAngle"
-          primaryValue={params.approachAngle}
-          secondaryLabel="前最低点高"
-          secondaryKey="frontMinGroundClearance"
-          secondaryValue={params.frontMinGroundClearance}
-          onChange={(k, v) => handleChange(k as keyof VehicleParams, v)}
-          lastEditedKey={lastEditedKey}
-          overhangKey="chassisOverhangFront"
-          overhangValue={Math.round(params.chassisOverhangFront)}
-        />
-        <LinkedPair
-          primaryLabel="离去角 β"
-          primaryKey="departureAngle"
-          primaryValue={params.departureAngle}
-          secondaryLabel="后最低点高"
-          secondaryKey="rearMinGroundClearance"
-          secondaryValue={params.rearMinGroundClearance}
-          onChange={(k, v) => handleChange(k as keyof VehicleParams, v)}
-          lastEditedKey={lastEditedKey}
-          overhangKey="chassisOverhangRear"
-          overhangValue={Math.round(params.chassisOverhangRear)}
-        />
-      </Section>
-
-      {/* Section 3: 货厢与智驾 */}
-      <Section
-        title="3. 货厢与智驾"
-        defaultExpanded
-        valueSummary={`厢${Math.round(params.cargoLength)}×${Math.round(params.cargoWidth)} 智驾${params.frontModuleLength}`}
-        icon={<InboxOutlined />}
-      >
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <InputGroup
-            label="货箱长度"
-            value={params.cargoLength}
-            unit="mm"
-            min={2000}
-            max={5000}
-            highlight
-            onChange={(v) => handleChange('cargoLength', v)}
-          />
-          <InputGroup
-            label="货箱宽度"
-            value={params.cargoWidth}
-            unit="mm"
-            min={1400}
-            max={2500}
-            highlight
-            onChange={(v) => handleChange('cargoWidth', v)}
-          />
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <InputGroup
-            label="货箱尾部超出"
-            value={params.cargoRearOverhang}
-            unit="mm"
-            min={0}
-            max={1000}
-            onChange={(v) => handleChange('cargoRearOverhang', v)}
-          />
-          <InputGroup
-            label="智驾-货箱间隙"
-            value={params.cargoGap}
-            unit="mm"
-            min={0}
-            max={200}
-            onChange={(v) => handleChange('cargoGap', v)}
-          />
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <InputGroup
-            label="智驾模组长"
-            value={params.frontModuleLength}
-            unit="mm"
-            min={200}
-            max={1000}
-            onChange={(v) => handleChange('frontModuleLength', v)}
-          />
-          <InputGroup
-            label="智驾顶高"
-            value={params.sensorTopHeight}
-            unit="mm"
-            min={1800}
-            max={2500}
-            onChange={(v) => handleChange('sensorTopHeight', v)}
-          />
-        </div>
-        <div style={{ marginTop: 8, marginBottom: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 500, color: 'var(--text-2)', marginBottom: 4 }}>
-            <span>轮胎规格</span>
-            <span style={{ fontFamily: 'monospace', color: 'var(--brand)' }}>R={Math.round(params.wheelRadius)}mm</span>
-          </div>
-          <Input
-            value={params.tireSpec}
-            onChange={(e) => handleTireChange(e.target.value)}
-            placeholder="e.g. 215/75R16"
-            style={{ fontFamily: 'monospace', fontSize: 12 }}
-          />
-        </div>
-        {hasWheelConflict && <Alert type="warning" showIcon message="轮包干涉！请提升货台高度。" />}
-      </Section>
-
-      {/* Section 4: 底盘配置 */}
-      <Section
-        title="4. 底盘配置"
-        defaultExpanded={false}
-        valueSummary={`轴${params.wheelbase} 轮${params.trackWidth} 宽${params.chassisWidth}`}
-      >
-        {ratioInfo.status === 'warning' ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={`轴轮比: ${ratioInfo.ratio}`}
-            description={ratioInfo.msg}
-            style={{ marginBottom: 8 }}
-          />
-        ) : (
-          <Alert
-            type="success"
-            showIcon
-            message={`轴轮比: ${ratioInfo.ratio}`}
-            description={ratioInfo.msg}
-            style={{ marginBottom: 8 }}
+      {/* 中部参数列表 */}
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
+        {!trimmedQuery && activeDomain === 'geometry' && (
+          <ConstraintControls
+            params={params}
+            onCommitChange={onCommitChange}
+            onSolveTargetVolume={onSolveTargetVolume}
           />
         )}
-        <InputGroup
-          label="轮距"
-          value={params.trackWidth}
-          unit="mm"
-          min={1000}
-          max={2000}
-          highlight
-          onChange={(v) => handleChange('trackWidth', v)}
-        />
-        <InputGroup
-          label="底盘宽度"
-          value={params.chassisWidth}
-          unit="mm"
-          min={1000}
-          max={2000}
-          onChange={(v) => handleChange('chassisWidth', v)}
-        />
-        <InputGroup
-          label="轴距"
-          value={params.wheelbase}
-          unit="mm"
-          min={2000}
-          max={3500}
-          onChange={(v) => handleChange('wheelbase', v)}
-        />
-        <InputGroup
-          label="前悬"
-          value={params.chassisOverhangFront}
-          unit="mm"
-          min={600}
-          max={1500}
-          onChange={(v) => handleChange('chassisOverhangFront', v)}
-        />
-        <InputGroup
-          label="底盘离地间隙"
-          value={params.chassisGroundClearance}
-          unit="mm"
-          min={150}
-          max={500}
-          onChange={(v) => handleChange('chassisGroundClearance', v)}
-        />
-        <InputGroup
-          label="货台离地高度"
-          value={params.platformHeight}
-          unit="mm"
-          min={400}
-          max={1000}
-          alert={hasWheelConflict}
-          onChange={(v) => handleChange('platformHeight', v)}
-        />
-      </Section>
 
-      {/* Section 5: 货厢壁厚 */}
-      <Section title="5. 货厢壁厚" defaultExpanded={false} valueSummary={`${params.cargoWallThickness}mm`}>
-        <InputGroup
-          label="壁厚"
-          value={params.cargoWallThickness}
-          unit="mm"
-          min={0}
-          max={200}
-          onChange={(v) => handleChange('cargoWallThickness', v)}
-        />
-      </Section>
+        {!trimmedQuery && activeDomain === 'dynamics' && (
+          <div
+            className="rounded-lg border border-default p-2.5 flex flex-col gap-2"
+            style={{ background: 'var(--surface-3)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+                四轮反向转向 (4WS)
+              </span>
+              <Switch
+                size="small"
+                checked={params.isFourWheelSteer}
+                onChange={checked => onCommitChange('isFourWheelSteer', checked)}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+                前向近场补盲雷达
+              </span>
+              <Switch
+                size="small"
+                checked={params.hasFrontBlindLidar}
+                onChange={checked => onCommitChange('hasFrontBlindLidar', checked)}
+              />
+            </div>
+          </div>
+        )}
+
+        {!trimmedQuery && activeDomain === 'cargo' && (
+          <div
+            className="rounded-lg border border-default p-2.5 flex flex-col gap-2.5"
+            style={{ background: 'var(--surface-3)' }}
+          >
+            <div className="flex flex-col gap-1">
+              <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+                标准载具（俯视/侧视实时排布）
+              </span>
+              <Select
+                size="small"
+                value={params.cargoUnitType}
+                onChange={v => onCommitChange('cargoUnitType', v as CargoUnitId)}
+                options={(Object.keys(CARGO_UNIT_SPECS) as CargoUnitId[]).map(k => ({
+                  value: k,
+                  label: CARGO_UNIT_SPECS[k].name,
+                }))}
+              />
+              <span className="text-3 tabular-nums" style={{ fontSize: 'var(--fs-caption)' }}>
+                最优方案：{derived.packingCols} 列 × {derived.packingRows} 行 ×{' '}
+                {derived.packingLayers} 层 = {derived.packingTotal} 件（利用率{' '}
+                {derived.packingUtilizationPct}%）
+              </span>
+            </div>
+
+            <div className="pt-2 border-t border-default flex flex-col gap-1">
+              <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+                法规场景红线预设
+              </span>
+              <Select
+                size="small"
+                value={params.regulationProfile}
+                onChange={v => onCommitChange('regulationProfile', v as RegulationProfileId)}
+                options={(Object.keys(REGULATION_PROFILES) as RegulationProfileId[]).map(k => ({
+                  value: k,
+                  label: REGULATION_PROFILES[k].name,
+                }))}
+              />
+              <span className="text-3" style={{ fontSize: 'var(--fs-caption)' }}>
+                {REGULATION_PROFILES[params.regulationProfile].description}
+              </span>
+              {params.regulationProfile === 'custom' && (
+                <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+                  <ParamRow
+                    paramKey="customRegMaxLength"
+                    label="限长"
+                    value={params.customRegMaxLength}
+                    unit="mm"
+                    min={2500}
+                    max={7000}
+                    step={50}
+                    onPreview={v => onPreview('customRegMaxLength', v)}
+                    onCommitSlider={onCommitSlider}
+                    onCommitInput={v => onCommitChange('customRegMaxLength', v)}
+                  />
+                  <ParamRow
+                    paramKey="customRegMaxWidth"
+                    label="限宽"
+                    value={params.customRegMaxWidth}
+                    unit="mm"
+                    min={1100}
+                    max={2600}
+                    step={50}
+                    onPreview={v => onPreview('customRegMaxWidth', v)}
+                    onCommitSlider={onCommitSlider}
+                    onCommitInput={v => onCommitChange('customRegMaxWidth', v)}
+                  />
+                  <ParamRow
+                    paramKey="customRegMaxHeight"
+                    label="限高"
+                    value={params.customRegMaxHeight}
+                    unit="mm"
+                    min={1600}
+                    max={4000}
+                    step={50}
+                    onPreview={v => onPreview('customRegMaxHeight', v)}
+                    onCommitSlider={onCommitSlider}
+                    onCommitInput={v => onCommitChange('customRegMaxHeight', v)}
+                  />
+                  <ParamRow
+                    paramKey="customRegMaxGvw"
+                    label="限重"
+                    value={params.customRegMaxGvw}
+                    unit="kg"
+                    min={1000}
+                    max={6000}
+                    step={100}
+                    onPreview={v => onPreview('customRegMaxGvw', v)}
+                    onCommitSlider={onCommitSlider}
+                    onCommitInput={v => onCommitChange('customRegMaxGvw', v)}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {visibleSliders.map(renderSlider)}
+
+        {/* 轮胎规格文本输入（位于几何域或搜索命中时显示） */}
+        {(activeDomain === 'geometry' ||
+          (trimmedQuery && '轮胎规格 tirespec'.includes(trimmedQuery))) && (
+          <div
+            data-param-key="tireSpec"
+            className="rounded-lg border border-default px-2.5 py-2"
+            style={{ background: 'var(--surface-2)' }}
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-1 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+                轮胎规格（联动轮径/胎宽/爬坡）
+              </span>
+              <span
+                className="text-brand font-mono tabular-nums"
+                style={{ fontSize: 'var(--fs-caption)' }}
+              >
+                R={Math.round(params.wheelRadius)} / W={derived.tireWidth}mm
+              </span>
+            </div>
+            <Input
+              size="small"
+              value={params.tireSpec}
+              onChange={e => onTireChange(e.target.value)}
+              placeholder="如 195/70R15LT 或 215/75R16LT"
+              style={{ fontFamily: 'var(--font-mono)' }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* 底部极简联动因果条 */}
+      <div
+        className="px-3 py-2 border-t border-default shrink-0"
+        style={{ background: 'var(--surface-3)', minHeight: 40 }}
+      >
+        {causalPreview.length === 0 ? (
+          <span className="text-3" style={{ fontSize: 'var(--fs-caption)' }}>
+            调整任意参数，将实时显示跨系统联动因果变化
+          </span>
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            <span className="text-brand font-medium" style={{ fontSize: 'var(--fs-caption)' }}>
+              {causalPreview[0].reason}
+            </span>
+            <span className="text-2 truncate tabular-nums" style={{ fontSize: 'var(--fs-caption)' }}>
+              {causalPreview
+                .map(d => `${d.label}: ${d.prev}→${d.next}${d.unit ?? ''}`)
+                .join(' · ')}
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

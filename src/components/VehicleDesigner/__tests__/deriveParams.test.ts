@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { deriveParams, toRad, toDeg, INITIAL_PARAMS } from '../deriveParams';
+import {
+  deriveParams,
+  deriveAllMetrics,
+  normalizeParams,
+  toRad,
+  toDeg,
+  INITIAL_PARAMS,
+} from '../deriveParams';
 
 describe('toRad/toDeg', () => {
   it('角度弧度互转', () => {
@@ -18,12 +25,10 @@ describe('deriveParams', () => {
       platformHeight: 700,
       cargoWallThickness: 30,
     });
-    // 内空高 = (2200-700) - 2*30 = 1440
     expect(p.cargoHeight).toBe(1500);
     expect(p.innerCargoHeight).toBe(1440);
     expect(p.innerCargoLength).toBe(4050 - 60);
     expect(p.innerCargoWidth).toBe(1600 - 60);
-    // 体积 (3990 * 1540 * 1440) / 1e9 ≈ 8.848224，四舍五入两位 → 8.85（字面量钉死，不循环推导）
     expect(p.innerCargoVolume).toBe(8.85);
   });
 
@@ -35,7 +40,6 @@ describe('deriveParams', () => {
       cargoGap: 10,
       cargoLength: 4050,
     });
-    // 货厢端 = 250 + 10 + 4050 = 4310 > 底盘 3700
     expect(p.actualOverallLength).toBe(4310);
     expect(p.cargoRearOverhang).toBe(4310 - 3700);
   });
@@ -48,5 +52,59 @@ describe('deriveParams', () => {
       wheelbase: 2200,
     });
     expect(p.chassisOverhangRear).toBe(700);
+  });
+});
+
+describe('normalizeParams & deriveAllMetrics (L4 五大域耦合)', () => {
+  it('兼容旧版残缺参数对象并自动补全 L4 默认字段', () => {
+    const legacy = { chassisLength: 3900, wheelbase: 2300 } as Partial<typeof INITIAL_PARAMS>;
+    const normalized = normalizeParams(legacy);
+    expect(normalized.chassisLength).toBe(3900);
+    expect(normalized.batteryKwh).toBeGreaterThan(0);
+    expect(normalized.maxSteerAngleDeg).toBeGreaterThan(0);
+  });
+
+  it('电量提升与智驾功耗增加会显著联动质量、厚度、续航与智驾能耗占比', () => {
+    const base = deriveAllMetrics(INITIAL_PARAMS);
+    const largerBat = deriveAllMetrics({ ...INITIAL_PARAMS, batteryKwh: 70, autonomousPowerW: 900 });
+    expect(largerBat.batteryMassKg).toBeGreaterThan(base.batteryMassKg);
+    expect(largerBat.batteryPackThicknessMm).toBeGreaterThan(base.batteryPackThicknessMm);
+    expect(largerBat.estimatedRangeKm).toBeGreaterThan(base.estimatedRangeKm);
+    expect(largerBat.autonomousEnergySharePct).toBeGreaterThan(base.autonomousEnergySharePct);
+  });
+
+  it('开启 4WS 显著减小最小转弯半径与掉头通道宽', () => {
+    const ws2 = deriveAllMetrics({ ...INITIAL_PARAMS, isFourWheelSteer: false });
+    const ws4 = deriveAllMetrics({ ...INITIAL_PARAMS, isFourWheelSteer: true });
+    expect(ws4.turningRadiusOuterM).toBeLessThan(ws2.turningRadiusOuterM);
+    expect(ws4.uTurnCorridorM).toBeLessThan(ws2.uTurnCorridorM);
+  });
+
+  it('加装前向补盲雷达显著缩短车头近场盲区', () => {
+    const noBlind = deriveAllMetrics({ ...INITIAL_PARAMS, hasFrontBlindLidar: false, lidarVfovDownDeg: 18 });
+    const withBlind = deriveAllMetrics({ ...INITIAL_PARAMS, hasFrontBlindLidar: true, lidarVfovDownDeg: 18 });
+    expect(withBlind.frontBlindSpotM).toBeLessThan(noBlind.frontBlindSpotM);
+  });
+
+  it('货厢高于主雷达时准确识别后向视野遮挡', () => {
+    const blocked = deriveAllMetrics({ ...INITIAL_PARAMS, overallHeight: 2450, sensorTopHeight: 2200 });
+    expect(blocked.rearLidarBlocked).toBe(true);
+    expect(blocked.rearBlockedAngleDeg).toBeGreaterThan(0);
+  });
+
+  it('周转箱装载排布会自动取横/竖最优方向', () => {
+    const p = deriveParams({
+      ...INITIAL_PARAMS,
+      cargoUnitType: 'tote',
+      cargoLength: 2460, // 内长 2400 -> 4个600 或 6个400
+      cargoWidth: 1660,  // 内宽 1600 -> 4个400 或 2个600
+      overallHeight: 2160, // 内高 1400 -> 4层350
+      platformHeight: 700,
+      cargoWallThickness: 30,
+    });
+    const m = deriveAllMetrics(p);
+    expect(m.packingLayers).toBe(4);
+    expect(m.packingTotal).toBe(4 * 4 * 4);
+    expect(m.packingUtilizationPct).toBeGreaterThan(50);
   });
 });

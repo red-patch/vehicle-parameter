@@ -301,9 +301,6 @@ const LIST_LEGACY_EXEMPT: Record<string, Partial<Record<(typeof LIST_RULES)[numb
     'ParameterWorkbench/AssetPool/AssetCard.tsx': { R14: 2 },
     'ParameterWorkbench/AssetPool/AssetFilterBar.tsx': { R14: 1 },
     'ParameterWorkbench/AssetBatchTagBar.tsx': { R14: 1, R13: 1 },
-    'VehicleDesigner/VehicleDesigner.tsx': { R14: 1 },
-    'VehicleDesigner/TopBar.tsx': { R14: 1 },
-    'VehicleDesigner/ParameterPanel/LinkedPair.tsx': { R14: 1 },
 };
 
 describe('列表区统一设计语言护栏（R11–R15）', () => {

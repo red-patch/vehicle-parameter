@@ -88,8 +88,9 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 
     // ── 整车设计（VehicleDesigner，仅设计器可见时生效） ──
     { id: 'designer.side', scope: 'vehicleDesigner', combo: '1', description: '切换到侧视图' },
-    { id: 'designer.front', scope: 'vehicleDesigner', combo: '2', description: '切换到前视图' },
-    { id: 'designer.3d', scope: 'vehicleDesigner', combo: '3', description: '切换到 3D 视图' },
+    { id: 'designer.top', scope: 'vehicleDesigner', combo: '2', description: '切换到俯视图' },
+    { id: 'designer.front', scope: 'vehicleDesigner', combo: '3', description: '切换到前视图' },
+    { id: 'designer.3d', scope: 'vehicleDesigner', combo: '4', description: '切换到 3D 视图' },
     { id: 'designer.undo', scope: 'vehicleDesigner', combo: 'mod+z', description: '撤销' },
     { id: 'designer.redo', scope: 'vehicleDesigner', combo: 'mod+shift+z', description: '重做' },
 
