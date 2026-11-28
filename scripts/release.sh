@@ -155,7 +155,10 @@ echo -e "${BLUE}---> 📦 同步版本号到 ${NEW_VERSION}...${NC}"
             || cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 >/dev/null 2>&1 \
             || true
     fi
-    git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+    git add package.json package-lock.json src-tauri/Cargo.toml
+    if git ls-files --error-unmatch src-tauri/Cargo.lock >/dev/null 2>&1; then
+        git add src-tauri/Cargo.lock
+    fi
     git commit -m "chore(release): ${TAG_NAME}"
 )
 
