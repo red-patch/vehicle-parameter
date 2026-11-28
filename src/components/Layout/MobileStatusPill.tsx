@@ -9,7 +9,7 @@ import {
 } from '../../hooks/useMobileStatus';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useVehicleStore } from '../../store/vehicleStore';
-import { useRegulationStore } from '../../store/regulationStore';
+import { resolveRegulationRoot } from '../../utils/regulationTypes';
 import { getVehicleProductName } from '../../utils/vehicleInstance';
 import { formatErrorMessage } from '../../utils/errorMessage';
 import StatusDot, { type StatusTone } from '../common/StatusDot';
@@ -26,7 +26,7 @@ interface MobileStatusPillProps {
  */
 const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath }) => {
     const openSettings = useSettingsStore((s) => s.open);
-    const regulationRoot = useRegulationStore((s) => s.rootPath);
+    const regulationRoot = resolveRegulationRoot(assetLibraryPath);
     const selectedProductNames = useVehicleStore((s) => s.selectedProductNames);
     const { status, refresh } = useMobileStatus(assetLibraryPath, { autoStartOnMount: true });
     const [open, setOpen] = useState(false);
@@ -122,7 +122,7 @@ const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath })
     const content = (
         <div className="w-[280px] space-y-3">
             <div className="flex items-center justify-between gap-2">
-                <StatusDot tone={dotTone}>
+                <StatusDot tone={dotTone} pulse={relayConnecting}>
                     <span className="font-medium text-body">
                         {isPaused ? '手机查看已暂停' : '正在对手机开放（只读）'}
                     </span>
@@ -159,7 +159,7 @@ const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath })
             </div>
 
             {pairing && (
-                <div className="rounded-md border border-default p-2.5 flex flex-col items-center gap-2 text-center">
+                <div className="rounded-md border border-default p-2.5 flex flex-col items-center gap-2 text-center vp-reveal-down">
                     {qrTarget && (
                         <QRCode
                             type="svg"
@@ -233,7 +233,7 @@ const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath })
             >
                 <span
                     aria-hidden
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${relayConnecting ? 'vp-dot-pulse' : ''}`}
                     style={{
                         backgroundColor: isPaused
                             ? 'var(--text-4)'
@@ -242,6 +242,7 @@ const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath })
                                 : relayConnecting
                                     ? 'var(--info)'
                                     : 'var(--success)',
+                        color: relayConnecting ? 'var(--info)' : undefined,
                     }}
                 />
                 <MobileOutlined className="text-3" />

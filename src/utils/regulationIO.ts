@@ -7,7 +7,15 @@
  * 非桌面环境下宁可明确报错，也不给一份行为不同的实现。
  */
 
-import type { FirstPageHints, RegulationScanResult, RegulationSidecar } from './regulationTypes';
+import type {
+    ArchiveRegulationResult,
+    ExternalRegulationCandidate,
+    FirstPageHints,
+    GbVerifyResult,
+    RegulationMigrationResult,
+    RegulationScanResult,
+    RegulationSidecar,
+} from './regulationTypes';
 
 export class NotDesktopError extends Error {
     constructor() {
@@ -48,3 +56,36 @@ export const extractHints = async (fullPath: string): Promise<FirstPageHints | n
         return null;
     }
 };
+
+/** 预览外部拖入或选取的 PDF 文件（Rust 单源解析文件名，支持目录自动展开） */
+export const inspectExternalFiles = (paths: string[]): Promise<ExternalRegulationCandidate[]> =>
+    invokeCore<ExternalRegulationCandidate[]>('inspect_external_regulation_files', { paths });
+
+/** 将外部 PDF 归档复制到 `{资产库}/法规标准/`（保留原文件名，重名自动加序号） */
+export const archiveRegulationFiles = (
+    root: string,
+    sources: string[],
+    trashOriginals = false,
+): Promise<ArchiveRegulationResult[]> =>
+    invokeCore<ArchiveRegulationResult[]>('archive_regulation_files', {
+        root,
+        sources,
+        trashOriginals,
+    });
+
+/** 将旧独立法规目录安全复制迁移至 `{资产库}/法规标准/` */
+export const migrateRegulationLibrary = (
+    fromRoot: string,
+    toRoot: string,
+): Promise<RegulationMigrationResult> =>
+    invokeCore<RegulationMigrationResult>('migrate_regulation_library', { fromRoot, toRoot });
+
+/** 向全国标准信息公共服务平台（SAMR）核验单条国标 */
+export const verifyGbStandard = (
+    standardNo: string,
+    year?: string | null,
+): Promise<GbVerifyResult> =>
+    invokeCore<GbVerifyResult>('verify_gb_standard', {
+        standardNo,
+        year: year ?? null,
+    });

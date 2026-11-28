@@ -16,6 +16,7 @@ import {
     MenuUnfoldOutlined,
     FolderOpenOutlined,
     ShoppingOutlined,
+    CloseOutlined,
 } from '@ant-design/icons';
 import { useThemeStore } from '../../store/themeStore';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -26,12 +27,14 @@ import { reloadCustomFields } from '../../utils/fieldLists';
 import { reloadBidMappings } from '../../utils/bidFieldMapping';
 import { preloadEnumData } from '../../utils/attributeEnums';
 import { reloadCustomAssetTagGroups } from '../../utils/assetTagGroups';
-import { getVehicleProductName } from '../../utils/vehicleInstance';
+import { getVehicleProductName, parseVehicleInstanceKey } from '../../utils/vehicleInstance';
+import { useClearWorkspace } from '../ParameterWorkbench/AssetPool/useClearWorkspace';
 import SettingsModal from '../Settings/SettingsModal';
 import GlobalSearchModal from '../GlobalSearch/GlobalSearchModal';
 import MobileStatusPill from './MobileStatusPill';
 import { APP_NAME } from '../../constants/app';
 import { findSaveButton, findSearchInput, findTopmostCloseButton, isInsideOverlay } from '../../utils/hotkeyScope';
+import { useValueChanged } from '../../hooks/useValueChanged';
 
 interface MainLayoutProps {
     children: ReactNode;
@@ -81,6 +84,7 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 const NARROW_BREAKPOINT = 1120;
+const EMPTY_SELECTED: string[] = [];
 
 const findNavMeta = (tabKey: string): { groupLabel: string; itemLabel: string } => {
     for (const group of NAV_GROUPS) {
@@ -93,7 +97,11 @@ const findNavMeta = (tabKey: string): { groupLabel: string; itemLabel: string } 
 const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', onTabChange }) => {
     const { isDarkMode, toggleDarkMode } = useThemeStore();
     const assetLibraryPath = useVehicleStore((state) => state.assetLibraryPath);
-    const selectedProductNames = useVehicleStore((state) => state.selectedProductNames) ?? [];
+    const selectedProductNames = useVehicleStore((state) => state.selectedProductNames) ?? EMPTY_SELECTED;
+    const removeActiveAsset = useVehicleStore((state) => state.removeActiveAsset);
+    const setSelectedProductNames = useVehicleStore((state) => state.setSelectedProductNames);
+    const setCompareProducts = useVehicleStore((state) => state.setCompareProducts);
+    const clearWorkspace = useClearWorkspace();
     const openSettings = useSettingsStore((state) => state.open);
     const sidebarCollapsed = useSettingsStore((state) => state.sidebarCollapsed);
     const toggleSidebarPref = useSettingsStore((state) => state.toggleSidebar);
@@ -180,12 +188,36 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
 
     const { groupLabel, itemLabel } = useMemo(() => findNavMeta(activeTab), [activeTab]);
     const workspaceCount = selectedProductNames.length;
+    const workspaceCountBump = useValueChanged(workspaceCount);
+
+    const handleRemoveFromWorkspace = React.useCallback((instanceKey: string) => {
+        const parsed = parseVehicleInstanceKey(instanceKey);
+        if (parsed && parsed.source === 'asset' && parsed.fileName && removeActiveAsset) {
+            removeActiveAsset(parsed.fileName, parsed.productName);
+        } else {
+            setSelectedProductNames?.(selectedProductNames.filter((k) => k !== instanceKey));
+        }
+    }, [removeActiveAsset, setSelectedProductNames, selectedProductNames]);
 
     const workspacePopoverContent = (
-        <div className="w-[260px] space-y-2.5">
-            <div className="flex items-center justify-between">
-                <span className="text-body font-medium text-1">当前工作集</span>
-                <span className="text-caption text-3 tabular-nums">{workspaceCount} 款车型</span>
+        <div className="w-[276px] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                    <span className="text-body font-medium text-1">当前工作集</span>
+                    <span className="text-caption text-3 tabular-nums">{workspaceCount} 款车型</span>
+                </div>
+                {workspaceCount > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            clearWorkspace();
+                            setWorkspacePopoverOpen(false);
+                        }}
+                        className="text-caption text-3 hover:text-danger-text transition-colors"
+                    >
+                        清空
+                    </button>
+                )}
             </div>
             {workspaceCount > 0 ? (
                 <ul className="m-0 p-0 list-none max-h-[220px] overflow-y-auto space-y-1">
@@ -194,11 +226,20 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                         return (
                             <li
                                 key={key}
-                                className="flex items-center gap-1.5 px-2 py-1 rounded text-aux text-2 surface-inset truncate"
+                                className="group flex items-center gap-1.5 pl-2 pr-1 py-1 rounded text-aux text-2 surface-inset"
                                 title={name}
                             >
                                 <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--asset-active-dot)' }} />
-                                <span className="truncate">{name}</span>
+                                <span className="flex-1 min-w-0 truncate">{name}</span>
+                                <button
+                                    type="button"
+                                    aria-label={`移出 ${name}`}
+                                    title="移出工作集"
+                                    onClick={() => handleRemoveFromWorkspace(key)}
+                                    className="w-5 h-5 rounded shrink-0 inline-flex items-center justify-center text-3 opacity-60 group-hover:opacity-100 hover:text-danger-text hover:bg-danger-weak transition-colors"
+                                >
+                                    <CloseOutlined className="text-[11px]" />
+                                </button>
                             </li>
                         );
                     })}
@@ -213,29 +254,43 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     尚未选择车型，可在「车型资产」中勾选加入工作集。
                 </div>
             )}
-            <div className="flex items-center gap-2 pt-2 border-t border-default">
-                <Button
-                    size="small"
-                    className="flex-1"
-                    onClick={() => {
-                        setWorkspacePopoverOpen(false);
-                        onTabChange?.('pool');
-                    }}
-                >
-                    前往车型资产
-                </Button>
-                {workspaceCount >= 2 && (
+            <div className="flex items-center gap-1.5 pt-2 border-t border-default">
+                {workspaceCount === 0 ? (
                     <Button
                         size="small"
-                        type="primary"
                         className="flex-1"
                         onClick={() => {
                             setWorkspacePopoverOpen(false);
-                            onTabChange?.('compare');
+                            onTabChange?.('pool');
                         }}
                     >
-                        去版本对比
+                        前往车型资产
                     </Button>
+                ) : (
+                    <>
+                        <Button
+                            size="small"
+                            className="flex-1"
+                            onClick={() => {
+                                setWorkspacePopoverOpen(false);
+                                onTabChange?.('fill');
+                            }}
+                        >
+                            去填报
+                        </Button>
+                        <Button
+                            size="small"
+                            type={workspaceCount >= 2 ? 'primary' : 'default'}
+                            className="flex-1"
+                            onClick={() => {
+                                setCompareProducts?.(selectedProductNames);
+                                setWorkspacePopoverOpen(false);
+                                onTabChange?.('compare');
+                            }}
+                        >
+                            去对比
+                        </Button>
+                    </>
                 )}
             </div>
         </div>
@@ -343,9 +398,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                             <ShoppingOutlined className={workspaceCount > 0 ? 'text-brand' : 'text-3'} />
                             <span>工作集</span>
                             <span
+                                key={workspaceCountBump}
                                 className={`font-mono tabular-nums font-medium ${
                                     workspaceCount > 0 ? 'text-brand' : 'text-3'
-                                }`}
+                                } ${workspaceCountBump > 0 ? 'inline-block vp-count-bump' : ''}`}
                             >
                                 {workspaceCount}
                             </span>
@@ -375,7 +431,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                         {NAV_GROUPS.map((group, groupIdx) => (
                             <div key={group.id} className="flex flex-col gap-1">
                                 {!effectiveCollapsed ? (
-                                    <div className="px-2 pb-1 text-caption font-medium text-3 tracking-wide">
+                                    <div className="px-2 pb-1 text-caption font-medium text-3 tracking-wide whitespace-nowrap">
                                         {group.label}
                                     </div>
                                 ) : (
@@ -391,7 +447,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                             aria-label={item.label}
                                             aria-current={active ? 'page' : undefined}
                                             onClick={() => onTabChange?.(item.key)}
-                                            className={`vp-nav-item w-full flex items-center rounded-md text-body transition-colors ${
+                                            className={`vp-nav-item w-full flex items-center rounded-md text-body ${
                                                 effectiveCollapsed
                                                     ? 'justify-center h-9 px-0'
                                                     : 'gap-2.5 h-8 px-2.5 text-left'
@@ -409,7 +465,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                                 {item.icon}
                                             </span>
                                             {!effectiveCollapsed && (
-                                                <span className="truncate">{item.label}</span>
+                                                <span className="truncate whitespace-nowrap">{item.label}</span>
                                             )}
                                         </button>
                                     );
@@ -435,9 +491,11 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                         type="button"
                                         aria-label={isDarkMode ? '亮色模式' : '暗色模式'}
                                         onClick={toggleDarkMode}
-                                        className="w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                        className="vp-pressable w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover"
                                     >
-                                        {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
+                                        <span key={isDarkMode ? 'dark' : 'light'} className="vp-icon-spin-in inline-flex items-center justify-center">
+                                            {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
+                                        </span>
                                     </button>
                                 </Tooltip>
                                 <Tooltip placement="right" title={`设置（${formatShortcut('mod+,')}）`}>
@@ -446,7 +504,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                         data-testid="open-settings"
                                         aria-label="设置"
                                         onClick={() => openSettings()}
-                                        className="w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                        className="vp-pressable w-full h-8 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover"
                                     >
                                         <SettingOutlined />
                                     </button>
@@ -458,25 +516,25 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                     type="button"
                                     aria-label={isDarkMode ? '亮色模式' : '暗色模式'}
                                     onClick={toggleDarkMode}
-                                    className="w-full h-8 px-2.5 rounded-md flex items-center gap-2.5 text-body text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                    className="vp-pressable w-full h-8 px-2.5 rounded-md flex items-center gap-2.5 text-body text-2 hover:text-1 hover:bg-surface-hover"
                                 >
-                                    <span className="text-[15px] text-3 inline-flex">
+                                    <span key={isDarkMode ? 'dark' : 'light'} className="vp-icon-spin-in text-[15px] text-3 inline-flex items-center justify-center shrink-0">
                                         {isDarkMode ? <SunOutlined /> : <MoonOutlined />}
                                     </span>
-                                    <span className="truncate">{isDarkMode ? '亮色模式' : '暗色模式'}</span>
+                                    <span className="truncate whitespace-nowrap">{isDarkMode ? '亮色模式' : '暗色模式'}</span>
                                 </button>
                                 <button
                                     type="button"
                                     data-testid="open-settings"
                                     aria-label="设置"
                                     onClick={() => openSettings()}
-                                    className="w-full h-8 px-2.5 rounded-md flex items-center justify-between text-body text-2 hover:text-1 hover:bg-surface-hover transition-colors"
+                                    className="vp-pressable w-full h-8 px-2.5 rounded-md flex items-center justify-between text-body text-2 hover:text-1 hover:bg-surface-hover"
                                 >
                                     <span className="flex items-center gap-2.5 min-w-0">
-                                        <span className="text-[15px] text-3 inline-flex">
+                                        <span className="text-[15px] text-3 inline-flex shrink-0">
                                             <SettingOutlined />
                                         </span>
-                                        <span className="truncate">设置</span>
+                                        <span className="truncate whitespace-nowrap">设置</span>
                                     </span>
                                     <kbd className="vp-kbd">{formatShortcut('mod+,')}</kbd>
                                 </button>

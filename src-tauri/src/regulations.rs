@@ -20,6 +20,8 @@ use std::sync::OnceLock;
 
 /// 旁路文件名（位于法规库根目录）
 pub const SIDECAR_NAME: &str = "_regulations.json";
+/// 统一收口在资产库根目录下的固定法规子目录名（设计 2026-11-22 §2.1）
+pub const REGULATION_DIR_NAME: &str = "法规标准";
 /// 默认扫描深度上限
 const DEFAULT_MAX_DEPTH: usize = 8;
 
@@ -167,6 +169,9 @@ pub struct RegulationSidecar {
     pub sites: Vec<SiteTemplate>,
     #[serde(default)]
     pub records: Vec<RegulationRecord>,
+    /// 用户显式忽略的相对文件路径（如过程文件、研究报告），扫描时不再反复提示「未登记」
+    #[serde(default)]
+    pub ignored_files: Vec<String>,
 }
 
 impl Default for RegulationSidecar {
@@ -177,6 +182,7 @@ impl Default for RegulationSidecar {
             vocab: RegulationVocab::default(),
             sites: default_sites(),
             records: Vec::new(),
+            ignored_files: Vec::new(),
         }
     }
 }
@@ -192,7 +198,47 @@ pub struct UnregisteredFile {
     pub parsed: ParsedName,
 }
 
-/// 扫描结果：一条命令给全「记录 + 未登记 + 引用失效」
+/// 外部拖入/选取的候选 PDF 文件（归档确认弹窗用，保持 Rust 单源解析）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalRegulationCandidate {
+    /// 磁盘绝对路径
+    pub source_path: String,
+    /// 原始文件名（不含目录）
+    pub base_name: String,
+    pub file_size: u64,
+    pub not_downloaded: bool,
+    pub parsed: ParsedName,
+}
+
+/// 单个外部 PDF 归档入库结果
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveRegulationResult {
+    pub source_path: String,
+    /// 归档后相对法规库根的路径
+    pub file_name: String,
+    pub file_size: u64,
+    pub not_downloaded: bool,
+    /// true = 源本就在法规库内，直接复用未复制
+    pub already_in_library: bool,
+    /// true = 原文件已按用户要求移入系统废纸篓
+    pub trashed: bool,
+    pub error: Option<String>,
+}
+
+/// 旧独立法规库目录 → `{资产库}/法规标准/` 安全迁移摘要
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RegulationMigrationResult {
+    pub copied_files: usize,
+    pub skipped_existing_files: usize,
+    pub skipped_dataless_files: Vec<String>,
+    pub merged_records: usize,
+    pub skipped_conflict_records: usize,
+}
+
+/// 扫描结果：一条命令给全「记录 + 未登记 + 引用失效 + 已忽略数」
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct RegulationScanResult {
@@ -202,6 +248,8 @@ pub struct RegulationScanResult {
     pub unregistered: Vec<UnregisteredFile>,
     /// 旁路文件是否存在
     pub sidecar_exists: bool,
+    /// 命中 ignoredFiles 被静默过滤掉的盘上文件数
+    pub ignored_count: usize,
 }
 
 /// 文件名解析结果
@@ -789,10 +837,16 @@ fn scan_blocking(root: String, max_depth: usize) -> Result<RegulationScanResult,
             records: Vec::new(),
             unregistered: Vec::new(),
             sidecar_exists: false,
+            ignored_count: 0,
         });
     }
     let sidecar_exists = sidecar_path(&root).exists();
     let mut sidecar = read_sidecar_blocking(root.clone())?;
+    let ignored_set: HashSet<String> = sidecar
+        .ignored_files
+        .iter()
+        .map(|s| s.replace('\\', "/"))
+        .collect();
 
     // 收集盘上 PDF
     struct OnDisk {
@@ -865,20 +919,25 @@ fn scan_blocking(root: String, max_depth: usize) -> Result<RegulationScanResult,
         }
     }
 
-    // 未登记文件
-    let mut unregistered: Vec<UnregisteredFile> = on_disk
-        .iter()
-        .filter(|(n, _)| !claimed.contains(n))
-        .map(|(n, m)| {
-            let base = n.rsplit('/').next().unwrap_or(n);
-            UnregisteredFile {
-                file_name: n.clone(),
-                file_size: m.size,
-                not_downloaded: m.not_downloaded,
-                parsed: parse_file_name(base),
-            }
-        })
-        .collect();
+    // 未登记文件（排除已忽略项）
+    let mut ignored_count = 0usize;
+    let mut unregistered: Vec<UnregisteredFile> = Vec::new();
+    for (n, m) in &on_disk {
+        if claimed.contains(n) {
+            continue;
+        }
+        if ignored_set.contains(n) {
+            ignored_count += 1;
+            continue;
+        }
+        let base = n.rsplit('/').next().unwrap_or(n);
+        unregistered.push(UnregisteredFile {
+            file_name: n.clone(),
+            file_size: m.size,
+            not_downloaded: m.not_downloaded,
+            parsed: parse_file_name(base),
+        });
+    }
     unregistered.sort_by(|a, b| a.file_name.cmp(&b.file_name));
 
     Ok(RegulationScanResult {
@@ -886,6 +945,7 @@ fn scan_blocking(root: String, max_depth: usize) -> Result<RegulationScanResult,
         records: sidecar.records,
         unregistered,
         sidecar_exists,
+        ignored_count,
     })
 }
 
@@ -902,6 +962,380 @@ pub async fn scan_regulations(
     tauri::async_runtime::spawn_blocking(move || scan_blocking(root, depth))
         .await
         .map_err(|e| format!("扫描法规库任务失败: {e}"))?
+}
+
+// ==================== 主动归档入库与旧目录安全迁移 ====================
+
+/// 清洗外部文件名（保留原名语义，仅替换路径非法字符与控制字符）
+fn sanitize_archive_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "未命名法规.pdf".into()
+    } else if trimmed.to_lowercase().ends_with(".pdf") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.pdf")
+    }
+}
+
+/// 在目标根目录生成不撞名的文件名（永不静默覆盖）：`原名.pdf` -> `原名 (2).pdf` -> `原名 (3).pdf`…
+fn resolve_unique_archive_name(root: &Path, desired: &str) -> String {
+    let clean = sanitize_archive_filename(desired);
+    if !root.join(&clean).exists() {
+        return clean;
+    }
+    let stem = clean
+        .strip_suffix(".pdf")
+        .or_else(|| clean.strip_suffix(".PDF"))
+        .unwrap_or(&clean);
+    let mut seq = 2u32;
+    loop {
+        let candidate = format!("{stem} ({seq}).pdf");
+        if !root.join(&candidate).exists() {
+            return candidate;
+        }
+        seq += 1;
+    }
+}
+
+fn inspect_external_files_blocking(paths: Vec<String>) -> Vec<ExternalRegulationCandidate> {
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut out: Vec<ExternalRegulationCandidate> = Vec::new();
+
+    let mut push_pdf = |p: PathBuf| {
+        let canonical = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+        if !seen.insert(canonical) {
+            return;
+        }
+        let Some(base_name) = p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()) else {
+            return;
+        };
+        if !base_name.to_lowercase().ends_with(".pdf") {
+            return;
+        }
+        let (file_size, not_downloaded) = match std::fs::metadata(&p) {
+            Ok(m) => (m.len(), is_dataless(&m)),
+            Err(_) => (0, false),
+        };
+        out.push(ExternalRegulationCandidate {
+            source_path: p.to_string_lossy().to_string(),
+            parsed: parse_file_name(&base_name),
+            base_name,
+            file_size,
+            not_downloaded,
+        });
+    };
+
+    for raw in paths {
+        let p = PathBuf::from(&raw);
+        if !p.exists() {
+            continue;
+        }
+        if p.is_file() {
+            push_pdf(p);
+        } else if p.is_dir() {
+            let walker = walkdir::WalkDir::new(&p)
+                .max_depth(DEFAULT_MAX_DEPTH)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|e| {
+                    if e.file_type().is_dir() && e.depth() > 0 {
+                        return !is_noise_dir(&e.file_name().to_string_lossy());
+                    }
+                    true
+                });
+            for entry in walker.flatten() {
+                if entry.file_type().is_file() {
+                    push_pdf(entry.into_path());
+                }
+            }
+        }
+    }
+
+    out.sort_by(|a, b| a.base_name.cmp(&b.base_name));
+    out
+}
+
+/// 预览外部拖入/选取的 PDF 文件：单源解析文件名，供前端确认弹窗预填
+#[tauri::command]
+pub async fn inspect_external_regulation_files(
+    paths: Vec<String>,
+) -> Result<Vec<ExternalRegulationCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_external_files_blocking(paths))
+        .await
+        .map_err(|e| format!("解析外部法规文件任务失败: {e}"))
+}
+
+fn archive_files_blocking(
+    root: String,
+    sources: Vec<String>,
+    trash_originals: bool,
+) -> Result<Vec<ArchiveRegulationResult>, String> {
+    let root_path = PathBuf::from(&root);
+    if !root_path.exists() {
+        std::fs::create_dir_all(&root_path)
+            .map_err(|e| format!("无法创建法规标准目录 {root}: {e}"))?;
+    }
+    let root_canon = std::fs::canonicalize(&root_path).unwrap_or_else(|_| root_path.clone());
+
+    let mut results = Vec::with_capacity(sources.len());
+    for src in sources {
+        let src_path = PathBuf::from(&src);
+        if !src_path.is_file() {
+            results.push(ArchiveRegulationResult {
+                source_path: src,
+                file_name: String::new(),
+                file_size: 0,
+                not_downloaded: false,
+                already_in_library: false,
+                trashed: false,
+                error: Some("源文件不存在或不是文件".into()),
+            });
+            continue;
+        }
+        let meta = match std::fs::metadata(&src_path) {
+            Ok(m) => m,
+            Err(e) => {
+                results.push(ArchiveRegulationResult {
+                    source_path: src,
+                    file_name: String::new(),
+                    file_size: 0,
+                    not_downloaded: false,
+                    already_in_library: false,
+                    trashed: false,
+                    error: Some(format!("无法读取源文件信息: {e}")),
+                });
+                continue;
+            }
+        };
+        if is_dataless(&meta) {
+            results.push(ArchiveRegulationResult {
+                source_path: src,
+                file_name: String::new(),
+                file_size: meta.len(),
+                not_downloaded: true,
+                already_in_library: false,
+                trashed: false,
+                error: Some("文件尚未从云端下载到本机，请先下载后再导入".into()),
+            });
+            continue;
+        }
+
+        // 若源文件本就在法规库目录内，直接复用相对路径，不重复拷贝也不删除原件
+        let src_canon = std::fs::canonicalize(&src_path).unwrap_or_else(|_| src_path.clone());
+        if let Ok(rel) = src_canon.strip_prefix(&root_canon) {
+            results.push(ArchiveRegulationResult {
+                source_path: src,
+                file_name: rel.to_string_lossy().replace('\\', "/"),
+                file_size: meta.len(),
+                not_downloaded: false,
+                already_in_library: true,
+                trashed: false,
+                error: None,
+            });
+            continue;
+        }
+
+        let raw_name = src_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("未命名法规.pdf");
+        let final_name = resolve_unique_archive_name(&root_path, raw_name);
+        let dest = root_path.join(&final_name);
+
+        match std::fs::copy(&src_path, &dest) {
+            Ok(copied_bytes) => {
+                let trashed = if trash_originals {
+                    trash::delete(&src_path).is_ok()
+                } else {
+                    false
+                };
+                results.push(ArchiveRegulationResult {
+                    source_path: src,
+                    file_name: final_name,
+                    file_size: copied_bytes,
+                    not_downloaded: false,
+                    already_in_library: false,
+                    trashed,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                results.push(ArchiveRegulationResult {
+                    source_path: src,
+                    file_name: String::new(),
+                    file_size: 0,
+                    not_downloaded: false,
+                    already_in_library: false,
+                    trashed: false,
+                    error: Some(format!("归档复制失败: {e}")),
+                });
+            }
+        }
+    }
+
+    Ok(results)
+}
+
+/// 将外部法规 PDF 归档复制到 `{资产库}/法规标准/`（保留原文件名，冲突加序号，可选移原件进废纸篓）
+#[tauri::command]
+pub async fn archive_regulation_files(
+    root: String,
+    sources: Vec<String>,
+    trash_originals: Option<bool>,
+) -> Result<Vec<ArchiveRegulationResult>, String> {
+    let trash_flag = trash_originals.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || archive_files_blocking(root, sources, trash_flag))
+        .await
+        .map_err(|e| format!("归档法规文件任务失败: {e}"))?
+}
+
+fn record_merge_key(rec: &RegulationRecord) -> String {
+    let (id, embedded_year) = crate::regulation_verify::split_identity_year(&rec.standard_no);
+    let year = rec
+        .year
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or(embedded_year)
+        .unwrap_or_default();
+    format!("{id}@{year}")
+}
+
+fn migrate_library_blocking(
+    from_root: String,
+    to_root: String,
+) -> Result<RegulationMigrationResult, String> {
+    let src_root = PathBuf::from(&from_root);
+    let dst_root = PathBuf::from(&to_root);
+    if !src_root.exists() || !src_root.is_dir() {
+        return Err(format!("原法规目录不存在：{from_root}"));
+    }
+    if !dst_root.exists() {
+        std::fs::create_dir_all(&dst_root)
+            .map_err(|e| format!("无法创建目标法规目录 {to_root}: {e}"))?;
+    }
+    let src_canon = std::fs::canonicalize(&src_root).unwrap_or_else(|_| src_root.clone());
+    let dst_canon = std::fs::canonicalize(&dst_root).unwrap_or_else(|_| dst_root.clone());
+    if src_canon == dst_canon {
+        return Err("原目录与目标目录相同，无需迁移".into());
+    }
+    if dst_canon.starts_with(&src_canon) || src_canon.starts_with(&dst_canon) {
+        return Err("原目录与目标目录存在嵌套关系，为防递归复制已中止迁移".into());
+    }
+
+    let mut copied_files = 0usize;
+    let mut skipped_existing_files = 0usize;
+    let mut skipped_dataless_files: Vec<String> = Vec::new();
+
+    // 1. 递归复制非噪声文件（保留相对子目录结构，永不覆盖目标已有同名文件）
+    let walker = walkdir::WalkDir::new(&src_root)
+        .max_depth(DEFAULT_MAX_DEPTH)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.file_type().is_dir() && e.depth() > 0 {
+                return !is_noise_dir(&e.file_name().to_string_lossy());
+            }
+            true
+        });
+
+    for entry in walker.flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(&src_root) else {
+            continue;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str == SIDECAR_NAME {
+            // 旁路文件单独做安全合并，不直接覆盖
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if is_dataless(&meta) {
+                skipped_dataless_files.push(rel_str);
+                continue;
+            }
+        }
+        let dest = dst_root.join(rel);
+        if dest.exists() {
+            skipped_existing_files += 1;
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目标子目录失败 ({rel_str}): {e}"))?;
+        }
+        std::fs::copy(entry.path(), &dest)
+            .map_err(|e| format!("复制文件失败 ({rel_str}): {e}"))?;
+        copied_files += 1;
+    }
+
+    // 2. 合并旁路元数据（源有而目标无的记录并入；冲突保留目标版，永不静默覆盖）
+    let mut merged_records = 0usize;
+    let mut skipped_conflict_records = 0usize;
+    if sidecar_path(&from_root).exists() {
+        let src_sidecar = read_sidecar_blocking(from_root)?;
+        let mut dst_sidecar = read_sidecar_blocking(to_root.clone())?;
+
+        // 合并主题域词表
+        for d in src_sidecar.vocab.domains {
+            if !dst_sidecar.vocab.domains.contains(&d) {
+                dst_sidecar.vocab.domains.push(d);
+            }
+        }
+        // 合并已忽略文件
+        for ig in src_sidecar.ignored_files {
+            if !dst_sidecar.ignored_files.contains(&ig) {
+                dst_sidecar.ignored_files.push(ig);
+            }
+        }
+        // 合并记录
+        let mut existing_keys: HashSet<String> =
+            dst_sidecar.records.iter().map(record_merge_key).collect();
+        for rec in src_sidecar.records {
+            let key = record_merge_key(&rec);
+            if existing_keys.contains(&key) {
+                skipped_conflict_records += 1;
+            } else {
+                existing_keys.insert(key);
+                dst_sidecar.records.push(rec);
+                merged_records += 1;
+            }
+        }
+        write_sidecar_blocking(to_root, dst_sidecar)?;
+    }
+
+    Ok(RegulationMigrationResult {
+        copied_files,
+        skipped_existing_files,
+        skipped_dataless_files,
+        merged_records,
+        skipped_conflict_records,
+    })
+}
+
+/// 将旧独立法规库安全复制迁移至 `{资产库}/法规标准/`（保留原目录不动，绝不静默覆盖）
+#[tauri::command]
+pub async fn migrate_regulation_library(
+    from_root: String,
+    to_root: String,
+) -> Result<RegulationMigrationResult, String> {
+    tauri::async_runtime::spawn_blocking(move || migrate_library_blocking(from_root, to_root))
+        .await
+        .map_err(|e| format!("迁移法规库任务失败: {e}"))?
 }
 
 // ==================== 测试 ====================
@@ -1473,5 +1907,165 @@ mod tests {
         assert!(is_noise_dir("_源文件"));
         assert!(!is_noise_dir("01_智能驾驶-国标"));
         assert!(!is_noise_dir("08_标准知识卡"));
+    }
+
+    fn make_temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vpw-reg-{tag}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scan_filters_ignored_files_and_counts_them() {
+        let dir = make_temp_dir("ignore");
+        std::fs::write(dir.join("GB-1589-2016_外廓尺寸.pdf"), b"%PDF-1.4 dummy").unwrap();
+        std::fs::write(dir.join("某券商行业研报.pdf"), b"%PDF-1.4 report").unwrap();
+
+        let mut sc = RegulationSidecar::default();
+        sc.ignored_files.push("某券商行业研报.pdf".into());
+        write_sidecar_blocking(dir.to_string_lossy().to_string(), sc).unwrap();
+
+        let scan = scan_blocking(dir.to_string_lossy().to_string(), DEFAULT_MAX_DEPTH).unwrap();
+        assert_eq!(scan.ignored_count, 1);
+        assert_eq!(scan.unregistered.len(), 1);
+        assert_eq!(scan.unregistered[0].file_name, "GB-1589-2016_外廓尺寸.pdf");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archive_preserves_name_avoids_overwrite_and_reuses_in_library() {
+        let lib = make_temp_dir("arch-lib");
+        let ext = make_temp_dir("arch-ext");
+        let src = ext.join("GB-44495-2024_信息安全.pdf");
+        std::fs::write(&src, b"%PDF-1.4 v1").unwrap();
+
+        // 首次归档：保留原名
+        let r1 = archive_files_blocking(
+            lib.to_string_lossy().to_string(),
+            vec![src.to_string_lossy().to_string()],
+            false,
+        )
+        .unwrap();
+        assert_eq!(r1.len(), 1);
+        assert!(r1[0].error.is_none());
+        assert_eq!(r1[0].file_name, "GB-44495-2024_信息安全.pdf");
+        assert!(!r1[0].already_in_library);
+
+        // 第二次归档同名外部文件：自动加 (2)，绝不静默覆盖
+        let r2 = archive_files_blocking(
+            lib.to_string_lossy().to_string(),
+            vec![src.to_string_lossy().to_string()],
+            false,
+        )
+        .unwrap();
+        assert_eq!(r2[0].file_name, "GB-44495-2024_信息安全 (2).pdf");
+        assert!(lib.join("GB-44495-2024_信息安全.pdf").exists());
+        assert!(lib.join("GB-44495-2024_信息安全 (2).pdf").exists());
+
+        // 拖入库内已有文件：直接复用相对路径，不重复复制
+        let inside = lib.join("GB-44495-2024_信息安全.pdf");
+        let r3 = archive_files_blocking(
+            lib.to_string_lossy().to_string(),
+            vec![inside.to_string_lossy().to_string()],
+            false,
+        )
+        .unwrap();
+        assert!(r3[0].already_in_library);
+        assert_eq!(r3[0].file_name, "GB-44495-2024_信息安全.pdf");
+
+        let _ = std::fs::remove_dir_all(&lib);
+        let _ = std::fs::remove_dir_all(&ext);
+    }
+
+    #[test]
+    fn inspect_external_expands_folders_and_dedups() {
+        let dir = make_temp_dir("inspect");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let f1 = dir.join("sub/GB-7258-2017_安全技术条件.pdf");
+        std::fs::write(&f1, b"%PDF-1.4").unwrap();
+        std::fs::write(dir.join("sub/readme.txt"), b"ignore me").unwrap();
+
+        let got = inspect_external_files_blocking(vec![
+            dir.to_string_lossy().to_string(),
+            f1.to_string_lossy().to_string(),
+        ]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].parsed.standard_no, "GB 7258");
+        assert_eq!(got[0].parsed.year.as_deref(), Some("2017"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_copies_tree_merges_sidecar_and_never_overwrites() {
+        let src = make_temp_dir("mig-src");
+        let dst = make_temp_dir("mig-dst");
+
+        std::fs::create_dir_all(src.join("01_国标")).unwrap();
+        std::fs::write(src.join("01_国标/GB-1589-2016_外廓.pdf"), b"src-pdf").unwrap();
+        std::fs::write(src.join("dup.pdf"), b"src-dup").unwrap();
+        std::fs::write(dst.join("dup.pdf"), b"dst-original").unwrap();
+
+        let mut src_sc = RegulationSidecar::default();
+        let mut r_keep = RegulationRecord::new("GB 1589", "源端标题");
+        r_keep.year = Some("2016".into());
+        r_keep.file_name = Some("01_国标/GB-1589-2016_外廓.pdf".into());
+        let mut r_new = RegulationRecord::new("GB 7258", "运行安全");
+        r_new.year = Some("2017".into());
+        src_sc.records = vec![r_keep, r_new];
+        src_sc.ignored_files = vec!["draft.pdf".into()];
+        write_sidecar_blocking(src.to_string_lossy().to_string(), src_sc).unwrap();
+
+        let mut dst_sc = RegulationSidecar::default();
+        let mut r_existing = RegulationRecord::new("GB 1589", "目标端保留标题");
+        r_existing.year = Some("2016".into());
+        dst_sc.records = vec![r_existing];
+        write_sidecar_blocking(dst.to_string_lossy().to_string(), dst_sc).unwrap();
+
+        let res = migrate_library_blocking(
+            src.to_string_lossy().to_string(),
+            dst.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(res.copied_files, 1);
+        assert_eq!(res.skipped_existing_files, 1);
+        assert_eq!(res.merged_records, 1);
+        assert_eq!(res.skipped_conflict_records, 1);
+        // 目标已有文件未被覆盖
+        assert_eq!(std::fs::read(dst.join("dup.pdf")).unwrap(), b"dst-original");
+        assert!(dst.join("01_国标/GB-1589-2016_外廓.pdf").exists());
+        // 源目录仍完整保留
+        assert!(src.join("01_国标/GB-1589-2016_外廓.pdf").exists());
+        // 目标记录保留原有 GB 1589 并合并了 GB 7258
+        let merged = read_sidecar_blocking(dst.to_string_lossy().to_string()).unwrap();
+        assert_eq!(merged.records.len(), 2);
+        assert_eq!(
+            merged.records.iter().find(|r| r.standard_no == "GB 1589").unwrap().title,
+            "目标端保留标题"
+        );
+        assert!(merged.ignored_files.contains(&"draft.pdf".to_string()));
+
+        // 同目录与嵌套目录必须拒绝
+        assert!(migrate_library_blocking(
+            dst.to_string_lossy().to_string(),
+            dst.to_string_lossy().to_string(),
+        )
+        .is_err());
+        let nested = dst.join("child");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(migrate_library_blocking(
+            dst.to_string_lossy().to_string(),
+            nested.to_string_lossy().to_string(),
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dst);
     }
 }

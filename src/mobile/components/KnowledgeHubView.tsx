@@ -6,6 +6,7 @@ import {
     fetchRegulations,
     MobileApiError,
 } from '../api';
+import type { ResolvedMobileAsset } from '../assetHelpers';
 import { formatParamValue } from '../compareReport';
 import type {
     MobileAnnouncementDetail,
@@ -25,10 +26,10 @@ import {
     IconSearch,
 } from './Icons';
 
-type HubSubTab = 'announcements' | 'regulations' | 'ranking';
+type HubSubTab = 'announcements' | 'regulations';
 
 interface KnowledgeHubViewProps {
-    assets: MobileAssetSummary[];
+    resolvedAssets: ResolvedMobileAsset[];
     meta: MobileAssetMetaMap;
     compareList: string[];
     onOpenAsset: (asset: MobileAssetSummary) => void;
@@ -37,16 +38,8 @@ interface KnowledgeHubViewProps {
     onNotify: (msg: string) => void;
 }
 
-function parseCapacityKwh(raw: string | null): number | null {
-    if (!raw) return null;
-    const m = raw.match(/(\d+(?:\.\d+)?)/);
-    if (!m) return null;
-    const n = Number(m[1]);
-    return Number.isFinite(n) ? n : null;
-}
-
 const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
-    assets,
+    resolvedAssets,
     meta,
     compareList,
     onOpenAsset,
@@ -81,9 +74,6 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
         error: string | null;
     }>({ loaded: false, loading: false, configured: false, items: [], error: null });
     const [regStatusFilter, setRegStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-
-    // 指标排行维度
-    const [rankMetric, setRankMetric] = useState<'capacity' | 'completeness'>('capacity');
 
     const loadAnnouncements = async () => {
         setAnnState((p) => ({ ...p, loading: true, error: null }));
@@ -189,36 +179,17 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
         });
     }, [regState.items, regStatusFilter, query]);
 
-    const rankedAssets = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        const activeList = assets.filter((a) => {
-            const st = meta[a.fileName]?.status;
+    // 公告号 → 关联活体资产（在公告详情里可一键跳车或加入对比）
+    const linkedLiveAssets = useMemo(() => {
+        if (!activeAnn) return [];
+        const target = activeAnn.announceNo.trim().toLowerCase();
+        if (!target) return [];
+        return resolvedAssets.filter((r) => {
+            const st = meta[r.asset.fileName]?.status;
             if (st === 'superseded' || st === 'deprecated') return false;
-            if (!q) return true;
-            return [a.productName, a.manufacturerRaw ?? '', a.vehicleModel ?? '', a.capacityRaw ?? '']
-                .join(' ')
-                .toLowerCase()
-                .includes(q);
+            return r.asset.announceNos.some((no) => no.trim().toLowerCase() === target);
         });
-
-        const scored = activeList
-            .map((asset) => {
-                if (rankMetric === 'capacity') {
-                    const kwh = parseCapacityKwh(asset.capacityRaw);
-                    return { asset, score: kwh, display: kwh !== null ? `${kwh} kWh` : null };
-                }
-                const pct =
-                    asset.totalParams > 0
-                        ? Math.round((asset.filledParams / asset.totalParams) * 100)
-                        : 0;
-                return { asset, score: pct, display: `${pct}%（${asset.filledParams}/${asset.totalParams}）` };
-            })
-            .filter((x): x is { asset: MobileAssetSummary; score: number; display: string } => x.score !== null && x.display !== null)
-            .sort((a, b) => b.score - a.score || a.asset.productName.localeCompare(b.asset.productName, 'zh-CN'));
-
-        const maxScore = scored[0]?.score || 1;
-        return { list: scored.slice(0, 50), maxScore };
-    }, [assets, meta, rankMetric, query]);
+    }, [activeAnn, resolvedAssets, meta]);
 
     const compareSet = useMemo(() => new Set(compareList), [compareList]);
 
@@ -268,6 +239,43 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
                     </div>
                 </header>
                 <main className="m-content">
+                    {linkedLiveAssets.length > 0 && (
+                        <section style={{ marginBottom: 12 }}>
+                            <div className="m-subtitle" style={{ marginBottom: 6 }}>
+                                关联活体车型（{linkedLiveAssets.length}）
+                            </div>
+                            <div className="m-asset-list-compact">
+                                {linkedLiveAssets.map((r) => {
+                                    const inCompare = compareSet.has(r.asset.fileName);
+                                    return (
+                                        <div key={r.asset.fileName} className="m-asset-row">
+                                            <button
+                                                type="button"
+                                                className="m-asset-row-main"
+                                                onClick={() => onOpenAsset(r.asset)}
+                                            >
+                                                <div className="m-asset-row-title-line">
+                                                    <span className="m-asset-row-title">{r.displayName}</span>
+                                                </div>
+                                                <div className="m-asset-row-meta">
+                                                    {[r.vehicleFamily, r.capacityLabel, r.batteryBrand].filter(Boolean).join(' · ') || '查看详情'}
+                                                </div>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={`m-mini-compare-btn ${inCompare ? 'm-mini-compare-btn-active' : ''}`}
+                                                onClick={() => onToggleCompare(r.asset.fileName)}
+                                            >
+                                                {inCompare ? <IconCheck size={12} /> : <IconPlus size={12} />}
+                                                <span>{inCompare ? '已选' : '对比'}</span>
+                                            </button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </section>
+                    )}
+
                     {annDetailState.loading ? (
                         <div className="m-empty">正在读取公告参数明细…</div>
                     ) : annDetailState.error ? (
@@ -314,38 +322,33 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
     return (
         <div>
             <header className="m-header">
-                <div className="m-header-row" style={{ marginBottom: 10 }}>
+                <div className="m-header-row" style={{ marginBottom: 8 }}>
                     <div>
-                        <h1 className="m-title">资料库与排行</h1>
+                        <h1 className="m-title">资料库</h1>
                         <div className="m-subtitle">
                             {subTab === 'announcements'
                                 ? `已归档公告 ${filteredAnnouncements.length} 条`
-                                : subTab === 'regulations'
-                                    ? `法规标准 ${filteredRegulations.length} 条`
-                                    : `在用车型指标排行（前 ${rankedAssets.list.length} 款）`}
+                                : `法规标准 ${filteredRegulations.length} 条`}
                         </div>
                     </div>
-                    {subTab !== 'ranking' && (
-                        <button
-                            type="button"
-                            className="m-icon-btn"
-                            aria-label="刷新"
-                            onClick={() => {
-                                if (subTab === 'announcements') void loadAnnouncements();
-                                else void loadRegulations();
-                            }}
-                        >
-                            <IconRefresh size={16} />
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        className="m-icon-btn"
+                        aria-label="刷新"
+                        onClick={() => {
+                            if (subTab === 'announcements') void loadAnnouncements();
+                            else void loadRegulations();
+                        }}
+                    >
+                        <IconRefresh size={16} />
+                    </button>
                 </div>
 
-                <div className="m-seg m-seg-full" role="tablist" aria-label="资料库切换" style={{ marginBottom: 10 }}>
+                <div className="m-seg m-seg-full m-seg-2" role="tablist" aria-label="资料库切换" style={{ marginBottom: 8 }}>
                     {(
                         [
                             { key: 'announcements', label: '公告中心' },
                             { key: 'regulations', label: '法规标准' },
-                            { key: 'ranking', label: '指标排行' },
                         ] as const
                     ).map((item) => (
                         <button
@@ -373,9 +376,7 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
                         placeholder={
                             subTab === 'announcements'
                                 ? '搜索公告号、批次或车型名称…'
-                                : subTab === 'regulations'
-                                    ? '搜索 GB/T 标准号、标题或主题域…'
-                                    : '筛选参与排行的车型或主机厂…'
+                                : '搜索 GB/T 标准号、标题或主题域…'
                         }
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
@@ -414,27 +415,6 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
                         </div>
                     </div>
                 )}
-
-                {subTab === 'ranking' && (
-                    <div className="m-chips-wrap">
-                        <div className="m-chips">
-                            <button
-                                type="button"
-                                className={`m-chip ${rankMetric === 'capacity' ? 'm-chip-active' : ''}`}
-                                onClick={() => setRankMetric('capacity')}
-                            >
-                                电池电量排行（kWh）
-                            </button>
-                            <button
-                                type="button"
-                                className={`m-chip ${rankMetric === 'completeness' ? 'm-chip-active' : ''}`}
-                                onClick={() => setRankMetric('completeness')}
-                            >
-                                参数完整度排行（%）
-                            </button>
-                        </div>
-                    </div>
-                )}
             </header>
 
             <main className="m-content">
@@ -446,150 +426,89 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
                     ) : filteredAnnouncements.length === 0 ? (
                         <div className="m-empty">暂无匹配的公告归档记录。</div>
                     ) : (
-                        <div className="m-asset-list">
+                        <div className="m-asset-list-compact">
                             {filteredAnnouncements.map((item, idx) => (
-                                <article key={`${item.announceNo}-${item.jsonFile || item.pdfFile || idx}`} className="m-asset-card">
+                                <article
+                                    key={`${item.announceNo}-${item.jsonFile || item.pdfFile || idx}`}
+                                    className="m-asset-row"
+                                >
                                     <button
                                         type="button"
-                                        className="m-asset-name"
+                                        className="m-asset-row-main"
                                         onClick={() => void openAnnouncement(item)}
                                     >
-                                        {item.vehicleName || item.announceNo}
-                                    </button>
-                                    <div className="m-asset-meta">
-                                        <span className="m-pill m-pill-brand">{item.announceNo}</span>
-                                        {item.batch && <span className="m-pill">{item.batch}</span>}
-                                        {item.paramCount > 0 && <span className="m-pill">{item.paramCount} 项参数</span>}
-                                        {item.hasPdf && <span className="m-pill m-pill-warn">含原件 PDF</span>}
-                                    </div>
-                                    <div className="m-asset-footer">
-                                        <span>{item.importedAt ? item.importedAt.slice(0, 10) : '已归档'}</span>
-                                        <div className="m-actions-row">
-                                            {item.hasPdf && item.pdfFile && (
-                                                <a
-                                                    href={announcementPdfUrl(item.pdfFile)}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="m-btn m-btn-sm m-btn-soft"
-                                                    style={{ textDecoration: 'none' }}
-                                                >
-                                                    <IconDocument size={14} />
-                                                    <span>PDF</span>
-                                                </a>
+                                        <div className="m-asset-row-title-line">
+                                            <span className="m-asset-row-title">
+                                                {item.vehicleName || item.announceNo}
+                                            </span>
+                                            {item.hasPdf && (
+                                                <span className="m-tag-mini m-tag-mini-warn">PDF</span>
                                             )}
-                                            <button
-                                                type="button"
-                                                className="m-btn m-btn-sm"
-                                                onClick={() => void openAnnouncement(item)}
-                                            >
-                                                查看参数
-                                            </button>
                                         </div>
-                                    </div>
+                                        <div className="m-asset-row-meta">
+                                            <span className="m-tag-mini m-tag-mini-brand">{item.announceNo}</span>
+                                            <span>
+                                                {[
+                                                    item.batch,
+                                                    item.paramCount > 0 ? `${item.paramCount} 项` : null,
+                                                    item.importedAt ? item.importedAt.slice(0, 10) : null,
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' · ')}
+                                            </span>
+                                        </div>
+                                    </button>
+                                    {item.hasPdf && item.pdfFile && (
+                                        <a
+                                            href={announcementPdfUrl(item.pdfFile)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="m-mini-compare-btn"
+                                            style={{ textDecoration: 'none' }}
+                                        >
+                                            <IconDocument size={12} />
+                                            <span>PDF</span>
+                                        </a>
+                                    )}
                                 </article>
                             ))}
                         </div>
                     )
-                ) : subTab === 'regulations' ? (
-                    regState.loading ? (
-                        <div className="m-empty">正在加载法规标准库…</div>
-                    ) : regState.error ? (
-                        <div className="m-error-box">{regState.error}</div>
-                    ) : !regState.configured ? (
-                        <div className="m-empty">
-                            桌面端尚未设置法规标准库目录。在电脑端打开「法规标准」选定目录后，手机端即可自动同步只读查询。
-                        </div>
-                    ) : filteredRegulations.length === 0 ? (
-                        <div className="m-empty">没有符合当前条件的法规标准。</div>
-                    ) : (
-                        <div className="m-asset-list">
-                            {filteredRegulations.map((reg, idx) => {
-                                const codeLabel = reg.year ? `${reg.standardNo}-${reg.year}` : reg.standardNo;
-                                const isActive = reg.status === '现行' || reg.status === '即将实施';
-                                return (
-                                    <article key={`${codeLabel}-${idx}`} className="m-asset-card">
-                                        <div className="m-asset-card-top">
-                                            <div style={{ minWidth: 0, flex: 1 }}>
-                                                <div style={{ fontWeight: 650, fontSize: 15 }}>{codeLabel}</div>
-                                                <div style={{ fontSize: 13.5, marginTop: 3, lineHeight: 1.4 }}>
-                                                    {reg.title}
-                                                </div>
-                                            </div>
-                                            <span
-                                                className={`m-pill ${isActive ? 'm-pill-brand' : 'm-pill-warn'}`}
-                                                style={{ flexShrink: 0 }}
-                                            >
+                ) : regState.loading ? (
+                    <div className="m-empty">正在加载法规标准库…</div>
+                ) : regState.error ? (
+                    <div className="m-error-box">{regState.error}</div>
+                ) : !regState.configured ? (
+                    <div className="m-empty">
+                        桌面端尚未设置法规标准库目录。在电脑端打开「法规标准」选定目录后，手机端即可自动同步只读查询。
+                    </div>
+                ) : filteredRegulations.length === 0 ? (
+                    <div className="m-empty">没有符合当前条件的法规标准。</div>
+                ) : (
+                    <div className="m-asset-list-compact">
+                        {filteredRegulations.map((reg, idx) => {
+                            const codeLabel = reg.year ? `${reg.standardNo}-${reg.year}` : reg.standardNo;
+                            const isActive = reg.status === '现行' || reg.status === '即将实施';
+                            return (
+                                <article key={`${codeLabel}-${idx}`} className="m-asset-row" style={{ alignItems: 'flex-start' }}>
+                                    <div className="m-asset-row-main" style={{ cursor: 'default' }}>
+                                        <div className="m-asset-row-title-line">
+                                            <span className="m-asset-row-title">{codeLabel}</span>
+                                            <span className={`m-tag-mini ${isActive ? 'm-tag-mini-brand' : 'm-tag-mini-warn'}`}>
                                                 {reg.status || '未标注'}
                                             </span>
                                         </div>
-                                        <div className="m-asset-meta">
-                                            {reg.level && <span className="m-pill">{reg.level}</span>}
-                                            {reg.domains.slice(0, 3).map((d) => (
-                                                <span key={d} className="m-pill">{d}</span>
-                                            ))}
-                                            {reg.effectiveAt && (
-                                                <span className="m-pill">实施 {reg.effectiveAt}</span>
-                                            )}
+                                        <div className="m-reg-title">
+                                            {reg.title}
                                         </div>
-                                        {reg.replaces.length > 0 && (
-                                            <div className="m-subtitle">代替：{reg.replaces.join('、')}</div>
-                                        )}
-                                        {reg.note && <div className="m-subtitle">备注：{reg.note}</div>}
-                                    </article>
-                                );
-                            })}
-                        </div>
-                    )
-                ) : rankedAssets.list.length === 0 ? (
-                    <div className="m-empty">暂无可用于当前指标排行的车型数据。</div>
-                ) : (
-                    <div className="m-asset-list">
-                        {rankedAssets.list.map(({ asset, score, display }, idx) => {
-                            const inCompare = compareSet.has(asset.fileName);
-                            const barPct = Math.max(8, Math.round((score / rankedAssets.maxScore) * 100));
-                            return (
-                                <article key={asset.fileName} className="m-asset-card">
-                                    <div className="m-asset-card-top">
-                                        <span className={`m-rank-badge ${idx < 3 ? 'm-rank-top' : ''}`}>
-                                            {idx + 1}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            className="m-asset-name"
-                                            onClick={() => onOpenAsset(asset)}
-                                        >
-                                            {asset.productName}
-                                        </button>
-                                    </div>
-                                    <div className="m-header-row">
-                                        <span className="m-subtitle" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                            {asset.manufacturerRaw || asset.vehicleModel || '—'}
-                                        </span>
-                                        <span className="m-pill m-pill-brand" style={{ flexShrink: 0 }}>
-                                            {display}
-                                        </span>
-                                    </div>
-                                    <div className="m-perf-progress">
-                                        <span className="m-perf-progress-bar" style={{ width: `${barPct}%` }} />
-                                    </div>
-                                    <div className="m-asset-footer">
-                                        <span>{asset.vehicleModel || '—'}</span>
-                                        <div className="m-actions-row">
-                                            <button
-                                                type="button"
-                                                className={`m-btn m-btn-sm ${inCompare ? 'm-btn-primary' : ''}`}
-                                                onClick={() => onToggleCompare(asset.fileName)}
-                                            >
-                                                {inCompare ? <IconCheck size={14} /> : <IconPlus size={14} />}
-                                                <span>{inCompare ? '已选对比' : '对比'}</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="m-btn m-btn-sm"
-                                                onClick={() => onOpenAsset(asset)}
-                                            >
-                                                详情
-                                            </button>
+                                        <div className="m-asset-row-meta">
+                                            {[
+                                                reg.level,
+                                                ...reg.domains.slice(0, 2),
+                                                reg.effectiveAt ? `实施 ${reg.effectiveAt}` : null,
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' · ')}
                                         </div>
                                     </div>
                                 </article>

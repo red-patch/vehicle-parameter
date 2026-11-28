@@ -35,6 +35,7 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
 }) => {
     const [running, setRunning] = useState(false);
     const [done, setDone] = useState(false);
+    const [dropdownOpen, setDropdownOpen] = useState(false);
     const timerRef = useRef<number | null>(null);
 
     useEffect(() => {
@@ -60,12 +61,18 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
 
     if (items.length === 0) return null;
 
+    const actionIcon = (fallback: ReactNode) => (
+        <span key={done ? 'done' : 'idle'} className={done ? 'vp-icon-pop inline-flex items-center' : 'inline-flex items-center'}>
+            {done ? <CheckOutlined /> : fallback}
+        </span>
+    );
+
     if (items.length === 1) {
         const only = items[0];
         return (
             <Button
                 type={buttonType}
-                icon={done ? <CheckOutlined /> : (only.icon ?? <ExportOutlined />)}
+                icon={actionIcon(only.icon ?? <ExportOutlined />)}
                 loading={isBusy}
                 disabled={disabled || only.disabled}
                 onClick={() => void execute(only)}
@@ -85,10 +92,13 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
     return (
         <Dropdown
             trigger={['click']}
+            open={dropdownOpen}
+            onOpenChange={setDropdownOpen}
             disabled={disabled || isBusy}
             menu={{
                 items: menuItems,
                 onClick: ({ key }) => {
+                    setDropdownOpen(false);
                     const hit = items.find((i) => i.key === key);
                     if (hit) void execute(hit);
                 },
@@ -96,11 +106,11 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
         >
             <Button
                 type={buttonType}
-                icon={done ? <CheckOutlined /> : <ExportOutlined />}
+                icon={actionIcon(<ExportOutlined />)}
                 loading={isBusy}
                 disabled={disabled}
             >
-                {label} <DownOutlined />
+                {label} <DownOutlined className={`vp-caret text-[11px] ${dropdownOpen ? 'rotate-180' : ''}`} />
             </Button>
         </Dropdown>
     );

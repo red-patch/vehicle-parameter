@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 import { readSidecar, scanRegulations, writeSidecar } from '../utils/regulationIO';
 import {
     EMPTY_FILTERS,
-    identityOf,
+    regulationRecordKey,
     type RegulationFilters,
     type RegulationRecord,
     type RegulationScanResult,
@@ -12,13 +12,13 @@ import {
 } from '../utils/regulationTypes';
 
 /**
- * 法规标准库状态（设计文档 §4.1 / §5.3）。
+ * 法规标准库状态（设计文档 2026-11-22 §2.1）。
  *
- * 与公告中心 store 的两点不同：
- * 1. **持久化库路径**——法规库是独立路径（Q11），不像公告中心复用资产库路径，
- *    所以要记住用户选的那个目录；只持久化路径这一个标量，记录本身仍在 `_regulations.json`。
- * 2. **不做「磁盘即事实源」的纯缓存**——单文件旁路持有全量记录，store 需要在内存里
- *    做增删改，写盘是显式动作（`persistSidecar`）。
+ * 路径已统一收口为 `{资产库根目录}/法规标准/`（不再持久化独立 `rootPath`）：
+ * - 运行时由 `assetLibraryPath` 派生并写入 `rootPath`，供本页 / ⌘K / 手机查看共用；
+ * - 持久化仅保留 `legacyRootPath`（自动承接旧版存储中的独立 `rootPath`），
+ *   用于一次性安全复制迁移引导，迁移或忽略后清空；
+ * - 记录与词表的事实源仍在磁盘上的 `_regulations.json`，每次增删改显式 `persistSidecar()`。
  */
 
 /** 缺省空库：仅当 Rust 不可用时兜底（正常路径下 Rust 会回带默认词表/站点） */
@@ -28,11 +28,14 @@ const emptySidecar = (rootPath: string): RegulationSidecar => ({
     vocab: { levels: [], domains: [] },
     sites: [],
     records: [],
+    ignoredFiles: [],
 });
 
 interface RegulationState {
-    /** 法规库根目录（持久化） */
+    /** 当前生效的法规库目录（运行时由 `{assetLibraryPath}/法规标准` 派生，不持久化） */
     rootPath: string;
+    /** 历史版本中手动指定的独立法规目录（仅用于一次性迁移引导） */
+    legacyRootPath: string | null;
     sidecar: RegulationSidecar;
     scan: RegulationScanResult | null;
     filters: RegulationFilters;
@@ -42,6 +45,7 @@ interface RegulationState {
     error: string | null;
 
     setRootPath: (path: string) => void;
+    clearLegacyRootPath: () => void;
     setFilters: (filters: Partial<RegulationFilters>) => void;
     resetFilters: () => void;
     /** 载入：读旁路文件 + 扫描目录 */
@@ -54,22 +58,27 @@ interface RegulationState {
     registerFile: (file: UnregisteredFile, overrides?: Partial<RegulationRecord>) => void;
     /** 批量登记 */
     registerFiles: (entries: Array<{ file: UnregisteredFile; overrides?: Partial<RegulationRecord> }>) => void;
-    /** 新增或就地更新一条记录（身份 + 版本 定位） */
-    upsertRecord: (record: RegulationRecord) => void;
-    /** 删除记录（只删元数据，不动 iCloud 里的文件） */
+    /** 新增或就地更新一条记录（身份 + 版本定位；改号/改年份时传 previousKey 替换旧条目） */
+    upsertRecord: (record: RegulationRecord, previousKey?: string) => void;
+    /** 删除记录（只删元数据，不动盘上文件） */
     removeRecord: (standardNo: string, year: string | null) => void;
+    /** 批量更新选中记录的主题域（追加或替换） */
+    batchUpdateDomains: (keys: string[], domains: string[], mode: 'add' | 'replace') => void;
+    /** 忽略未登记文件（不再反复弹出未登记提醒） */
+    ignoreFiles: (fileNames: string[]) => void;
+    /** 取消忽略某个文件（重新进入未登记扫描清单） */
+    unignoreFile: (fileName: string) => void;
     /** 更新词表（主题域可增补） */
     setVocab: (vocab: Partial<RegulationSidecar['vocab']>) => void;
 }
 
-/** 记录定位键：身份 + 版本（身份走 identityOf，容忍用户把年份填进标准号） */
-const recordKey = (r: Pick<RegulationRecord, 'standardNo' | 'year'>): string =>
-    `${identityOf(r)}@${r.year ?? ''}`;
+const recordKey = regulationRecordKey;
 
 export const useRegulationStore = create<RegulationState>()(
     persist(
         (set, get) => ({
             rootPath: '',
+            legacyRootPath: null,
             sidecar: emptySidecar(''),
             scan: null,
             filters: EMPTY_FILTERS,
@@ -81,22 +90,29 @@ export const useRegulationStore = create<RegulationState>()(
                 set({ rootPath: path, scan: null });
             },
 
+            clearLegacyRootPath: () => set({ legacyRootPath: null }),
+
             setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
             resetFilters: () => set({ filters: EMPTY_FILTERS }),
 
             load: async (path) => {
-                const root = path ?? get().rootPath;
+                const root = path !== undefined ? path : get().rootPath;
                 if (!root) {
-                    set({ sidecar: emptySidecar(''), scan: null, error: null });
+                    set({ rootPath: '', sidecar: emptySidecar(''), scan: null, error: null, loading: false });
                     return;
                 }
-                set({ loading: true, error: null });
+                set({ rootPath: root, loading: true, error: null });
                 try {
                     const sidecar = await readSidecar(root);
                     const scan = await scanRegulations(root);
                     // 扫描结果里的 records 已重算过引用状态，以它为准
                     set({
-                        sidecar: { ...sidecar, records: scan.records },
+                        rootPath: root,
+                        sidecar: {
+                            ...sidecar,
+                            records: scan.records,
+                            ignoredFiles: sidecar.ignoredFiles ?? [],
+                        },
                         scan,
                         loading: false,
                     });
@@ -139,6 +155,7 @@ export const useRegulationStore = create<RegulationState>()(
             registerFiles: (entries) => {
                 const sidecar = get().sidecar;
                 const byKey = new Map(sidecar.records.map(r => [recordKey(r), r]));
+                const newlyClaimed = new Set<string>();
                 for (const { file, overrides } of entries) {
                     const p = file.parsed;
                     const rec: RegulationRecord = {
@@ -163,20 +180,28 @@ export const useRegulationStore = create<RegulationState>()(
                         updatedAt: new Date().toISOString(),
                         ...overrides,
                     };
+                    if (rec.fileName) newlyClaimed.add(rec.fileName);
                     byKey.set(recordKey(rec), { ...(byKey.get(recordKey(rec)) ?? {}), ...rec });
                 }
-                set({ sidecar: { ...sidecar, records: [...byKey.values()] } });
+                const ignoredFiles = (sidecar.ignoredFiles ?? []).filter(f => !newlyClaimed.has(f));
+                set({ sidecar: { ...sidecar, records: [...byKey.values()], ignoredFiles } });
             },
 
-            upsertRecord: (record) => {
+            upsertRecord: (record, previousKey) => {
                 const sidecar = get().sidecar;
-                const key = recordKey(record);
-                const idx = sidecar.records.findIndex(r => recordKey(r) === key);
+                const nextKey = recordKey(record);
                 const stamped = { ...record, updatedAt: new Date().toISOString() };
+                // 若修改了身份键/年份，先移除旧键对应项，同时覆盖目标键（确认重号后）
+                const filtered = sidecar.records.filter(r => {
+                    const k = recordKey(r);
+                    if (previousKey && previousKey !== nextKey && k === previousKey) return false;
+                    return true;
+                });
+                const idx = filtered.findIndex(r => recordKey(r) === nextKey);
                 const records =
                     idx >= 0
-                        ? sidecar.records.map((r, i) => (i === idx ? stamped : r))
-                        : [...sidecar.records, stamped];
+                        ? filtered.map((r, i) => (i === idx ? stamped : r))
+                        : [...filtered, stamped];
                 set({ sidecar: { ...sidecar, records } });
             },
 
@@ -191,13 +216,60 @@ export const useRegulationStore = create<RegulationState>()(
                 });
             },
 
+            batchUpdateDomains: (keys, domains, mode) => {
+                const keySet = new Set(keys);
+                const sidecar = get().sidecar;
+                const now = new Date().toISOString();
+                const records = sidecar.records.map(r => {
+                    if (!keySet.has(recordKey(r))) return r;
+                    const nextDomains =
+                        mode === 'replace'
+                            ? [...domains]
+                            : Array.from(new Set([...(r.domains ?? []), ...domains]));
+                    return { ...r, domains: nextDomains, updatedAt: now };
+                });
+                set({ sidecar: { ...sidecar, records } });
+            },
+
+            ignoreFiles: (fileNames) => {
+                if (fileNames.length === 0) return;
+                const sidecar = get().sidecar;
+                const merged = Array.from(
+                    new Set([...(sidecar.ignoredFiles ?? []), ...fileNames.map(f => f.replace(/\\/g, '/'))]),
+                ).sort();
+                set({ sidecar: { ...sidecar, ignoredFiles: merged } });
+            },
+
+            unignoreFile: (fileName) => {
+                const sidecar = get().sidecar;
+                const target = fileName.replace(/\\/g, '/');
+                const next = (sidecar.ignoredFiles ?? []).filter(f => f !== target);
+                set({ sidecar: { ...sidecar, ignoredFiles: next } });
+            },
+
             setVocab: (vocab) =>
                 set({ sidecar: { ...get().sidecar, vocab: { ...get().sidecar.vocab, ...vocab } } }),
         }),
         {
             name: 'regulation-library-storage',
-            // 只持久化库路径这一个标量：记录的事实源是磁盘上的 _regulations.json
-            partialize: (s) => ({ rootPath: s.rootPath }),
+            // 仅持久化历史独立路径（供老用户迁移引导），不再持久化独立 rootPath
+            partialize: (s) => ({ legacyRootPath: s.legacyRootPath }),
+            merge: (persisted, current) => {
+                const raw = (persisted ?? {}) as {
+                    legacyRootPath?: string | null;
+                    rootPath?: string;
+                };
+                const legacy =
+                    raw.legacyRootPath !== undefined
+                        ? raw.legacyRootPath
+                        : raw.rootPath?.trim()
+                            ? raw.rootPath.trim()
+                            : null;
+                return {
+                    ...current,
+                    legacyRootPath: legacy,
+                };
+            },
         },
     ),
 );

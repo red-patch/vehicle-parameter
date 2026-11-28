@@ -3,10 +3,14 @@ import { Modal, Input, message } from 'antd';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import type { InputRef } from 'antd';
 import TagSelector from '../common/TagSelector';
-import { checkAssetExists, setAssetFileTags } from '../../utils/assetManager';
+import { checkAssetExists, getAssetFilesWithInfo, loadAssetMeta, setAssetFileTags } from '../../utils/assetManager';
+import { loadFacetValues, loadFacetVocab } from '../../utils/assetFacets';
+import { deriveVehicleGroupKey, resolveVehicleGroupKey } from '../../utils/assetGovernance';
+import { classifyImportCandidatesV2 } from '../../utils/assetIdentity';
 import { ensureTagsInDefaultGroup, getAssetTagGroupsSync } from '../../utils/assetTagGroups';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useShallow } from 'zustand/react/shallow';
+import type { VehicleParameter } from '../../types';
 
 interface SaveAssetModalProps {
     visible: boolean;
@@ -15,9 +19,11 @@ interface SaveAssetModalProps {
     onSaved?: () => void;
     defaultName: string;
     defaultTags?: string[];
+    /** 可选：待保存的参数体，传入时启用资产治理 2.0 两段式身份查重防误造重复活体 */
+    parameters?: VehicleParameter[];
 }
 
-const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSave, onSaved, defaultName, defaultTags = [] }) => {
+const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSave, onSaved, defaultName, defaultTags = [], parameters }) => {
     const [fileName, setFileName] = useState(defaultName);
     const [loading, setLoading] = useState(false);
     const { assetLibraryPath, bumpAssetTagGroupsVersion } = useVehicleStore(useShallow(state => ({
@@ -69,20 +75,60 @@ const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSav
 
         try {
             setLoading(true);
-            const exists = await checkAssetExists(assetLibraryPath, fileName.trim());
+            const trimmedName = fileName.trim();
+            const exists = await checkAssetExists(assetLibraryPath, trimmedName);
             if (exists) {
                 Modal.confirm({
-                    title: '替换已有资产？',
-                    content: '资产库中已存在同名资产，继续将替换其内容。',
-                    okText: '确认替换',
+                    title: '更新已有活体？',
+                    content: '资产库中已存在同名活体，继续将把当前旧活体自动存入版本历史后原地更新。',
+                    okText: '确认更新',
                     cancelText: '取消',
-                    okButtonProps: { danger: true },
-                    onOk: async () => { await performSave(); },
+                    onOk: async () => { await performSave(trimmedName); },
                     onCancel: () => { setLoading(false); }
                 });
-            } else {
-                await performSave();
+                return;
             }
+
+            // 单车入口身份键查重（资产治理 2.0）：防止改名保存无意造出同车重复活体
+            if (parameters && parameters.length > 0) {
+                try {
+                    const [infos, meta, vocab, facetValues] = await Promise.all([
+                        getAssetFilesWithInfo(assetLibraryPath),
+                        loadAssetMeta(assetLibraryPath),
+                        loadFacetVocab(assetLibraryPath),
+                        loadFacetValues(assetLibraryPath),
+                    ]);
+                    const [hit] = classifyImportCandidatesV2(
+                        [{
+                            fileName: trimmedName,
+                            productName: trimmedName,
+                            params: parameters,
+                            groupKey: deriveVehicleGroupKey(trimmedName, trimmedName),
+                        }],
+                        infos,
+                        meta,
+                        info => resolveVehicleGroupKey(info, meta[info.fileName]),
+                        vocab,
+                        facetValues,
+                    );
+                    if (hit && (hit.verdict === 'updated' || hit.verdict === 'unchanged') && hit.matchedFiles[0]) {
+                        const matched = hit.matchedFiles[0];
+                        Modal.confirm({
+                            title: '检测到同款车型已在资产库中',
+                            content: `当前车型与现有活体「${matched}」身份匹配（${hit.reason}）。建议直接更新该活体（旧版自动存入版本历史），或选择取消后改名另存。`,
+                            okText: '更新至已有活体',
+                            cancelText: '仍按新文件名保存',
+                            onOk: async () => { await performSave(matched.replace(/\.json$/i, '')); },
+                            onCancel: async () => { await performSave(trimmedName); },
+                        });
+                        return;
+                    }
+                } catch (e) {
+                    console.warn('单车保存身份查重失败，继续直接保存', e);
+                }
+            }
+
+            await performSave(trimmedName);
         } catch (error) {
             console.error('Error checking file existence:', error);
             message.error('保存前检查失败');
@@ -90,12 +136,12 @@ const SaveAssetModal: React.FC<SaveAssetModalProps> = ({ visible, onClose, onSav
         }
     };
 
-    const performSave = async () => {
+    const performSave = async (targetName: string = fileName.trim()) => {
         try {
-            await onSave(fileName.trim());
+            await onSave(targetName);
             // 保存成功后写入标签并同步到分组配置
             if (assetLibraryPath && selectedTags.length > 0) {
-                await setAssetFileTags(assetLibraryPath, fileName.trim() + '.json', selectedTags);
+                await setAssetFileTags(assetLibraryPath, targetName + '.json', selectedTags);
                 const groupsUpdated = await ensureTagsInDefaultGroup(assetLibraryPath, selectedTags);
                 if (groupsUpdated) bumpAssetTagGroupsVersion();
             }

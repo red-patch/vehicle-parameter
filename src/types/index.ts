@@ -1,3 +1,11 @@
+export type AssetCommitSource =
+    | 'batch-import'
+    | 'upgrade-import'
+    | 'data-purify'
+    | 'batch-field'
+    | 'migration'
+    | 'rollback';
+
 export interface VehicleParameter {
     id: string; // 唯一标识，通常是参数名或参数名+分组
     group: string; // 分组/类别
@@ -8,6 +16,8 @@ export interface VehicleParameter {
     productName?: string; // 产品名称 (列头)
     instanceKey?: string; // 车型实例唯一键：source::fileName::productName
     updatedAt?: string; // (V5.4 追加) 参数修改的最后时间记录戳
+    /** 值来源（资产治理 2.0）：缺省视作 'import'；经数据体检/批量字段维护修改后标为 'manual' 以防全量导入静默覆盖 */
+    editedBy?: 'import' | 'manual';
 }
 
 export interface SheetData {
@@ -18,6 +28,16 @@ export interface SheetData {
     productName?: string;
     /** 文件创建时间（读-改-写保真用） */
     createdAt?: string;
+    /** 文件最近更新时间 */
+    updatedAt?: string;
+    /** 人工显式区分版型（可选，用于同硬件同槽位显式拆分为独立活体） */
+    variant?: string;
+    /** 活体累计修订次数 */
+    revisionCount?: number;
+    /** 最近一次提交来源 */
+    lastSource?: AssetCommitSource;
+    /** 最近一次关联的导入批次 ID */
+    lastBatchId?: string;
 }
 
 export type UpgradeDecision = 'keep_old' | 'use_new' | 'pending';

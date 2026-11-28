@@ -434,8 +434,9 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
             dataIndex: 'requirementName',
             key: 'requirementName',
             width: 250,
+            ellipsis: { showTitle: false },
             render: (text: string) => (
-                <span className="inline-flex items-center gap-1.5 min-w-0">
+                <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
                     <b className="text-1 truncate" title={text}>{text}</b>
                     {groupMode && requiredSet.has(text) && (
                         <span className="text-danger flex-shrink-0" title="必填">*</span>
@@ -462,6 +463,7 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
             title: groupMode ? '取值来源' : '匹配库参数',
             key: 'matchedParam',
             width: 250,
+            ellipsis: { showTitle: false },
             render: (_: unknown, record: MatchItem) => {
                 // 字段组模式：下拉直接选资产字段，选完写回字段组的 sources（同组复用）
                 if (groupMode) {
@@ -505,8 +507,8 @@ const MatchResultTable: React.FC<MatchResultTableProps> = ({
                     ) : <span className="text-3">未匹配</span>;
                 }
                 return (
-                    <Tooltip title={`${record.matchedParam.group} / ${record.matchedParam.name}`}>
-                        <span className="text-1">
+                    <Tooltip title={`${record.matchedParam.group} / ${record.matchedParam.name}（${record.matchedParam.value}）`}>
+                        <span className="block truncate text-1">
                             {record.matchedParam.name}
                             <span className="text-3 ml-1">({record.matchedParam.value})</span>
                         </span>

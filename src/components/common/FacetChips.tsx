@@ -126,7 +126,7 @@ const FacetChips: React.FC<FacetChipsProps> = props => {
                     >
                         {/* 选中态左侧对勾：未选中的 chip 与普通标签长得一样，
                             不靠图标就没有「这是可切换的筛选项」的可供性 */}
-                        {active && <CheckOutlined className="mr-1" aria-hidden />}
+                        {active && <CheckOutlined className="mr-1 vp-icon-pop" aria-hidden />}
                         {opt.label}
                         {opt.count !== undefined && (
                             <span className="opacity-60 tabular-nums ml-1">{opt.count}</span>

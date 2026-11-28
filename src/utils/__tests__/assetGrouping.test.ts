@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     buildAssetGroups, buildAssetGroupsMulti, GROUP_NONE_KEY, GROUP_NONE_LABEL,
-    MAX_GROUP_LEVELS,
+    MAX_GROUP_LEVELS, DEFAULT_ASSET_GROUP, VISIBLE_ASSET_GROUP_DIMS,
     type AssetGroupDimContext, type AssetGroupNode,
 } from '../assetGrouping';
 import type { AssetSortRow } from '../assetSort';
@@ -172,5 +172,12 @@ describe('assetGrouping', () => {
             // 二层（吉利下）：中面(2) 在 大面(1) 前
             expect(nodes[0].children!.map(c => c.label)).toEqual(['中面', '大面']);
         });
+    });
+
+    it('默认分组维度为车型族群，可见维度列表移除人造车型组', () => {
+        expect(DEFAULT_ASSET_GROUP).toBe('vehicleFamily');
+        expect(VISIBLE_ASSET_GROUP_DIMS[0]).toBe('vehicleFamily');
+        expect(VISIBLE_ASSET_GROUP_DIMS).not.toContain('vehicle');
+        expect(VISIBLE_ASSET_GROUP_DIMS).not.toContain('none');
     });
 });

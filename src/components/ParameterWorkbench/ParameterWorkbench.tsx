@@ -33,12 +33,12 @@ interface ParameterWorkbenchProps {
  * 外壳 MainLayout 是 min-h-screen 整页滚动，高度链在 Content 处断开；
  * 这里把面板钉在视口内，让“筛选条/列表头固定、仅列表内部滚动”成立。
  */
-const PoolPane: React.FC<{ active: boolean; onGoCompare: () => void }> = React.memo(({ active, onGoCompare }) => {
+const PoolPane: React.FC<{ active: boolean; onGoCompare: () => void; onGoFill: () => void }> = React.memo(({ active, onGoCompare, onGoFill }) => {
     const paneRef = useRef<HTMLDivElement>(null);
     const paneHeight = useViewportPaneHeight(paneRef);
     return (
         <div ref={paneRef} className="h-full" style={paneHeight ? { height: paneHeight } : undefined}>
-            <AssetPoolLayout active={active} onGoCompare={onGoCompare} />
+            <AssetPoolLayout active={active} onGoCompare={onGoCompare} onGoFill={onGoFill} />
         </div>
     );
 });
@@ -88,13 +88,14 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
         [setActiveTab],
     );
     const handleGoCompare = useCallback(() => setActiveTab('compare'), [setActiveTab]);
+    const handleGoFill = useCallback(() => setActiveTab('fill'), [setActiveTab]);
     const handleGoPool = useCallback(() => setActiveTab('pool'), [setActiveTab]);
 
     const items: { key: WorkbenchTabKey; label: React.ReactNode; children: React.ReactNode }[] = useMemo(() => [
         {
             key: 'pool',
             label: <span className="flex items-center gap-1.5"><DatabaseOutlined /> 车型资产</span>,
-            children: <PoolPane active={isPoolActive} onGoCompare={handleGoCompare} />
+            children: <PoolPane active={isPoolActive} onGoCompare={handleGoCompare} onGoFill={handleGoFill} />
         },
         {
             key: 'compare',
@@ -112,7 +113,7 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
             children: <PurifyPane onReturnToSource={handleReturnToModule} onGoPool={handleGoPool} />
         }
         // 注意：只让 PoolPane 感知 isPoolActive（其余 pane memo 依赖保持稳定，不随切页重建）
-    ], [isPoolActive, handleGoRepair, handleReturnToModule, handleGoCompare, handleGoPool]);
+    ], [isPoolActive, handleGoRepair, handleReturnToModule, handleGoCompare, handleGoFill, handleGoPool]);
 
     // 懒挂载：激活过的 tab 才渲染，之后保活
     React.useEffect(() => {

@@ -114,6 +114,7 @@ export function useMobileStatus(
                     await invoke<number>('start_mobile_server', { libraryPath: assetLibraryPath });
                     if (!cancelled) await refresh();
                 } catch (err) {
+                    autoStartedRef.current = null;
                     console.warn('自动启动手机查看服务失败', err);
                 }
             }

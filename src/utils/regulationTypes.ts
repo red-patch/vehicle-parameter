@@ -8,6 +8,30 @@
 
 // ==================== 数据模型 ====================
 
+/** 法规标准库在资产库根目录下的固定子目录名（设计 2026-11-22 §2.1） */
+export const REGULATION_DIR_NAME = '法规标准';
+
+/** 由资产库根目录派生法规标准库目录（跨平台兼容 `/` 与 `\`） */
+export const resolveRegulationRoot = (assetLibraryPath: string | null | undefined): string => {
+    if (typeof assetLibraryPath !== 'string') return '';
+    const base = assetLibraryPath.trim().replace(/[\\/]+$/, '');
+    if (!base) return '';
+    const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
+    return `${base}${sep}${REGULATION_DIR_NAME}`;
+};
+
+/** 路径等价判定（忽略斜杠方向与尾斜杠，供历史目录迁移比对） */
+export const isSameDirectoryPath = (
+    a: string | null | undefined,
+    b: string | null | undefined,
+): boolean => {
+    const norm = (s: string | null | undefined) =>
+        typeof s === 'string' ? s.trim().replace(/\\/g, '/').replace(/\/+$/, '') : '';
+    const na = norm(a);
+    const nb = norm(b);
+    return Boolean(na && nb && na === nb);
+};
+
 /** 法规记录。身份 = standardNo（含部分号），year 是版本（设计 §4.2 / Q5） */
 export interface RegulationRecord {
     version: string;
@@ -66,6 +90,8 @@ export interface RegulationSidecar {
     vocab: RegulationVocab;
     sites: SiteTemplate[];
     records: RegulationRecord[];
+    /** 用户显式忽略的相对路径（扫描时不再反复提示未登记） */
+    ignoredFiles?: string[];
 }
 
 /** 文件名解析结果（Rust 回传） */
@@ -86,11 +112,65 @@ export interface UnregisteredFile {
     parsed: ParsedName;
 }
 
+/** 外部拖入/选取的候选 PDF 文件（归档确认用） */
+export interface ExternalRegulationCandidate {
+    sourcePath: string;
+    baseName: string;
+    fileSize: number;
+    notDownloaded: boolean;
+    parsed: ParsedName;
+}
+
+/** 外部 PDF 归档复制结果 */
+export interface ArchiveRegulationResult {
+    sourcePath: string;
+    fileName: string;
+    fileSize: number;
+    notDownloaded: boolean;
+    alreadyInLibrary: boolean;
+    trashed: boolean;
+    error: string | null;
+}
+
+/** 旧独立目录 → 根目录安全迁移摘要 */
+export interface RegulationMigrationResult {
+    copiedFiles: number;
+    skippedExistingFiles: number;
+    skippedDatalessFiles: string[];
+    mergedRecords: number;
+    skippedConflictRecords: number;
+}
+
+/** SAMR 单条国标权威信息 */
+export interface SamrStandardItem {
+    id: string;
+    fullCode: string;
+    standardNo: string;
+    year: string | null;
+    title: string;
+    status: string;
+    rawStatus: string;
+    publishedAt: string | null;
+    effectiveAt: string | null;
+    nature: string;
+    detailUrl: string;
+}
+
+/** 单条国标 SAMR 核验结果 */
+export interface GbVerifyResult {
+    queryStandardNo: string;
+    matched: SamrStandardItem | null;
+    exactYearMatch: boolean;
+    newerVersions: SamrStandardItem[];
+    allVersions: SamrStandardItem[];
+}
+
 export interface RegulationScanResult {
     rootExists: boolean;
     records: RegulationRecord[];
     unregistered: UnregisteredFile[];
     sidecarExists: boolean;
+    ignoredCount?: number;
 }
 
 /**
@@ -358,6 +438,59 @@ export const issueText: Record<Exclude<RecordIssue, null>, string> = {
     'no-file': '未收录文件：仅有元数据（如标准需购买，或只留了知识卡）',
     'not-downloaded': '文件未下载到本机（iCloud 占位），打开前需先下载',
     'no-text-layer': '扫描件：无可提取文本，正文检索覆盖不到这一份',
+};
+
+/** 记录定位键（身份 + 版本） */
+export const regulationRecordKey = (r: Pick<RegulationRecord, 'standardNo' | 'year'>): string =>
+    `${identityOf(r)}@${r.year ?? ''}`;
+
+/** 是否为支持 SAMR 自动核验的国标（GB / GB/T / GB/Z） */
+export const isGbStandardNo = (standardNo: string | null | undefined): boolean => {
+    const s = (standardNo ?? '').trim().toUpperCase();
+    return /^GB(?:\/[A-Z]+)?\s+\d/.test(s) || /^GB\/[A-Z]+\d/.test(s);
+};
+
+/**
+ * 将 SAMR 权威条目合并到本地记录（人工确认后调用）。
+ * - 权威发布/实施日期直接回填；
+ * - 权威状态为「已被替代 / 废止」时自动锁定 `statusOverridden`（防止被日期推导覆盖）；
+ * - 权威名称在本地缺省时补齐，本地已有名称保留不动。
+ */
+export const applyVerifyResult = (
+    rec: RegulationRecord,
+    item: SamrStandardItem,
+): RegulationRecord => {
+    const nextStatus = item.status && item.status !== '未知' ? item.status : rec.status;
+    const lockStatus =
+        nextStatus === '已被替代' || nextStatus === '废止'
+            ? true
+            : nextStatus === '现行' || nextStatus === '即将实施'
+                ? false
+                : rec.statusOverridden;
+    return {
+        ...rec,
+        year: rec.year ?? item.year,
+        title: rec.title?.trim() ? rec.title : item.title,
+        publishedAt: item.publishedAt ?? rec.publishedAt,
+        effectiveAt: item.effectiveAt ?? rec.effectiveAt,
+        status: nextStatus,
+        statusOverridden: lockStatus,
+    };
+};
+
+/** 判断权威条目是否与本地记录存在可回填差异 */
+export const hasVerifyUpdates = (
+    rec: RegulationRecord,
+    item: SamrStandardItem,
+): boolean => {
+    const curStatus = deriveStatus(rec);
+    const nextStatus = item.status && item.status !== '未知' ? item.status : curStatus;
+    if (nextStatus !== curStatus) return true;
+    if (item.publishedAt && item.publishedAt !== rec.publishedAt) return true;
+    if (item.effectiveAt && item.effectiveAt !== rec.effectiveAt) return true;
+    if (!rec.year && item.year) return true;
+    if (!rec.title?.trim() && item.title) return true;
+    return false;
 };
 
 /** 生成新记录的空模板（登记未识别文件 / 手工新增用） */

@@ -132,6 +132,16 @@ export const getThemeConfig = (isDark: boolean, fontSize: number = 13): ThemeCon
       colorTextTertiary: p.text3,
       colorTextQuaternary: p.text4,
       colorFillAlter: p.fillAlter,
+      // 动效语言单源化：与 src/index.css 的 --ease-ui / --ease-spring / --duration-* 对齐
+      motionUnit: 0.08,
+      motionDurationFast: '0.1s',
+      motionDurationMid: '0.18s',
+      motionDurationSlow: '0.24s',
+      motionEaseOut: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      motionEaseOutCirc: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      motionEaseOutQuint: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      motionEaseInOut: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      motionEaseOutBack: 'cubic-bezier(0.34, 1.38, 0.64, 1)',
     },
     components: {
       Button: {
@@ -156,6 +166,8 @@ export const getThemeConfig = (isDark: boolean, fontSize: number = 13): ThemeCon
         headerSplitColor: 'transparent',
         headerColor: p.text2,
         borderRadiusLG: 8,
+        // 表头不带顶圆角：列表页由外层 .list-shell 统一裁圆角，弹窗/抽屉内无外框表也不应出现悬空圆角表头
+        headerBorderRadius: 0,
         // 一档密度：三种 size 同值（见 TABLE_DENSITY）
         cellPaddingBlock, cellPaddingInline,
         cellPaddingBlockMD: cellPaddingBlock, cellPaddingInlineMD: cellPaddingInline,
@@ -170,6 +182,23 @@ export const getThemeConfig = (isDark: boolean, fontSize: number = 13): ThemeCon
         itemSelectedColor: p.tabsSelected,
         inkBarColor: p.tabsSelected,
         titleFontSize: 14,
+      },
+      Modal: {
+        borderRadiusLG: 10,
+        titleFontSize: ladder.title,
+        titleColor: p.text,
+        headerBg: 'transparent',
+        contentBg: p.bgElevated,
+      },
+      Drawer: {
+        colorBgElevated: p.bgElevated,
+      },
+      Segmented: {
+        trackBg: isDark ? '#0E1116' : '#EEF1F6',
+        itemSelectedBg: isDark ? '#252E3E' : '#FFFFFF',
+        itemSelectedColor: p.text,
+        itemColor: p.text2,
+        itemHoverColor: p.text,
       },
     },
   };

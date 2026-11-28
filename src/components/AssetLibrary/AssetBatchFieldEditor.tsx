@@ -182,10 +182,12 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
             }
             const entries = target.dim === 'admissionLevel'
                 ? vocab.admissionLevel.map(l => ({ value: l, label: l }))
-                : (vocab[target.dim] as { name: string; group?: string }[]).map(e => ({
-                    value: e.name,
-                    label: e.group && e.group !== e.name ? `${e.group}·${e.name}` : e.name,
-                }));
+                : target.dim === 'vehicleFamily'
+                    ? vocab.vehicleFamily.map(f => ({ value: f, label: f }))
+                    : (vocab[target.dim] as { name: string; group?: string }[]).map(e => ({
+                        value: e.name,
+                        label: e.group && e.group !== e.name ? `${e.group}·${e.name}` : e.name,
+                    }));
             return (
                 <AutoComplete size="small" allowClear style={{ width: 240 }}
                     placeholder="选择或输入（可新增）"

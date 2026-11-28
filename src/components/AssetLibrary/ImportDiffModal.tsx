@@ -1,9 +1,10 @@
 import React, { useMemo } from 'react';
-import { Modal, Table, Tag, Empty, Tooltip } from 'antd';
+import { Modal, Table, Empty, Tooltip } from 'antd';
 import { CheckCircleOutlined } from '@ant-design/icons';
 import type { SheetData } from '../../types';
 import { compareSheets } from '../../utils/comparator';
 import { compactPagination, MODAL_TABLE_SCROLL_Y } from '../common/tablePresets';
+import StatusDot from '../common/StatusDot';
 
 interface ImportDiffModalProps {
     open: boolean;
@@ -88,19 +89,27 @@ const ImportDiffModal: React.FC<ImportDiffModalProps> = ({ open, baseFileName, t
                 <Empty description="无法加载对比数据" />
             ) : (
                 <>
-                    <div className="flex items-center gap-2 mb-3 text-[12px] flex-wrap">
-                        <Tag color="warning" className="m-0">变更 {counts.modified}</Tag>
-                        <Tag color="success" className="m-0">新增 {counts.added}</Tag>
-                        <Tag color="error" className="m-0">缺失 {counts.removed}</Tag>
+                    <div className="flex items-center gap-3 mb-3 text-aux flex-wrap">
+                        <StatusDot tone="warning">
+                            <span className="tabular-nums">变更 {counts.modified}</span>
+                        </StatusDot>
+                        <StatusDot tone="success">
+                            <span className="tabular-nums">新增 {counts.added}</span>
+                        </StatusDot>
+                        <StatusDot tone="danger">
+                            <span className="tabular-nums">缺失 {counts.removed}</span>
+                        </StatusDot>
                         {stubCount > 0 && (
                             <Tooltip title="导入模板比现有资产多出的字段，但没有填任何值——纯模板结构差异，不算数据变化">
-                                <Tag className="m-0 cursor-help">空模板字段 {stubCount}</Tag>
+                                <span className="inline-flex items-center px-2 py-0.5 rounded surface-inset border border-default text-caption text-2 cursor-help tabular-nums">
+                                    空模板字段 {stubCount}
+                                </span>
                             </Tooltip>
                         )}
                         <span className="text-3">仅列出有差异的参数，其余 {unchangedCount} 项一致</span>
                     </div>
                     {noSubstantive && (
-                        <div className="mb-3 text-[12px] text-[color:var(--success-text,var(--text-2))] surface-inset border border-[color:var(--success,#52c41a)] rounded-lg px-2.5 py-1.5 flex items-center gap-2">
+                        <div className="mb-3 text-aux text-success-text bg-success-weak border border-success rounded-lg px-3 py-2 flex items-center gap-2">
                             <CheckCircleOutlined />
                             <span>
                                 无实质数据差异：导入内容与现有资产一致{stubCount > 0 ? `，仅多出 ${stubCount} 个空模板字段` : ''}。可直接「跳过」。
@@ -116,11 +125,11 @@ const ImportDiffModal: React.FC<ImportDiffModalProps> = ({ open, baseFileName, t
                             {
                                 title: '差异',
                                 dataIndex: 'kind',
-                                width: 64,
+                                width: 72,
                                 render: (k: DiffRow['kind']) => (
-                                    k === 'modified' ? <Tag color="warning" className="m-0">变更</Tag>
-                                        : k === 'added' ? <Tag color="success" className="m-0">新增</Tag>
-                                            : <Tag color="error" className="m-0">缺失</Tag>
+                                    k === 'modified' ? <StatusDot tone="warning">变更</StatusDot>
+                                        : k === 'added' ? <StatusDot tone="success">新增</StatusDot>
+                                            : <StatusDot tone="danger">缺失</StatusDot>
                                 ),
                             },
                             { title: '参数', dataIndex: 'name', ellipsis: true },

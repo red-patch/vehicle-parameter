@@ -69,6 +69,7 @@ const CellText: React.FC<CellTextProps> = ({
             <Input
                 autoFocus
                 size="small"
+                className="vp-fade-in"
                 value={value}
                 placeholder={placeholder}
                 disabled={disabled}

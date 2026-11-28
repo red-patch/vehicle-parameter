@@ -163,6 +163,11 @@ pub struct MobileConfig {
     pub public_url: Option<String>,
     #[serde(default)]
     pub auto_start: bool,
+    /// 用户是否显式拨动过「启动应用时自动运行」开关；
+    /// 为 false 时，只要已启用中继或已配对设备即默认随应用自动启动，
+    /// 避免用户配好中继后每次重启还要手动点「启动服务」。
+    #[serde(default)]
+    pub auto_start_explicit: bool,
     #[serde(default)]
     pub paused: bool,
     /// 法规标准库根目录（由桌面端同步，供手机端只读查询 `_regulations.json`）
@@ -176,9 +181,21 @@ impl Default for MobileConfig {
             preferred_port: DEFAULT_PREFERRED_PORT,
             public_url: None,
             auto_start: false,
+            auto_start_explicit: false,
             paused: false,
             regulation_root: None,
         }
+    }
+}
+
+/// 计算生效的「启动应用自动运行」状态：
+/// - 用户显式切换过开关：严格按 `cfg.auto_start` 执行；
+/// - 未显式关闭过：只要已启用中继、或已有已配对设备、或 `cfg.auto_start` 为 true，即自动拉起。
+fn effective_auto_start(cfg: &MobileConfig, relay_enabled: bool, device_count: usize) -> bool {
+    if cfg.auto_start_explicit {
+        cfg.auto_start
+    } else {
+        cfg.auto_start || relay_enabled || device_count > 0
     }
 }
 
@@ -761,10 +778,17 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
             .config
             .lock()
             .ok()
-            .and_then(|c| c.regulation_root.clone());
+            .and_then(|c| c.regulation_root.clone())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| PathBuf::from(s.trim()))
+            .or_else(|| {
+                state
+                    .library_path()
+                    .map(|d| d.join(crate::regulations::REGULATION_DIR_NAME))
+            });
         let body = match reg_root {
-            Some(root) if !root.trim().is_empty() => {
-                let sidecar_path = Path::new(root.trim()).join(crate::regulations::SIDECAR_NAME);
+            Some(root_dir) => {
+                let sidecar_path = root_dir.join(crate::regulations::SIDECAR_NAME);
                 match std::fs::read_to_string(&sidecar_path) {
                     Ok(text) => serde_json::json!({
                         "configured": true,
@@ -778,7 +802,7 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
                     .to_string(),
                 }
             }
-            _ => serde_json::json!({
+            None => serde_json::json!({
                 "configured": false,
                 "sidecar": { "records": [] },
             })
@@ -821,6 +845,42 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
                     &bytes,
                 ),
                 Err(_) => err_json(404, "资产不存在"),
+            }
+        }
+        ["api", "assets", file, "history"] => {
+            if !is_safe_asset_file_name(file) {
+                return err_json(400, "非法文件名");
+            }
+            let entries = read_asset_history_entries(&dir, file);
+            let body = serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_string());
+            build_cached_response(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                body.as_bytes(),
+            )
+        }
+        ["api", "assets", file, "history", snapshot_id] => {
+            if !is_safe_asset_file_name(file) || !is_safe_snapshot_id(snapshot_id) {
+                return err_json(400, "非法快照标识");
+            }
+            let Some(rel_path) = find_history_snapshot_rel_path(&dir, file, snapshot_id) else {
+                return err_json(404, "历史快照不存在");
+            };
+            if !is_safe_history_rel_path(&rel_path) {
+                return err_json(400, "非法快照路径");
+            }
+            let full_path = dir.join("_history").join(&rel_path);
+            match std::fs::read(full_path) {
+                Ok(bytes) => build_cached_response(
+                    req.headers(),
+                    is_head,
+                    "application/json; charset=utf-8",
+                    "private, no-cache",
+                    &bytes,
+                ),
+                Err(_) => err_json(404, "历史快照文件不存在"),
             }
         }
         ["api", "field-groups"] => {
@@ -934,6 +994,64 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
 /// 旁路文件解析：损坏时回 `{}` 而不是让整个响应失败
 fn parse_sidecar(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+fn is_safe_snapshot_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+}
+
+fn is_safe_history_rel_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') || rel.contains('\\') || rel.contains("..") {
+        return false;
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return false;
+    }
+    if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+        return false;
+    }
+    parts
+        .last()
+        .map(|name| name.to_ascii_lowercase().ends_with(".json"))
+        .unwrap_or(false)
+}
+
+fn read_asset_history_entries(dir: &Path, file_name: &str) -> Vec<serde_json::Value> {
+    let index_path = dir.join("_history").join("_index.json");
+    let Ok(text) = std::fs::read_to_string(index_path) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    parsed
+        .get(file_name)
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn find_history_snapshot_rel_path(dir: &Path, file_name: &str, snapshot_id: &str) -> Option<String> {
+    let entries = read_asset_history_entries(dir, file_name);
+    for entry in entries {
+        let id_match = entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(|s| s == snapshot_id)
+            .unwrap_or(false);
+        if id_match {
+            if let Some(rel) = entry.get("relativePath").and_then(|v| v.as_str()) {
+                return Some(rel.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn serialize_infos(infos: &[AssetFileInfo]) -> String {
@@ -1197,9 +1315,15 @@ pub async fn start_mobile_server(library_path: String) -> Result<u16, String> {
         *devices = load_registry(&dir);
     }
     let preferred_port = {
-        let cfg = load_config(&dir);
+        let mut cfg = load_config(&dir);
         state.paused.store(cfg.paused, Ordering::SeqCst);
         let p = cfg.preferred_port;
+        // 首次手动启动服务且从未显式关闭自启时，默认记住自启偏好，减少下次重启重复操作
+        let should_persist = !cfg.auto_start_explicit && !cfg.auto_start;
+        if should_persist {
+            cfg.auto_start = true;
+            let _ = save_config(&dir, &cfg);
+        }
         if let Ok(mut c) = state.config.lock() {
             *c = cfg;
         }
@@ -1238,6 +1362,7 @@ pub async fn set_mobile_auto_start(auto_start: bool) -> Result<(), String> {
     let state = global_state();
     if let Ok(mut c) = state.config.lock() {
         c.auto_start = auto_start;
+        c.auto_start_explicit = true;
     }
     persist_current_config(&state)?;
     notify_status_changed();
@@ -1292,17 +1417,19 @@ pub async fn mobile_server_status(library_path: Option<String>) -> Result<Mobile
         .map(|c| c.clone())
         .unwrap_or_default();
     let devices = sorted_devices(&state);
+    let relay = crate::mobile_relay::status();
+    let auto_start = effective_auto_start(&cfg, relay.enabled, devices.len());
     Ok(MobileStatus {
         running: port.is_some(),
         port,
         preferred_port: cfg.preferred_port,
         paused: state.paused.load(Ordering::SeqCst),
-        auto_start: cfg.auto_start,
+        auto_start,
         device_count: devices.len(),
         devices,
         public_url: effective_public_url(&state),
         manual_public_url: cfg.public_url,
-        relay: crate::mobile_relay::status(),
+        relay,
     })
 }
 
@@ -1559,6 +1686,25 @@ mod tests {
     }
 
     #[test]
+    fn effective_auto_start_defaults_on_when_relay_or_device_ready() {
+        // 全新空白库：不自动启动
+        let fresh = MobileConfig::default();
+        assert!(!effective_auto_start(&fresh, false, 0));
+
+        // 启用了中继或已有已配对设备，且用户未显式关闭：自动启动
+        assert!(effective_auto_start(&fresh, true, 0));
+        assert!(effective_auto_start(&fresh, false, 1));
+
+        // 用户显式关闭了自启开关：即便已配置中继与设备也不再自动启动
+        let explicit_off = MobileConfig {
+            auto_start: false,
+            auto_start_explicit: true,
+            ..MobileConfig::default()
+        };
+        assert!(!effective_auto_start(&explicit_off, true, 3));
+    }
+
+    #[test]
     fn sanitize_cookie_path_narrows_valid_relay_prefix_only() {
         assert_eq!(sanitize_cookie_path(Some("/c/abcDEF_-123")), "/c/abcDEF_-123");
         assert_eq!(sanitize_cookie_path(Some("/c/abc/")), "/c/abc");
@@ -1602,6 +1748,7 @@ mod tests {
             preferred_port: 18888,
             public_url: Some("https://vp.example.com".into()),
             auto_start: true,
+            auto_start_explicit: true,
             paused: false,
             regulation_root: Some("/tmp/regs".into()),
         };
@@ -2035,6 +2182,137 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).ok();
         std::fs::remove_dir_all(&reg_dir).ok();
+    }
+
+    #[test]
+    fn regulations_endpoint_falls_back_to_unified_subdir() {
+        let dir = temp_dir("v21-reg-unified");
+        let reg_dir = dir.join(crate::regulations::REGULATION_DIR_NAME);
+        std::fs::create_dir_all(&reg_dir).unwrap();
+        std::fs::write(
+            reg_dir.join(crate::regulations::SIDECAR_NAME),
+            serde_json::json!({
+                "records": [
+                    { "standardNo": "GB 44495", "year": "2024", "title": "信息安全", "status": "现行" }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let state = Arc::new(State::new(Some(dir.clone())));
+        // 未显式配置 regulation_root，应自动回退读取 {library_path}/法规标准/_regulations.json
+        assert!(state.config.lock().unwrap().regulation_root.is_none());
+        let port = start_server(state.clone(), 0).unwrap();
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "UNIF0001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"UNIF0001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        let (c, _, b) = get(port, "/api/regulations", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("GB 44495"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn history_endpoints_are_read_only_authenticated_and_traversal_safe() {
+        let dir = temp_dir("v22-history");
+        std::fs::write(
+            dir.join("carA.json"),
+            r#"{"productName":"Car A","parameters":[{"name":"电量","value":"50"}]}"#,
+        )
+        .unwrap();
+        let snap_dir = dir.join("_history").join("carA_dir");
+        std::fs::create_dir_all(&snap_dir).unwrap();
+        std::fs::write(
+            snap_dir.join("20261122T100000_000.json"),
+            r#"{"productName":"Car A","parameters":[{"name":"电量","value":"42"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("_history").join("_index.json"),
+            serde_json::json!({
+                "carA.json": [
+                    {
+                        "id": "20261122T100000_000",
+                        "relativePath": "carA_dir/20261122T100000_000.json",
+                        "capturedAt": "2026-11-22T10:00:00.000Z",
+                        "originalUpdatedAt": "2026-11-20T08:00:00.000Z",
+                        "source": "batch-import",
+                        "note": "全量导入更新"
+                    },
+                    {
+                        "id": "bad_traversal",
+                        "relativePath": "../carA.json",
+                        "capturedAt": "2026-11-22T09:00:00.000Z",
+                        "originalUpdatedAt": null,
+                        "source": "batch-import"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        // 1. 未认证一律 401
+        let (c, _, _) = get(port, "/api/assets/carA.json/history", None);
+        assert_eq!(c, 401);
+        let (c, _, _) = get(port, "/api/assets/carA.json/history/20261122T100000_000", None);
+        assert_eq!(c, 401);
+
+        // 配对
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "HIST0001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"HIST0001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        // 2. 正常读取时间线与快照
+        let (c, _, b) = get(port, "/api/assets/carA.json/history", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("20261122T100000_000"));
+        assert!(b.contains("全量导入更新"));
+
+        let (c, _, b) = get(
+            port,
+            "/api/assets/carA.json/history/20261122T100000_000",
+            Some(&token),
+        );
+        assert_eq!(c, 200);
+        assert!(b.contains("\"value\":\"42\""));
+
+        // 3. 路径穿越与非法 ID 拦截
+        let (c, _, _) = get(
+            port,
+            "/api/assets/carA.json/history/bad_traversal",
+            Some(&token),
+        );
+        assert_eq!(c, 400);
+        let (c, _, _) = get(
+            port,
+            "/api/assets/carA.json/history/..%2F_index.json",
+            Some(&token),
+        );
+        assert_eq!(c, 400);
+
+        // 4. 严守只读：POST 必须 405
+        let cookie = format!("Cookie: {COOKIE_NAME}={token}\r\n");
+        let (c, _, _) = raw_http(
+            port,
+            &format!(
+                "POST /api/assets/carA.json/history HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\
+                 Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(c, 405);
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

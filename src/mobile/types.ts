@@ -10,10 +10,16 @@ export interface MobileAssetSummary {
     hasAdmissionInfo: boolean;
     approvalStatus: string | null;
     manufacturerRaw: string | null;
+    vehicleFamilyRaw?: string | null;
     batteryBrandRaw: string | null;
     capacityRaw: string | null;
     admissionLevelRaw: string | null;
+    modelYearRaw?: string | null;
     admissionNos: string[];
+    contentHash?: string | null;
+    variant?: string | null;
+    revisionCount?: number;
+    lastSource?: string | null;
 }
 
 export interface MobileAssetParam {
@@ -29,16 +35,66 @@ export interface MobileAssetDetail {
     productName?: string;
     createdAt?: string;
     updatedAt?: string;
+    variant?: string;
+    revisionCount?: number;
+    lastSource?: string;
     parameters: MobileAssetParam[];
 }
 
 export interface MobileAssetMetaEntry {
     status?: 'active' | 'superseded' | 'deprecated' | string;
     supersededBy?: string;
+    alias?: string;
+    groupName?: string;
     note?: string;
 }
 
 export type MobileAssetMetaMap = Record<string, MobileAssetMetaEntry>;
+
+export interface MobileFacetVocabEntry {
+    name: string;
+    group?: string;
+    aliases?: string[];
+}
+
+export interface MobileFacetsPayload {
+    vocab?: {
+        manufacturer?: MobileFacetVocabEntry[];
+        batteryBrand?: MobileFacetVocabEntry[];
+        vehicleFamily?: string[];
+        admissionLevel?: string[];
+    };
+    values?: {
+        assetLevel?: Record<string, {
+            manufacturer?: string;
+            vehicleFamily?: string;
+            batteryBrand?: string;
+            capacityKwh?: number;
+            admissionLevel?: string;
+            announceNos?: string[];
+        }>;
+        groupLevel?: Record<string, {
+            manufacturer?: string;
+            vehicleFamily?: string;
+        }>;
+    };
+}
+
+export interface MobileHistoryEntry {
+    id: string;
+    relativePath: string;
+    capturedAt: string;
+    originalUpdatedAt: string | null;
+    source: string;
+    sourceFile?: string;
+    batchId?: string;
+    note?: string;
+    diffSummary?: {
+        added: number;
+        modified: number;
+        protectedManual: number;
+    };
+}
 
 export interface MobileTagsPayload {
     tags: Record<string, string[]>;

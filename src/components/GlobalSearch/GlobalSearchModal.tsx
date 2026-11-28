@@ -1,11 +1,18 @@
 import React from 'react';
-import { Button, Input, Modal, Spin, Tag } from 'antd';
+import { Button, Input, Modal, Spin } from 'antd';
 import type { InputRef } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import {
+    ArrowRightOutlined,
+    BookOutlined,
+    DatabaseOutlined,
+    GlobalOutlined,
+    SearchOutlined,
+} from '@ant-design/icons';
 import { useGlobalSearchStore } from '../../store/globalSearchStore';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useAnnouncementStore } from '../../store/announcementStore';
 import { useRegulationStore } from '../../store/regulationStore';
+import { resolveRegulationRoot } from '../../utils/regulationTypes';
 import { useGlobalSearchHotkey } from './useGlobalSearchHotkey';
 import { useAssetLibrarySnapshot } from '../../hooks/useAssetLibrarySnapshot';
 import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../utils/libraryPathPrompt';
@@ -27,12 +34,35 @@ import { getAssetTagGroupsSync } from '../../utils/assetTagGroups';
 const MAX_PER_GROUP = 5;
 
 type DomainKey = 'assets' | 'announcements' | 'regulations';
+type ScopeKey = 'all' | DomainKey;
 
-/** 域 → 目标页 tab 与展示名（跳页 + 预填的目标） */
-const DOMAIN_TARGET: Record<DomainKey, { tab: string; label: string }> = {
-    assets: { tab: 'pool', label: '车型资产' },
-    announcements: { tab: 'announcement', label: '公告中心' },
-    regulations: { tab: 'regulation', label: '法规标准' },
+interface DomainMeta {
+    tab: string;
+    label: string;
+    hint: string;
+    icon: React.ReactNode;
+}
+
+/** 域 → 目标页 tab、展示名、图标与检索提示 */
+const DOMAIN_META: Record<DomainKey, DomainMeta> = {
+    assets: {
+        tab: 'pool',
+        label: '车型资产',
+        hint: '车型名 · 别名 · 主机厂 · 标签',
+        icon: <DatabaseOutlined />,
+    },
+    announcements: {
+        tab: 'announcement',
+        label: '公告记录',
+        hint: '公告号 · 批次 · 车型名称',
+        icon: <GlobalOutlined />,
+    },
+    regulations: {
+        tab: 'regulation',
+        label: '法规标准',
+        hint: '标准号 · 名称 · 主题域',
+        icon: <BookOutlined />,
+    },
 };
 
 const DOMAIN_ORDER: DomainKey[] = ['assets', 'announcements', 'regulations'];
@@ -59,6 +89,26 @@ const EMPTY_RESULTS: GlobalSearchResults = {
     regulations: { items: [], total: 0 },
 };
 
+/** 轻柔高亮命中子串（仅用曜蓝文字加粗，不用高饱和荧光底色） */
+function renderHighlight(text: string, rawQuery: string): React.ReactNode {
+    const q = rawQuery.trim();
+    if (!q || !text) return text;
+    const lowerText = text.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    const idx = lowerText.indexOf(lowerQ);
+    if (idx < 0) return text;
+    const before = text.slice(0, idx);
+    const match = text.slice(idx, idx + q.length);
+    const after = text.slice(idx + q.length);
+    return (
+        <>
+            {before}
+            <mark className="bg-transparent text-brand font-semibold">{match}</mark>
+            {after}
+        </>
+    );
+}
+
 /**
  * 全局搜索面板（⌘K）内容区：仅在面板打开时挂载，关闭时不订阅三域 store、不触发资产库扫描。
  */
@@ -66,7 +116,7 @@ const GlobalSearchContent: React.FC = () => {
     const close = useGlobalSearchStore(s => s.close);
     const setPendingGlobalSearch = useVehicleStore(s => s.setPendingGlobalSearch);
     const assetLibraryPath = useVehicleStore(s => s.assetLibraryPath);
-    const regulationRootPath = useRegulationStore(s => s.rootPath);
+    const regulationRootPath = resolveRegulationRoot(assetLibraryPath);
     const regulationLoading = useRegulationStore(s => s.loading);
     const snapshot = useAssetLibrarySnapshot();
     const announcementLoading = useAnnouncementStore(s => s.loading);
@@ -76,15 +126,16 @@ const GlobalSearchContent: React.FC = () => {
 
     const [query, setQuery] = React.useState('');
     const [debouncedQuery, setDebouncedQuery] = React.useState('');
+    const [scope, setScope] = React.useState<ScopeKey>('all');
     const [activeIndex, setActiveIndex] = React.useState(0);
 
     const inputRef = React.useRef<InputRef>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
 
-    // 挂载（面板打开）时拉取数据：公告 loadFor（同路径复用缓存）+ 法规 load（自带未加载守卫）。
+    // 挂载（面板打开）时拉取数据：公告 loadFor（同路径复用缓存）+ 法规按统一根目录加载。
     React.useEffect(() => {
         void announcementLoadFor(assetLibraryPath);
-        if (regulationRootPath) void useRegulationStore.getState().load();
+        if (regulationRootPath) void useRegulationStore.getState().load(regulationRootPath);
     }, [assetLibraryPath, regulationRootPath, announcementLoadFor]);
 
     // 打开即聚焦输入框
@@ -131,32 +182,48 @@ const GlobalSearchContent: React.FC = () => {
         return searchAllDomains(index, debouncedQuery);
     }, [index, debouncedQuery]);
 
-    // 扁平化结果行（含组尾「查看全部」行），供键盘导航
-    const rows = React.useMemo<Row[]>(() => {
-        const out: Row[] = [];
-        DOMAIN_ORDER.forEach(domain => {
+    const visibleDomains = React.useMemo<DomainKey[]>(
+        () => (scope === 'all' ? DOMAIN_ORDER : [scope]),
+        [scope],
+    );
+
+    // 按域分组 + 扁平索引映射（供键盘 ↑↓ 导航与分组小标题渲染共享）
+    const { groups, rows } = React.useMemo(() => {
+        const outRows: Row[] = [];
+        const outGroups: Array<{
+            domain: DomainKey;
+            total: number;
+            entries: Array<{ row: Row; flatIndex: number }>;
+        }> = [];
+        visibleDomains.forEach(domain => {
             const r = results[domain];
             if (r.items.length === 0) return;
+            const entries: Array<{ row: Row; flatIndex: number }> = [];
             r.items.slice(0, MAX_PER_GROUP).forEach(item => {
-                out.push({ kind: 'item', domain, item });
+                const row: Row = { kind: 'item', domain, item };
+                entries.push({ row, flatIndex: outRows.length });
+                outRows.push(row);
             });
             if (r.total > r.items.length) {
-                out.push({ kind: 'seeAll', domain, total: r.total });
+                const seeAll: Row = { kind: 'seeAll', domain, total: r.total };
+                entries.push({ row: seeAll, flatIndex: outRows.length });
+                outRows.push(seeAll);
             }
+            outGroups.push({ domain, total: r.total, entries });
         });
-        return out;
-    }, [results]);
+        return { groups: outGroups, rows: outRows };
+    }, [results, visibleDomains]);
 
-    // 异步数据就绪导致 rows 缩小时夹紧 activeIndex，防止 Enter 命中越界索引
+    // 异步数据就绪或切换范围导致 rows 缩小时夹紧 activeIndex，防止 Enter 命中越界索引
     React.useEffect(() => {
         setActiveIndex(prev => (rows.length === 0 ? 0 : Math.min(prev, rows.length - 1)));
     }, [rows.length]);
 
     // 选中行为：跳页 + 预填（一次性信号，App 层消费后清空）
     const commit = React.useCallback((row: Row) => {
-        const keyword = (query.trim() || debouncedQuery.trim());
+        const keyword = query.trim() || debouncedQuery.trim();
         if (!keyword) return;
-        setPendingGlobalSearch({ tab: DOMAIN_TARGET[row.domain].tab, keyword });
+        setPendingGlobalSearch({ tab: DOMAIN_META[row.domain].tab, keyword });
         close();
     }, [query, debouncedQuery, setPendingGlobalSearch, close]);
 
@@ -181,9 +248,9 @@ const GlobalSearchContent: React.FC = () => {
             }
             // 用户在 150ms 防抖内快速敲完回车：立即算一次命中并跳转
             const immediate = searchAllDomains(index, liveKeyword);
-            for (const domain of DOMAIN_ORDER) {
+            for (const domain of visibleDomains) {
                 if (immediate[domain].items.length > 0) {
-                    setPendingGlobalSearch({ tab: DOMAIN_TARGET[domain].tab, keyword: liveKeyword });
+                    setPendingGlobalSearch({ tab: DOMAIN_META[domain].tab, keyword: liveKeyword });
                     close();
                     return;
                 }
@@ -197,7 +264,6 @@ const GlobalSearchContent: React.FC = () => {
         el?.scrollIntoView?.({ block: 'nearest' });
     }, [activeIndex]);
 
-    // 空查询：三域数量统计
     const totalCounts = React.useMemo(() => ({
         assets: index.assets.length,
         announcements: index.announcements.length,
@@ -207,48 +273,78 @@ const GlobalSearchContent: React.FC = () => {
     const hasQuery = debouncedQuery.trim().length > 0;
     const loading = snapshot.loading || announcementLoading || regulationLoading;
 
-    // 空态文案：有查询时永远反馈「无匹配」（当下动作的结果）；配置引导只在空查询时出现
-    const emptyHint = hasQuery
-        ? '没有匹配的结果'
-        : !assetLibraryPath
-            ? LIBRARY_PATH_MISSING_TEXT
-            : '输入关键字搜索资产 / 公告 / 法规';
+    const totalAllIndexed = totalCounts.assets + totalCounts.announcements + totalCounts.regulations;
+    const totalMatched = results.assets.total + results.announcements.total + results.regulations.total;
+
+    const selectScope = (next: ScopeKey) => {
+        setScope(next);
+        setActiveIndex(0);
+        inputRef.current?.focus();
+    };
+
+    const scopeTabs: Array<{ key: ScopeKey; label: string; count: number }> = [
+        { key: 'all', label: '全部', count: hasQuery ? totalMatched : totalAllIndexed },
+        { key: 'assets', label: '车型资产', count: hasQuery ? results.assets.total : totalCounts.assets },
+        { key: 'announcements', label: '公告记录', count: hasQuery ? results.announcements.total : totalCounts.announcements },
+        { key: 'regulations', label: '法规标准', count: hasQuery ? results.regulations.total : totalCounts.regulations },
+    ];
 
     const renderRow = (row: Row, i: number) => {
         const active = i === activeIndex;
-        const rowClass = `flex items-center gap-3 px-4 py-2 cursor-pointer transition-colors ${
-            active ? 'surface-inset' : 'hover:surface-inset'
-        }`;
         if (row.kind === 'seeAll') {
             return (
                 <div
                     key={`seeAll-${row.domain}`}
                     data-row-index={i}
-                    className={rowClass}
+                    className={`mx-2 my-0.5 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md cursor-pointer transition-colors duration-75 ${
+                        active ? 'bg-brand-weak text-brand' : 'text-3 hover:text-1 hover:bg-surface-hover'
+                    }`}
                     onClick={() => commit(row)}
                     onMouseEnter={() => setActiveIndex(i)}
                 >
-                    <span className="text-2 text-caption">
-                        在{DOMAIN_TARGET[row.domain].label}中查看全部 {row.total} 条
+                    <span className="text-aux">
+                        在{DOMAIN_META[row.domain].label}中查看全部 {row.total} 条
                     </span>
+                    <ArrowRightOutlined className="text-[11px] shrink-0" />
                 </div>
             );
         }
+
         const { item } = row;
+        const meta = DOMAIN_META[row.domain];
         return (
             <div
                 key={`${row.domain}-${item.id}`}
                 data-row-index={i}
-                className={rowClass}
+                className={`mx-2 my-0.5 flex items-center gap-2.5 px-2.5 py-2 rounded-md cursor-pointer transition-colors duration-75 ${
+                    active ? 'bg-brand-weak' : 'hover:bg-surface-hover'
+                }`}
                 onClick={() => commit(row)}
                 onMouseEnter={() => setActiveIndex(i)}
             >
-                <Tag className="mr-0 shrink-0" color={row.domain === 'assets' ? 'blue' : row.domain === 'announcements' ? 'gold' : 'green'}>
-                    {DOMAIN_TARGET[row.domain].label}
-                </Tag>
-                <span className="min-w-0 flex-1 truncate text-body text-1">{item.primary}</span>
-                {item.secondary && (
-                    <span className="min-w-0 max-w-[45%] truncate text-caption text-3">{item.secondary}</span>
+                <span
+                    className={`w-6 h-6 rounded-md shrink-0 inline-flex items-center justify-center text-[13px] transition-colors duration-75 ${
+                        active
+                            ? 'bg-brand-weak text-brand border border-[var(--brand-border)]'
+                            : 'surface-inset text-3'
+                    }`}
+                >
+                    {meta.icon}
+                </span>
+                <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                    <span className="min-w-0 flex-1 truncate text-body font-medium text-1">
+                        {renderHighlight(item.primary, debouncedQuery)}
+                    </span>
+                    {item.secondary && (
+                        <span className="min-w-0 max-w-[44%] truncate text-aux text-3">
+                            {renderHighlight(item.secondary, debouncedQuery)}
+                        </span>
+                    )}
+                </div>
+                {active && (
+                    <kbd className="vp-kbd shrink-0 vp-fade-in" aria-hidden>
+                        ↵
+                    </kbd>
                 )}
             </div>
         );
@@ -261,43 +357,84 @@ const GlobalSearchContent: React.FC = () => {
             onCancel={close}
             footer={null}
             width={640}
-            centered
-            styles={{ body: { padding: 0 } }}
+            style={{ top: '13vh' }}
+            rootClassName="vp-flush-modal vp-command-modal"
+            styles={{ container: { padding: 0, overflow: 'hidden' }, body: { padding: 0 } }}
             closable={false}
             destroyOnHidden
         >
-            <div className="flex flex-col max-h-[70vh]" data-testid="global-search-panel">
-                <div className="flex items-center gap-2 px-4 py-3 border-b border-default">
-                    <SearchOutlined className="text-2 shrink-0" />
+            <div className="flex flex-col max-h-[68vh] surface-container" data-testid="global-search-panel">
+                {/* 顶栏搜索输入区（贴边通栏） */}
+                <div className="flex items-center gap-2.5 px-4 h-[52px] shrink-0 border-b border-default">
+                    <SearchOutlined
+                        className={`text-[16px] shrink-0 transition-colors ${
+                            query ? 'text-brand' : 'text-3'
+                        }`}
+                    />
                     <Input
                         ref={inputRef}
                         variant="borderless"
-                        placeholder="搜索车型资产 / 公告记录 / 法规标准…"
+                        className="!px-0 !text-title"
+                        placeholder="搜索车型资产、公告记录或法规标准…"
                         value={query}
                         onChange={e => setQuery(e.target.value)}
                         onKeyDown={handleKeyDown}
                         allowClear
                         data-testid="global-search-input"
                     />
-                    <Tag className="mr-0 shrink-0">Esc 关闭</Tag>
+                    <kbd className="vp-kbd shrink-0">Esc</kbd>
                 </div>
 
-                <div ref={listRef} className="flex-1 overflow-y-auto">
+                {/* 检索范围切换条 */}
+                <div
+                    role="tablist"
+                    aria-label="搜索范围"
+                    className="flex items-center gap-1 px-3 py-1.5 shrink-0 border-b border-default surface-sidebar overflow-x-auto"
+                >
+                    {scopeTabs.map(tab => {
+                        const active = scope === tab.key;
+                        return (
+                            <button
+                                key={tab.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => selectScope(tab.key)}
+                                className={`vp-pressable inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-aux whitespace-nowrap ${
+                                    active
+                                        ? 'bg-brand-weak text-brand font-medium'
+                                        : 'text-3 hover:text-1 hover:bg-surface-hover'
+                                }`}
+                            >
+                                <span>{tab.label}</span>
+                                <span
+                                    className={`text-caption tabular-nums ${
+                                        active ? 'text-brand' : 'text-3'
+                                    }`}
+                                >
+                                    {tab.count}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* 主体结果/空态区 */}
+                <div ref={listRef} className="flex-1 min-h-[200px] overflow-y-auto">
                     {loading && rows.length === 0 && (
-                        <div className="flex justify-center py-8">
-                            <Spin />
+                        <div className="flex flex-col items-center justify-center gap-2 py-12 text-aux text-3">
+                            <Spin size="small" />
+                            <span>正在索引数据…</span>
                         </div>
                     )}
 
                     {!hasQuery && !loading && (
-                        <div className="px-4 py-6 text-center text-caption text-3">
-                            <div className="mb-2 flex items-center justify-center gap-1">
-                                <span>{emptyHint}</span>
-                                {!assetLibraryPath && (
+                        <div className="p-4 space-y-3 vp-section-enter">
+                            {!assetLibraryPath && (
+                                <div className="flex items-center justify-between gap-3 rounded-lg border border-default surface-inset px-3.5 py-2.5">
+                                    <span className="text-aux text-2">{LIBRARY_PATH_MISSING_TEXT}</span>
                                     <Button
-                                        type="link"
                                         size="small"
-                                        className="px-1"
                                         onClick={() => {
                                             close();
                                             openLibraryPathSettings();
@@ -305,23 +442,102 @@ const GlobalSearchContent: React.FC = () => {
                                     >
                                         去设置
                                     </Button>
-                                )}
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-3 gap-2.5">
+                                {DOMAIN_ORDER.map(domain => {
+                                    const meta = DOMAIN_META[domain];
+                                    const count = totalCounts[domain];
+                                    const selected = scope === domain;
+                                    return (
+                                        <button
+                                            key={domain}
+                                            type="button"
+                                            onClick={() => selectScope(selected ? 'all' : domain)}
+                                            className={`vp-pressable group text-left rounded-lg border px-3 py-2.5 ${
+                                                selected
+                                                    ? 'border-[var(--brand-border)] bg-brand-weak'
+                                                    : 'border-default surface-inset hover:bg-surface-hover hover:border-[var(--border-hover)]'
+                                            }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2 mb-1">
+                                                <span className={`text-[14px] ${selected ? 'text-brand' : 'text-3 group-hover:text-1'}`}>
+                                                    {meta.icon}
+                                                </span>
+                                                <span className="text-caption font-medium text-2 tabular-nums">
+                                                    {meta.label} {count}
+                                                </span>
+                                            </div>
+                                            <div className="text-caption text-3 truncate">
+                                                {meta.hint}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
                             </div>
-                            <div className="tabular-nums">
-                                车型资产 {totalCounts.assets} · 公告记录 {totalCounts.announcements} · 法规标准 {totalCounts.regulations}
+
+                            <div className="text-caption text-3 text-center pt-1">
+                                输入关键字即时检索，按回车直达目标模块并自动回填筛选
                             </div>
                         </div>
                     )}
 
                     {hasQuery && !loading && rows.length === 0 && (
-                        <div className="px-4 py-8 text-center text-caption text-3">{emptyHint}</div>
-                    )}
-
-                    {rows.length > 0 && (
-                        <div className="py-1">
-                            {rows.map(renderRow)}
+                        <div className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center vp-section-enter">
+                            <SearchOutlined className="text-[20px] text-4" />
+                            <div className="text-body text-2">没有匹配的结果</div>
+                            <div className="text-caption text-3">
+                                {scope === 'all'
+                                    ? '试试更换车型名、别名、公告号或国标号'
+                                    : `当前仅在「${DOMAIN_META[scope].label}」中检索`}
+                            </div>
+                            {scope !== 'all' && (
+                                <Button size="small" className="mt-1" onClick={() => selectScope('all')}>
+                                    在全部范围中搜索
+                                </Button>
+                            )}
                         </div>
                     )}
+
+                    {groups.length > 0 && (
+                        <div className="py-1.5">
+                            {groups.map((group, gi) => {
+                                const meta = DOMAIN_META[group.domain];
+                                return (
+                                    <div key={group.domain} className={gi > 0 ? 'mt-1.5 pt-1.5 border-t border-default' : ''}>
+                                        <div className="px-4 py-1 flex items-center justify-between text-caption font-medium text-3">
+                                            <span>{meta.label}</span>
+                                            <span className="tabular-nums">{group.total} 条</span>
+                                        </div>
+                                        {group.entries.map(({ row, flatIndex }) => renderRow(row, flatIndex))}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+
+                {/* 底部键盘导航提示栏 */}
+                <div className="flex items-center justify-between gap-3 px-4 py-2 shrink-0 border-t border-default surface-sidebar text-caption text-3">
+                    <div className="flex items-center gap-3 flex-wrap">
+                        <span className="inline-flex items-center gap-1">
+                            <kbd className="vp-kbd">↑</kbd>
+                            <kbd className="vp-kbd">↓</kbd>
+                            <span>选择</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                            <kbd className="vp-kbd">↵</kbd>
+                            <span>跳转筛选</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                            <kbd className="vp-kbd">Esc</kbd>
+                            <span>关闭</span>
+                        </span>
+                    </div>
+                    <span className="tabular-nums shrink-0">
+                        {hasQuery ? `共 ${totalMatched} 条匹配` : `已索引 ${totalAllIndexed} 条`}
+                    </span>
                 </div>
             </div>
         </Modal>

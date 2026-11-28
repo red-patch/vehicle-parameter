@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+    fetchAssetFacets,
     fetchAssetMeta,
     fetchAssets,
     fetchAssetTags,
@@ -8,6 +9,7 @@ import {
     getAuthStatus,
     MobileApiError,
 } from './api';
+import { pruneStaleCompareList, resolveMobileAsset } from './assetHelpers';
 import {
     formatSnapshotClock,
     loadCompareQueue,
@@ -30,6 +32,7 @@ import type {
     MobileAssetMetaMap,
     MobileAssetSummary,
     MobileDeviceSession,
+    MobileFacetsPayload,
     MobileFieldGroup,
     OfflineSnapshot,
 } from './types';
@@ -65,6 +68,7 @@ const App: React.FC = () => {
     const [assets, setAssets] = useState<MobileAssetSummary[]>([]);
     const [meta, setMeta] = useState<MobileAssetMetaMap>({});
     const [tags, setTags] = useState<Record<string, string[]>>({});
+    const [facets, setFacets] = useState<MobileFacetsPayload>({});
     const [fieldGroups, setFieldGroups] = useState<MobileFieldGroup[]>([]);
     const [workspaceProducts, setWorkspaceProducts] = useState<string[]>([]);
     const [loadingAssets, setLoadingAssets] = useState(false);
@@ -114,18 +118,32 @@ const App: React.FC = () => {
         try {
             const auth = await getAuthStatus();
             setDevice(auth.device);
-            const [assetList, metaMap, tagsPayload, groups, workspace] = await Promise.all([
+            const [assetList, metaMap, tagsPayload, facetsPayload, groups, workspace] = await Promise.all([
                 fetchAssets(),
                 fetchAssetMeta(),
                 fetchAssetTags(),
+                fetchAssetFacets(),
                 fetchFieldGroups(),
                 fetchWorkspace(),
             ]);
             setAssets(assetList);
             setMeta(metaMap);
             setTags(tagsPayload.tags ?? {});
+            setFacets(facetsPayload);
             setFieldGroups(groups);
             setWorkspaceProducts(workspace.products ?? []);
+
+            // 自动清理本地对比队列中已被桌面端迁移/归档且无离线快照的旧文件名
+            const assetMap = new Map(assetList.map((a) => [a.fileName, a]));
+            const currentSnapshots = loadOfflineSnapshots();
+            setCompareList((prev) => {
+                const pruned = pruneStaleCompareList(prev, assetMap, currentSnapshots);
+                if (pruned.length !== prev.length) {
+                    saveCompareQueue(pruned);
+                    return pruned;
+                }
+                return prev;
+            });
             setPhase('ready');
         } catch (err) {
             if (err instanceof MobileApiError) {
@@ -157,6 +175,14 @@ const App: React.FC = () => {
     const assetsByFile = useMemo(
         () => new Map(assets.map((a) => [a.fileName, a])),
         [assets],
+    );
+    const resolvedAssets = useMemo(
+        () => assets.map((a) => resolveMobileAsset(a, meta, tags, facets)),
+        [assets, meta, tags, facets],
+    );
+    const resolvedByFile = useMemo(
+        () => new Map(resolvedAssets.map((r) => [r.asset.fileName, r])),
+        [resolvedAssets],
     );
 
     // 将桌面当前工作集车型名映射到资产库文件名，供一键对比直达
@@ -421,7 +447,7 @@ const App: React.FC = () => {
             ) : activeFile ? (
                 <AssetDetailView
                     fileName={activeFile}
-                    summary={assetsByFile.get(activeFile)}
+                    resolved={resolvedByFile.get(activeFile)}
                     fieldGroups={fieldGroups}
                     isStarred={starredSet.has(activeFile)}
                     inCompare={compareList.includes(activeFile)}
@@ -437,7 +463,7 @@ const App: React.FC = () => {
                 />
             ) : tab === 'assets' ? (
                 <AssetListView
-                    assets={assets}
+                    resolvedAssets={resolvedAssets}
                     meta={meta}
                     tags={tags}
                     starred={starredSet}
@@ -456,7 +482,7 @@ const App: React.FC = () => {
             ) : tab === 'compare' ? (
                 <CompareView
                     compareList={compareList}
-                    assetsByFile={assetsByFile}
+                    resolvedByFile={resolvedByFile}
                     fieldGroups={fieldGroups}
                     offlineSnapshots={snapshots}
                     onRemoveFromCompare={toggleCompare}
@@ -467,7 +493,7 @@ const App: React.FC = () => {
                 />
             ) : tab === 'library' ? (
                 <KnowledgeHubView
-                    assets={assets}
+                    resolvedAssets={resolvedAssets}
                     meta={meta}
                     compareList={compareList}
                     onOpenAsset={(asset) => setActiveFile(asset.fileName)}

@@ -122,4 +122,21 @@ describe('浮动购物车一键清空', () => {
         await waitFor(() => expect(document.querySelector('[data-asset-file="a.json"]')).toBeTruthy());
         expect(screen.queryByRole('button', { name: '清空工作集' })).toBeNull();
     });
+
+    it('胶囊上的「去对比」点一次即同步工作集并直达对比（无需先展开浮层）', async () => {
+        const keys = [keyOf('a.json', 'A 车型'), keyOf('b.json', 'B 车型')];
+        useVehicleStore.setState({
+            activeAssets: ['a.json', 'b.json'],
+            selectedProductNames: keys,
+            currentCompareProducts: [keyOf('a.json', 'A 车型')],
+        });
+        const onGoCompare = vi.fn();
+        render(<AssetPoolLayout onGoCompare={onGoCompare} />);
+
+        const goCompareBtn = await screen.findByRole('button', { name: '去对比' });
+        fireEvent.click(goCompareBtn);
+
+        expect(onGoCompare).toHaveBeenCalledTimes(1);
+        expect(useVehicleStore.getState().currentCompareProducts).toEqual(keys);
+    });
 });

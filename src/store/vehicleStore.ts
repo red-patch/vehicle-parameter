@@ -91,6 +91,8 @@ export interface VehicleStore {
     /** 批量激活资产（单次 set + 单次 persist，替代循环调 addActiveAsset 的 N 次写盘） */
     addActiveAssets: (items: Array<{ fileName: string; productName: string }>) => void;
     removeActiveAsset: (fileName: string, productName: string) => void;
+    /** 清理磁盘上已不存在的悬空激活资产（例如经存量瘦身迁入 _history/、归档或外部删除后），避免工作区永久停留在「正在同步…」 */
+    pruneMissingActiveAssets: (missingFileNames: string[]) => void;
     renameActiveAsset: (oldFileName: string, newFileName: string, newProductName: string) => void;
     /**
      * 清空工作集（资产车 + 本地车 + 各模块选中），返回清空前快照供「撤销」。
@@ -601,6 +603,33 @@ export const useVehicleStore = create<VehicleStore>()(
             currentMultiVehicleProducts: state.currentMultiVehicleProducts.filter(n => n !== removedKey),
             currentBidPullProducts: state.currentBidPullProducts.filter(n => n !== removedKey),
             currentSmartFillProduct: state.currentSmartFillProduct === removedKey ? null : state.currentSmartFillProduct,
+        };
+    }),
+    pruneMissingActiveAssets: (missingFileNames) => set((state) => {
+        if (missingFileNames.length === 0) return {};
+        const missingSet = new Set(missingFileNames);
+        const isMissingKey = (key: string | null): boolean => {
+            if (!key) return false;
+            const parsed = parseVehicleInstanceKey(key);
+            return Boolean(parsed && parsed.source === 'asset' && missingSet.has(parsed.fileName));
+        };
+        const filterList = (list: string[]) => {
+            const next = list.filter(k => !isMissingKey(k));
+            return next.length === list.length ? list : next;
+        };
+        const nextActive = state.activeAssets.filter(f => !missingSet.has(f));
+        return {
+            activeAssets: nextActive.length === state.activeAssets.length ? state.activeAssets : nextActive,
+            selectedProductNames: filterList(state.selectedProductNames),
+            confirmedProducts: filterList(state.confirmedProducts),
+            excludedProducts: filterList(state.excludedProducts),
+            ignoredProductNames: filterList(state.ignoredProductNames),
+            currentCompareProducts: filterList(state.currentCompareProducts),
+            currentMultiVehicleProducts: filterList(state.currentMultiVehicleProducts),
+            currentBidPullProducts: filterList(state.currentBidPullProducts),
+            currentPurifyProduct: isMissingKey(state.currentPurifyProduct) ? null : state.currentPurifyProduct,
+            purifyReferenceProduct: isMissingKey(state.purifyReferenceProduct) ? null : state.purifyReferenceProduct,
+            currentSmartFillProduct: isMissingKey(state.currentSmartFillProduct) ? null : state.currentSmartFillProduct,
         };
     }),
     clearActiveWorkspace: () => {

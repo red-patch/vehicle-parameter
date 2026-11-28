@@ -1,6 +1,6 @@
 import React, { type ReactNode } from 'react';
 import { Button } from 'antd';
-import { DownOutlined, UpOutlined } from '@ant-design/icons';
+import { DownOutlined } from '@ant-design/icons';
 import { useSettingsStore } from '../../store/settingsStore';
 import { formatListCount, type ListCount } from './tablePresets';
 
@@ -19,6 +19,8 @@ export interface CollapsibleContextBarProps {
     children: ReactNode;
     /** 是否默认收起（仅在用户尚未手动切换过时生效） */
     defaultCollapsed?: boolean;
+    /** 收起态右侧展开按钮文案（默认「展开配置」） */
+    expandLabel?: string;
 }
 
 /**
@@ -37,6 +39,7 @@ const CollapsibleContextBar: React.FC<CollapsibleContextBarProps> = ({
     extra,
     children,
     defaultCollapsed = false,
+    expandLabel = '展开配置',
 }) => {
     const stored = useSettingsStore((s) => s.collapsedContextBars?.[storageKey]);
     const setContextBarCollapsed = useSettingsStore((s) => s.setContextBarCollapsed);
@@ -47,51 +50,20 @@ const CollapsibleContextBar: React.FC<CollapsibleContextBarProps> = ({
         setContextBarCollapsed?.(storageKey, !collapsed);
     };
 
-    if (collapsed) {
-        return (
-            <div
-                data-testid={`context-bar-${storageKey}`}
-                data-collapsed="true"
-                className="shrink-0 surface-container border border-default rounded-lg px-3 h-9 flex items-center justify-between gap-3 vp-fade-in"
-            >
-                <div className="min-w-0 flex items-center gap-2">
-                    <span data-slot="list-title" className="text-body font-medium text-1 whitespace-nowrap">{title}</span>
-                    {countInfo && (
-                        <span
-                            data-slot="list-count"
-                            className="text-aux text-3 tabular-nums whitespace-nowrap"
-                            title={countInfo.title}
-                        >
-                            {countInfo.text}
-                        </span>
-                    )}
-                    <span className="text-4">·</span>
-                    <span className="text-aux text-2 truncate">{summary}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                        type="text"
-                        size="small"
-                        aria-expanded={false}
-                        icon={<DownOutlined />}
-                        onClick={toggle}
-                    >
-                        展开配置
-                    </Button>
-                </div>
-            </div>
-        );
-    }
-
     return (
         <div
             data-testid={`context-bar-${storageKey}`}
-            data-collapsed="false"
-            className="shrink-0 surface-container border border-default rounded-lg vp-fade-in"
+            data-collapsed={collapsed ? 'true' : 'false'}
+            className="shrink-0 surface-container border border-default rounded-lg"
         >
-            <div className="flex items-center justify-between gap-3 px-3 py-1.5 border-b border-default min-h-[36px]">
-                <div className="min-w-0 flex items-baseline gap-2">
-                    <span data-slot="list-title" className="text-title font-semibold text-1 whitespace-nowrap">{title}</span>
+            <div className="flex items-center justify-between gap-3 px-3 min-h-[36px] py-1">
+                <div className="min-w-0 flex items-center gap-2">
+                    <span
+                        data-slot="list-title"
+                        className={collapsed ? 'text-body font-medium text-1 whitespace-nowrap' : 'text-title font-semibold text-1 whitespace-nowrap'}
+                    >
+                        {title}
+                    </span>
                     {countInfo && (
                         <span
                             data-slot="list-count"
@@ -101,21 +73,29 @@ const CollapsibleContextBar: React.FC<CollapsibleContextBarProps> = ({
                             {countInfo.text}
                         </span>
                     )}
+                    {collapsed && (
+                        <>
+                            <span className="text-4">·</span>
+                            <span className="text-aux text-2 truncate vp-fade-in">{summary}</span>
+                        </>
+                    )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                    {extra}
+                    {!collapsed && extra}
                     <Button
                         type="text"
                         size="small"
-                        aria-expanded={true}
-                        icon={<UpOutlined />}
+                        aria-expanded={!collapsed}
+                        icon={<DownOutlined className={`vp-caret text-[11px] ${collapsed ? '' : 'rotate-180'}`} />}
                         onClick={toggle}
                     >
-                        收起
+                        {collapsed ? expandLabel : '收起'}
                     </Button>
                 </div>
             </div>
-            <div className="p-3">{children}</div>
+            {!collapsed && (
+                <div className="p-3 border-t border-default vp-reveal-down">{children}</div>
+            )}
         </div>
     );
 };

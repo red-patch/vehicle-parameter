@@ -20,60 +20,77 @@ vi.hoisted(() => {
 
 import RegulationLibrary from '../RegulationLibrary';
 import { useRegulationStore } from '../../../store/regulationStore';
+import { useVehicleStore } from '../../../store/vehicleStore';
 
-/**
- * 批次 4（设计：docs/plans/2026-10-16-列表页设计语言-design.md §7）：
- * 法规标准此前是「无标题操作行 + 筛选 Card + 记录 Card」三块并列，
- * 现合并为 ListToolbar 三段，并清掉全仓最后一处 Input.Search。
- */
+const ASSET_ROOT = '/tmp/vpw-root';
+const DERIVED_REG_ROOT = '/tmp/vpw-root/法规标准';
 
 const seed = (over: Partial<ReturnType<typeof useRegulationStore.getState>> = {}) => {
+    useVehicleStore.setState({ assetLibraryPath: ASSET_ROOT });
     useRegulationStore.setState({
-        rootPath: '/tmp/reglib',
+        rootPath: DERIVED_REG_ROOT,
+        legacyRootPath: null,
         sidecar: {
             version: '1.0',
+            rootPath: DERIVED_REG_ROOT,
             records: [
                 {
+                    version: '1.0',
                     standardNo: 'GB 44495', year: '2024', title: '汽车整车信息安全技术要求',
                     level: '国标', domains: ['安全'], publishedAt: '2024-08-23', effectiveAt: '2026-01-01',
                     status: '现行', statusOverridden: false, replaces: [], note: '',
-                    fileName: 'GB44495-2024.pdf', fileSize: 1024, textLayer: 'ok',
+                    fileName: 'GB44495-2024.pdf', fileSize: 1024, textLayer: 'has',
                     fileMissing: false, notDownloaded: false, knowledgeCards: [],
+                    updatedAt: '2026-01-01T00:00:00Z',
                 },
             ],
             vocab: { levels: ['国标', '行标'], domains: ['安全', '环保'] },
             sites: [],
+            ignoredFiles: [],
         },
-        scan: { files: [], unregistered: [] },
+        scan: { rootExists: true, records: [], unregistered: [], sidecarExists: true, ignoredCount: 0 },
         loading: false,
+        error: null,
         ...over,
-    } as never);
+    });
 };
 
 afterEach(() => {
     cleanup();
-    useRegulationStore.setState({ rootPath: '', scan: null });
+    useVehicleStore.setState({ assetLibraryPath: null });
+    useRegulationStore.setState({ rootPath: '', legacyRootPath: null, scan: null, error: null });
 });
 
-describe('法规标准 工具条（批次 4）', () => {
-    it('用 ListToolbar 作外壳，不再并列两个 Card（§4.3）', () => {
+describe('法规标准 工具条与统一根目录', () => {
+    it('用 ListToolbar 作外壳，副标题显示派生后的 {资产库}/法规标准 路径', () => {
         seed();
         const { container } = render(<RegulationLibrary />);
         const bar = container.querySelector('.surface-container.border.rounded-lg');
         expect(bar).not.toBeNull();
-        // 标题 + 计数（文字，不是「记录（1）」标签式拼接；列表区设计语言 §5.2）
         expect(bar!.querySelector('[data-slot="list-title"]')?.textContent).toBe('法规标准');
         expect(bar!.querySelector('[data-slot="list-count"]')?.textContent).toBe('1');
-        // 库路径降为副标题
-        expect(bar!.querySelector('[data-slot="list-subtitle"]')?.textContent).toContain('/tmp/reglib');
+        expect(bar!.querySelector('[data-slot="list-subtitle"]')?.textContent).toContain(DERIVED_REG_ROOT);
+    });
+
+    it('未配置资产库目录时展示统一引导空态与「去设置」入口', () => {
+        useVehicleStore.setState({ assetLibraryPath: null });
+        useRegulationStore.setState({ rootPath: '', scan: null, error: null });
+        render(<RegulationLibrary />);
+        expect(screen.getByText('还没有设置资产库目录')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: '去设置' })).toBeInTheDocument();
+    });
+
+    it('检测到历史独立目录时展示一次性安全迁移横幅', () => {
+        seed({ legacyRootPath: '/Users/ethan/old-reg-lib' });
+        render(<RegulationLibrary />);
+        expect(screen.getByText(/检测到旧版独立法规标准库目录/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /一键迁移到根目录/ })).toBeInTheDocument();
     });
 
     it('搜索走 SearchInput，全仓不再有 Input.Search（控件唯一形态）', () => {
         seed();
         render(<RegulationLibrary />);
-        // 搜索靠右、不带「搜索：」标签（§5.3）
         expect(screen.queryByText('搜索：')).toBeNull();
-        // SearchInput 固定带搜索图标
         const icon = document.querySelector('.ant-input-affix-wrapper .anticon-search');
         expect(icon).not.toBeNull();
     });
@@ -81,13 +98,9 @@ describe('法规标准 工具条（批次 4）', () => {
     it('层级与状态用 FacetChips，不再用 Checkbox.Group（规范禁项）', () => {
         seed();
         const { container } = render(<RegulationLibrary />);
-        // 用 getAllByText：状态值的 chip 里也可能含相同字样
-        // 维度标签统一走 FilterItem（冒号由组件补）
         expect(screen.getAllByText('层级：').length).toBeGreaterThan(0);
         expect(screen.getAllByText('状态：').length).toBeGreaterThan(0);
-        // 定长枚举 → chips（chip-md 档）
         expect(container.querySelectorAll('.ant-tag.chip-md').length).toBeGreaterThan(0);
-        // 复选框组已消失
         expect(container.querySelector('.ant-checkbox-group')).toBeNull();
     });
 
@@ -99,19 +112,24 @@ describe('法规标准 工具条（批次 4）', () => {
         expect(head.querySelectorAll('.ant-btn-primary')).toHaveLength(0);
     });
 
-    it('刷新是图标按钮 + Tooltip；保存平铺，低频的换目录 / 词表设置收进「更多」（§5.1）', () => {
+    it('工具栏提供导入法规与国标核验，移除冗余保存按钮，刷新为纯图标按钮', () => {
         seed();
         const { container } = render(<RegulationLibrary />);
         const bar = container.querySelector('.surface-container.border.rounded-lg');
         const head = bar!.children[0];
-        expect(head.querySelector('.anticon-reload')?.closest('button')).not.toBeNull();
-        expect(head.textContent).toContain('保存');
-        expect(head.querySelector('button[aria-label="更多操作"]')).not.toBeNull();
-        // 低频动作不再平铺
+        expect(head.textContent).toContain('导入法规');
+        expect(head.textContent).toContain('核验国标');
+        expect(head.textContent).not.toContain('保存');
         expect(head.textContent).not.toContain('选择目录');
-        expect(head.textContent).not.toContain('设置');
-        // 刷新按钮不带文字
+        expect(head.querySelector('button[aria-label="更多操作"]')).not.toBeNull();
         const reloadBtn = head.querySelector('.anticon-reload')!.closest('button')!;
         expect(reloadBtn.textContent ?? '').not.toContain('刷新');
+    });
+
+    it('列表行内提供快捷打开原件与复制 PDF 文件按钮（RowActions）', () => {
+        seed();
+        render(<RegulationLibrary />);
+        expect(screen.getByRole('button', { name: '打开原件' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /复制 PDF 文件/ })).toBeInTheDocument();
     });
 });

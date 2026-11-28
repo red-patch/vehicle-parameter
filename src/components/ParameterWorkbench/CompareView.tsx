@@ -1,14 +1,15 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
-import { Button, Checkbox, Empty, Segmented, message, Select, Spin, Tooltip } from 'antd';
+import { Button, Checkbox, Drawer, Empty, Segmented, message, Select, Spin, Tooltip } from 'antd';
+import { ProfileOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import SelectVehiclesHint from '../common/SelectVehiclesHint';
 import { useVehicleStore } from '../../store/vehicleStore';
+import { useSettingsStore } from '../../store/settingsStore';
 import { useShallow } from 'zustand/react/shallow';
 import ProductSourceSelector from './ProductSourceSelector';
 import { buildRequiredBaseline } from '../../utils/requiredBaseline';
 import { buildRepairContext, getAssetBackedSourceFile } from './quickRepair';
 import RepairableValue from '../common/RepairableValue';
-import DiffLegend from '../common/DiffLegend';
 import DataTable from '../common/DataTable';
 import ReportExportDropdown from '../common/ReportExportDropdown';
 import ListToolbar from '../common/ListToolbar';
@@ -18,7 +19,6 @@ import SearchInput from '../common/SearchInput';
 import { FilterItem } from '../common/ListToolbar';
 import StatusDot from '../common/StatusDot';
 import CountLabel from '../common/CountLabel';
-import ColumnTitle from '../common/ColumnTitle';
 import { exportCompareReport } from '../../utils/compareReport';
 import type { ReportFormat } from '../../utils/reportExport';
 import { getFieldGroupsSync } from '../../utils/fieldLists';
@@ -29,7 +29,7 @@ import { getVehicleSelectionStates } from '../../utils/vehicleSelectionState';
 import { buildCompareRows } from '../../utils/compareMatrix';
 import type { CompareRow } from '../../utils/compareMatrix';
 import CompareFileSummary from './CompareFileSummary';
-import { summarizeCompareFiles } from '../../utils/assetCompare';
+import { summarizeCompareFiles, type CompareFileSummary as FileSummaryItem } from '../../utils/assetCompare';
 import { useAssetActions } from './useAssetActions';
 import { loadAssetMeta, type AssetMetaMap } from '../../utils/assetManager';
 import { formatErrorMessage } from '../../utils/errorMessage';
@@ -61,6 +61,8 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
     const [searchText, setSearchText] = useState('');
     const deferredSearchText = useDeferredValue(searchText);
     const [exporting, setExporting] = useState(false);
+    const [summaryDrawerOpen, setSummaryDrawerOpen] = useState(false);
+    const compareBarCollapsed = useSettingsStore(state => state.collapsedContextBars?.compare);
     /**
      * 字段组 = 必填基准（全局唯一一份，存 store）：
      * 选组 → 既筛出行集合，又用该组勾选的「必填」判定必填列；
@@ -135,12 +137,18 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
     }, [assetLibraryPath, assetVersion]);
 
     const fileSummary = useMemo(() => {
-        if (localSelection.length < 2) return null;
+        if (localSelection.length < 1) return null;
         return summarizeCompareFiles(localSelection.map(instanceKey => ({
             instanceKey,
             params: selectionStates.get(instanceKey)?.data || [],
         })));
     }, [localSelection, selectionStates]);
+
+    const summaryByKey = useMemo(() => {
+        const map = new Map<string, FileSummaryItem>();
+        fileSummary?.rows.forEach(row => map.set(row.instanceKey, row));
+        return map;
+    }, [fileSummary]);
 
     const statusByFile = useMemo(() => {
         const map: Record<string, 'superseded' | 'deprecated' | undefined> = {};
@@ -235,14 +243,26 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         return map;
     }, [localSelection, selectionDisplayLabels]);
 
-    const triggerRepair = (instanceKey: string, fieldName: string) => {
+    const triggerRepair = useCallback((instanceKey: string, fieldName: string) => {
         const sourceFileName = assetSourceByProduct.get(instanceKey);
         if (!sourceFileName) return;
 
         setRepairContext(buildRepairContext('compare', instanceKey, sourceFileName, 'diff', fieldName));
         setPurifyProduct(instanceKey);
         onGoRepair?.();
-    };
+    }, [assetSourceByProduct, setRepairContext, setPurifyProduct, onGoRepair]);
+
+    // 混合视图（全部/必填）下才区分差异行与一致行；纯差异视图全行都是差异，保持干净白底免去满屏橙噪
+    const isMixedDiffView = diffFilter === 'all' || diffFilter === 'required';
+
+    const isMultiCar = localSelection.length >= 4;
+    const groupColWidth = isMultiCar ? 104 : 120;
+    const nameColWidth = isMultiCar ? 156 : 176;
+    const fixedLeftWidth = groupColWidth + nameColWidth + (requiredBaseline ? 56 : 0);
+    const tableScrollX = useMemo(() => {
+        const perVehicleWidth = localSelection.length <= 2 ? 320 : isMultiCar ? 200 : 240;
+        return fixedLeftWidth + Math.max(1, localSelection.length) * perVehicleWidth;
+    }, [fixedLeftWidth, localSelection.length, isMultiCar]);
 
     // Dynamic columns
     const columns = useMemo(() => {
@@ -251,24 +271,29 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                 title: '分组',
                 dataIndex: 'group',
                 key: 'group',
-                width: 100,
+                width: groupColWidth,
                 fixed: 'left',
-                // 分组是归属信息，不是状态：次级文字而非彩色 Tag（与数据体检同列同形）
+                ellipsis: { showTitle: false },
+                // 分组是归属信息，不是状态：单行截断保 40px 恒定行高，悬停看全名
                 render: (text: string, record: CompareRow) =>
                     record.groups && record.groups.length > 1 ? (
                         <Tooltip title={`合并自：${record.groups.join('、')}`}>
-                            <span className="cell-plain text-2 underline decoration-dotted underline-offset-2">{text}</span>
+                            <span className="block truncate text-caption text-3 underline decoration-dotted underline-offset-2">{text}</span>
                         </Tooltip>
                     ) : (
-                        <span className="cell-plain text-2">{text}</span>
+                        <span className="block truncate text-caption text-3" title={text}>{text}</span>
                     ),
             },
             {
                 title: '参数名',
                 dataIndex: 'name',
                 key: 'name',
-                width: 160,
+                width: nameColWidth,
                 fixed: 'left',
+                ellipsis: { showTitle: false },
+                render: (text: string) => (
+                    <span className="block truncate text-body font-medium text-1" title={text}>{text}</span>
+                ),
             },
         ];
 
@@ -278,45 +303,104 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
             dynamicCols.push({
                 title: '必填',
                 key: 'required',
-                width: 60,
+                width: 56,
                 fixed: 'left',
                 render: (_: unknown, record: { name: string }) =>
                     isRequired(record.name) ? <StatusDot tone="warning">是</StatusDot> : <span className="text-3">—</span>,
             });
         }
 
+        const useFluidVehicleWidth = localSelection.length <= 2;
+
         localSelection.forEach(instanceKey => {
+            const labelInfo = selectionDisplayLabels.get(instanceKey);
+            const shortLabel = labelInfo?.shortLabel || getVehicleProductName(instanceKey);
+            const fullLabel = labelInfo?.fullLabel || shortLabel;
+            const summary = summaryByKey.get(instanceKey);
+            const unionSize = fileSummary?.unionSize ?? 0;
+
+            const tooltipLines: string[] = [fullLabel];
+            if (summary && pendingSelectionCount === 0) {
+                tooltipLines.push(`有效字段 ${summary.effective} / 并集 ${unionSize}（${Math.round(summary.coverage * 100)}% · 已填 ${summary.filled} · 占位 ${summary.placeholder}）`);
+                const metaParts = [
+                    summary.profile.manufacturer && `品牌：${summary.profile.manufacturer}`,
+                    summary.profile.announceNo && `公告号：${summary.profile.announceNo}`,
+                    summary.profile.batteryBrand && `电池：${summary.profile.batteryBrand}`,
+                    summary.profile.capacity && `电量：${summary.profile.capacity}`,
+                    summary.profile.admissionLevel && `等级：${summary.profile.admissionLevel}`,
+                ].filter(Boolean) as string[];
+                if (metaParts.length > 0) tooltipLines.push(metaParts.join(' · '));
+            }
+
             dynamicCols.push({
                 title: (
-                    <ColumnTitle>
-                        {selectionDisplayLabels.get(instanceKey)?.shortLabel || getVehicleProductName(instanceKey)}
-                    </ColumnTitle>
+                    <div className="min-w-0 flex flex-col leading-tight">
+                        <Tooltip
+                            title={<div className="space-y-0.5">{tooltipLines.map((line, i) => <div key={i}>{line}</div>)}</div>}
+                            placement="topLeft"
+                        >
+                            <span className="block truncate font-semibold text-1 leading-tight">
+                                {shortLabel}
+                            </span>
+                        </Tooltip>
+                        {summary && pendingSelectionCount === 0 && (
+                            <div className="flex items-center gap-1 text-caption font-normal text-3 tabular-nums leading-tight truncate mt-0.5">
+                                <span>{summary.effective} 项 · {Math.round(summary.coverage * 100)}%</span>
+                                {localSelection.length >= 2 && summary.identicalToBaseline && (
+                                    <span className="text-[var(--info-text)]">一致</span>
+                                )}
+                                {localSelection.length >= 2 && !summary.isBaseline && !summary.identicalToBaseline && summary.diffCount > 0 && (
+                                    <span>· 差 {summary.diffCount}</span>
+                                )}
+                                {localSelection.length >= 3 && summary.isBaseline && (
+                                    <span className="text-2">基准</span>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 ),
                 dataIndex: instanceKey,
                 key: instanceKey,
-                width: 200,
-                ellipsis: true,
+                width: useFluidVehicleWidth ? undefined : (isMultiCar ? 200 : 240),
                 fixed: undefined,
-                render: (text: string, record: { hasDiff: boolean }) => {
+                ellipsis: { showTitle: false },
+                render: (text: string, record: CompareRow) => {
                     const isRepairable = assetSourceByProduct.has(instanceKey);
                     if (!text) return <span className="text-3">—</span>;
-                    if (record.hasDiff) {
+                    const valueTone = isMixedDiffView && !record.hasDiff ? 'text-2' : 'text-1';
+                    const textClass = `block truncate ${valueTone}`;
+                    if (record.hasDiff && isRepairable) {
                         return (
                             <RepairableValue
-                                value={<span className="bg-warning-weak px-1 rounded">{text}</span>}
-                                repairable={isRepairable}
-                                hint="点击修复源数据"
-                                onRepair={() => triggerRepair(instanceKey, (record as unknown as { name: string }).name)}
+                                value={<span className={textClass}>{text}</span>}
+                                className="-mx-1.5 flex max-w-full overflow-hidden"
+                                repairable={true}
+                                hint={`${text} · 点击修复源数据`}
+                                onRepair={() => triggerRepair(instanceKey, record.name)}
                             />
                         );
                     }
-                    return text;
+                    return <div className={textClass} title={text}>{text}</div>;
                 }
             });
         });
 
         return dynamicCols;
-    }, [localSelection, selectionDisplayLabels, requiredBaseline, isRequired]);
+    }, [
+        localSelection,
+        selectionDisplayLabels,
+        summaryByKey,
+        fileSummary?.unionSize,
+        pendingSelectionCount,
+        requiredBaseline,
+        isRequired,
+        isMixedDiffView,
+        isMultiCar,
+        groupColWidth,
+        nameColWidth,
+        assetSourceByProduct,
+        triggerRepair,
+    ]);
 
     const { diffCount, sameCount, requiredCount } = useMemo(() => {
         let diff = 0, same = 0, req = 0;
@@ -359,13 +443,14 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         const timer = window.setTimeout(update, 0);
         const ro = new ResizeObserver(update);
         ro.observe(el);
+        if (el.parentElement) ro.observe(el.parentElement);
         window.addEventListener('resize', update);
         return () => {
             window.clearTimeout(timer);
             ro.disconnect();
             window.removeEventListener('resize', update);
         };
-    }, [hasCompareRows, moduleActive]);
+    }, [hasCompareRows, moduleActive, compareBarCollapsed, localSelection.length]);
 
     // 4. UX 提升: 切换对比车型时自动切一次「仅看差异」；之后不再因数据体检修复改写 diffCount 而强行抢走用户当前视图
     const selectionKey = localSelection.join(',');
@@ -418,27 +503,38 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
 
     const compareSummary = useMemo(() => {
         if (localSelection.length === 0) return '尚未选择对比车型';
-        const preview = localSelection
-            .slice(0, 3)
-            .map((key) => selectionDisplayLabels.get(key)?.shortLabel || getVehicleProductName(key))
-            .join('、');
-        return localSelection.length > 3
-            ? `${preview} 等 ${localSelection.length} 款`
+        const labels = localSelection.map(
+            (key) => selectionDisplayLabels.get(key)?.shortLabel || getVehicleProductName(key),
+        );
+        if (labels.length === 2) {
+            return (
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <span className="truncate text-1 font-medium">{labels[0]}</span>
+                    <span className="text-3 text-caption shrink-0">vs</span>
+                    <span className="truncate text-1 font-medium">{labels[1]}</span>
+                </span>
+            );
+        }
+        const preview = labels.slice(0, 3).join('、');
+        return labels.length > 3
+            ? `${preview} 等 ${labels.length} 款`
             : preview;
     }, [localSelection, selectionDisplayLabels]);
 
     return (
-        <div className="flex flex-col gap-3 h-full min-h-0">
+        <div className="flex flex-col gap-2.5 h-full min-h-0">
             {selectedProductNames.length === 0 && (
                 <SelectVehiclesHint onGoPool={onGoPool} />
             )}
 
-            {/* 上下文选车区：跨页统一可折叠，收起后释放 40% 表格可视高度 */}
+            {/* 上下文选车区：已有对比车型时默认折叠成 36px 摘要条，最大化下方参数对比可视区 */}
             <CollapsibleContextBar
                 storageKey="compare"
                 title="对比车型"
                 count={localSelection.length}
                 summary={compareSummary}
+                defaultCollapsed={localSelection.length > 0}
+                expandLabel="更换车型"
             >
                 <ProductSourceSelector
                     value={localSelection}
@@ -468,6 +564,16 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                         {pendingSelectionCount > 0 && (
                             <StatusDot tone="info">同步中 {pendingSelectionCount} 款</StatusDot>
                         )}
+                        {fileSummary && localSelection.length >= 2 && pendingSelectionCount === 0 && (
+                            <Tooltip title="查看各车型完整度、公告号与核心档案明细">
+                                <Button
+                                    icon={<ProfileOutlined />}
+                                    onClick={() => setSummaryDrawerOpen(true)}
+                                >
+                                    数据概览
+                                </Button>
+                            </Tooltip>
+                        )}
                         {/* §5.1：同一动作一屏内只出现一次——此前这里与上方选择卡各有一个
                             「导出报告」，已删掉上方那个，只保留本处（唯一入口） */}
                         <ReportExportDropdown onExport={handleExportReport} disabled={comparisonData.length === 0} />
@@ -488,7 +594,6 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                                     : []),
                             ]}
                         />
-                        <DiffLegend />
                         <FilterItem label="字段组">
                             <Select
                                 title="选中的字段组同时决定必填判定：只认该组勾选的「必填」；选「全部字段」时不判定必填"
@@ -540,40 +645,30 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                 }
             >
                 {comparisonData.length > 0 ? (
-                    <>
-                        {fileSummary && pendingSelectionCount === 0 && (
-                            <CompareFileSummary
-                                rows={fileSummary.rows}
-                                labels={summaryLabels}
-                                contentClassCount={fileSummary.contentClassCount}
-                                unionSize={fileSummary.unionSize}
-                                statusByFile={statusByFile}
-                                onSetStatus={(fileName, status) => { void setStatus({ fileName }, status); }}
+                    <div ref={tableWrapRef} className="flex-1 min-h-0">
+                        {filteredData.length === 0 && filtersActive ? (
+                            <GuideEmpty
+                                title="没有匹配的对比参数"
+                                description="试试调整搜索词或清除筛选条件"
+                                action={
+                                    <Button onClick={() => { setDiffFilter('all'); setRequiredBaselineGroupId(null); setSearchText(''); }}>
+                                        清除筛选
+                                    </Button>
+                                }
+                            />
+                        ) : (
+                            <DataTable
+                                dataSource={filteredData}
+                                columns={columns}
+                                rowKey="key"
+                                tableLayout="fixed"
+                                scrollX={tableScrollX}
+                                rowClassName={(record: CompareRow) => (isMixedDiffView && record.hasDiff ? 'compare-diff-row' : '')}
+                                scrollY={tableBodyHeight}
+                                resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${mergeByFieldName}|${deferredSearchText}`}
                             />
                         )}
-                        <div ref={tableWrapRef} className="flex-1 min-h-0">
-                            {filteredData.length === 0 && filtersActive ? (
-                                <GuideEmpty
-                                    title="没有匹配的对比参数"
-                                    description="试试调整搜索词或清除筛选条件"
-                                    action={
-                                        <Button onClick={() => { setDiffFilter('all'); setRequiredBaselineGroupId(null); setSearchText(''); }}>
-                                            清除筛选
-                                        </Button>
-                                    }
-                                />
-                            ) : (
-                                <DataTable
-                                    dataSource={filteredData}
-                                    columns={columns}
-                                    rowKey="key"
-                                    rowClassName={(record: CompareRow) => record.hasDiff ? 'diff-row' : ''}
-                                    scrollY={tableBodyHeight}
-                                    resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${mergeByFieldName}|${deferredSearchText}`}
-                                />
-                            )}
-                        </div>
-                    </>
+                    </div>
                 ) : pendingSelectionCount > 0 ? (
                     <div className="flex flex-col items-center justify-center h-full min-h-[220px] gap-3 text-center">
                         <Spin />
@@ -586,6 +681,26 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                     </div>
                 )}
             </ListToolbar>
+
+            <Drawer
+                title="对比车型数据概览"
+                open={summaryDrawerOpen}
+                onClose={() => setSummaryDrawerOpen(false)}
+                size={920}
+                destroyOnHidden
+            >
+                {fileSummary && (
+                    <CompareFileSummary
+                        embedded
+                        rows={fileSummary.rows}
+                        labels={summaryLabels}
+                        contentClassCount={fileSummary.contentClassCount}
+                        unionSize={fileSummary.unionSize}
+                        statusByFile={statusByFile}
+                        onSetStatus={(fileName, status) => { void setStatus({ fileName }, status); }}
+                    />
+                )}
+            </Drawer>
         </div>
     );
 };

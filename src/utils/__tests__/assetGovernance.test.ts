@@ -101,13 +101,16 @@ describe('resolveVehicleGroupKey / normalizeGroupKey', () => {
 describe('deriveCarIdentityKey / computeCarVersionGroups（ADR-0003 每车版本链）', () => {
   const entry = (info: AssetFileInfo, meta = {}, groupKey = 'G'): GovernanceFileEntry => ({ info, meta, groupKey });
 
-  it('身份键 = 公告号+准入编号；ZR 不同即不同车', () => {
-    const a = makeInfo({ fileName: 'a.json', announceNos: ['SH5047XXYMFEVMZ5'], admissionNos: ['ZR2025'] });
-    const b = makeInfo({ fileName: 'b.json', announceNos: ['SH5047XXYMFEVMZ5'], admissionNos: ['ZR2026'] });
-    const same = makeInfo({ fileName: 'c.json', announceNos: ['sh5047xxymfevmz5'], admissionNos: ['ZR2025'] });
-    expect(deriveCarIdentityKey(a, a.announceNos, 'V6E')).not.toBe(deriveCarIdentityKey(b, b.announceNos, 'V6E'));
-    // 大小写/空白归一后同车
-    expect(deriveCarIdentityKey(a, a.announceNos, 'V6E')).toBe(deriveCarIdentityKey(same, same.announceNos, 'V6E'));
+  it('身份键（ADR-0006）：ZR 不再拆车，电量/电池品牌/准入等级区分配置车', () => {
+    const a = makeInfo({ fileName: 'a.json', announceNos: ['SH5047XXYMFEVMZ5'], admissionNos: ['ZR2025'], capacityRaw: '50.23', batteryBrandRaw: '宁德时代', admissionLevelRaw: 'Ⅲ' });
+    const sameDiffZr = makeInfo({ fileName: 'c.json', announceNos: ['sh5047xxymfevmz5'], admissionNos: ['ZR2026'], capacityRaw: '50.23', batteryBrandRaw: '宁德', admissionLevelRaw: 'Ⅲ' });
+    const diffCap = makeInfo({ fileName: 'b.json', announceNos: ['SH5047XXYMFEVMZ5'], admissionNos: ['ZR2025'], capacityRaw: '41.86', batteryBrandRaw: '宁德时代', admissionLevelRaw: 'Ⅲ' });
+    const diffLevel = makeInfo({ fileName: 'd.json', announceNos: ['SH5047XXYMFEVMZ5'], admissionNos: ['ZR2025'], capacityRaw: '50.23', batteryBrandRaw: '宁德时代', admissionLevelRaw: 'Ⅰ' });
+    // ZR 不同但物理配置与等级一致 → 同一辆车
+    expect(deriveCarIdentityKey(a, a.announceNos, 'V6E')).toBe(deriveCarIdentityKey(sameDiffZr, sameDiffZr.announceNos, 'V6E'));
+    // 电量或准入等级不同 → 不同配置车
+    expect(deriveCarIdentityKey(a, a.announceNos, 'V6E')).not.toBe(deriveCarIdentityKey(diffCap, diffCap.announceNos, 'V6E'));
+    expect(deriveCarIdentityKey(a, a.announceNos, 'V6E')).not.toBe(deriveCarIdentityKey(diffLevel, diffLevel.announceNos, 'V6E'));
   });
 
   it('无公告号时身份键 = 车型组 + 产品名', () => {

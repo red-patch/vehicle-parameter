@@ -4,6 +4,7 @@ mod excel;
 mod mobile;
 mod mobile_relay;
 mod pdf_sniff;
+mod regulation_verify;
 mod regulations;
 
 /// 「设置」菜单项的 id。前端 `useSettingsHotkey` 监听同名事件打开设置面板；
@@ -100,6 +101,7 @@ pub fn run() {
       excel::export_xlsx,
       assets::scan_asset_library,
       assets::save_assets_batch,
+      assets::commit_assets_batch,
       announcements::scan_announcements,
       announcements::move_to_trash,
       announcements::copy_files_to_clipboard,
@@ -121,7 +123,11 @@ pub fn run() {
       regulations::read_regulation_sidecar,
       regulations::write_regulation_sidecar,
       regulations::scan_regulations,
-      regulations::extract_regulation_hints
+      regulations::extract_regulation_hints,
+      regulations::inspect_external_regulation_files,
+      regulations::archive_regulation_files,
+      regulations::migrate_regulation_library,
+      regulation_verify::verify_gb_standard
     ])
     .setup(|app| {
       mobile::register_app_handle(app.handle().clone());

@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
-    HomeOutlined, AppstoreOutlined, StarOutlined, WarningOutlined,
-    BranchesOutlined, EditOutlined, HistoryOutlined, DeleteOutlined,
-    AuditOutlined, ReloadOutlined, SearchOutlined, CloseOutlined,
+    HomeOutlined, AppstoreOutlined, StarOutlined,
+    BranchesOutlined, EditOutlined, DeleteOutlined,
+    AuditOutlined, ReloadOutlined, SearchOutlined, CloseOutlined, CaretRightOutlined,
 } from '@ant-design/icons';
 import { message, Tooltip, Input } from 'antd';
 import { useShallow } from 'zustand/react/shallow';
@@ -47,34 +47,40 @@ export interface AssetSidebarProps {
 interface NavItemProps {
     icon: React.ReactNode;
     label: string;
+    title?: string;
     count?: number;
     active?: boolean;
     warn?: boolean;
+    trailing?: React.ReactNode;
     onClick?: () => void;
     indent?: boolean;
 }
 
-const NavItem: React.FC<NavItemProps> = ({ icon, label, count, active, warn, onClick, indent }) => (
+const NavItem: React.FC<NavItemProps> = ({ icon, label, title, count, active, warn, trailing, onClick, indent }) => (
     <div
         className={`
-            relative flex items-center justify-between px-2.5 py-1.5 mx-2 rounded-md cursor-pointer
-            transition-colors duration-150 text-body
+            vp-pressable relative flex items-center justify-between px-2.5 py-1.5 mx-2 rounded-md cursor-pointer
+            text-body
             ${indent ? 'ml-5' : ''}
             ${active
                 ? 'bg-brand-weak text-1 font-medium'
                 : 'text-2 hover:bg-surface-hover hover:text-1'
             }
         `}
-        style={{ transitionTimingFunction: 'var(--ease-ui)' }}
         onClick={onClick}
     >
         <span className="flex items-center gap-2 min-w-0">
             <span className={`text-[13px] w-4 flex items-center justify-center flex-shrink-0 ${active ? 'text-brand' : 'text-3'}`}>{icon}</span>
-            <span className="truncate" title={label}>{label}</span>
+            <span className="truncate" title={title || label}>{label}</span>
         </span>
-        {count !== undefined && (
-            <span className={`text-caption tabular-nums flex-shrink-0 ml-2 ${warn ? 'text-warning-text font-medium' : active ? 'text-brand' : 'text-3'}`}>
-                {count}
+        {(count !== undefined || trailing) && (
+            <span className="flex items-center gap-1.5 flex-shrink-0 ml-2">
+                {count !== undefined && (
+                    <span className={`text-caption tabular-nums ${warn ? 'text-warning-text font-medium' : active ? 'text-brand' : 'text-3'}`}>
+                        {count}
+                    </span>
+                )}
+                {trailing}
             </span>
         )}
     </div>
@@ -107,15 +113,29 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
     // 导航搜索：过滤主机厂 + 族群两个列表（本地过滤，不改筛选状态）
     const [navKeyword, setNavKeyword] = useState('');
 
+    // 主机厂短名映射（优先显示集团/规范简称，悬浮展示法人全称；默认隐藏 0 资产项减少视觉噪音）
+    const mfrShortNameByFull = useMemo(() => {
+        const map = new Map<string, string>();
+        facetVocab.manufacturer.forEach(e => {
+            if (e.group && e.group !== e.name) map.set(e.name, e.group);
+        });
+        return map;
+    }, [facetVocab]);
+
     const manufacturerRows = useMemo(() => {
         const countsMap = countFacetValues(facetItems, facetSelection, 'manufacturer');
         const names = new Set<string>();
         facetVocab.manufacturer.forEach(e => names.add(e.name));
         countsMap.forEach((_v, k) => { if (k !== FACET_NONE) names.add(k); });
         return Array.from(names)
-            .map(name => ({ name, count: countsMap.get(name) || 0 }))
-            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
-    }, [facetItems, facetSelection, facetVocab]);
+            .map(name => ({
+                name,
+                shortLabel: mfrShortNameByFull.get(name) || name,
+                count: countsMap.get(name) || 0,
+            }))
+            .filter(r => r.count > 0 || facetSelection.manufacturers.includes(r.name))
+            .sort((a, b) => b.count - a.count || a.shortLabel.localeCompare(b.shortLabel, 'zh-Hans-CN'));
+    }, [facetItems, facetSelection, facetVocab, mfrShortNameByFull]);
 
     const familyRows = useMemo(() => {
         const countsMap = countFacetValues(facetItems, facetSelection, 'vehicleFamily');
@@ -124,15 +144,18 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
         countsMap.forEach((_v, k) => { if (k !== FACET_NONE) names.add(k); });
         return Array.from(names)
             .map(name => ({ name, count: countsMap.get(name) || 0 }))
+            .filter(r => r.count > 0 || facetSelection.families.includes(r.name))
             .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
     }, [facetItems, facetSelection, facetVocab]);
 
-    // 搜索词过滤（命中主机厂或族群名；空词 = 全量）
+    // 搜索词过滤（命中短名、全称或族群名；空词 = 当前有车项）
     const navFiltered = useMemo(() => {
         const kw = navKeyword.trim().toLowerCase();
         if (!kw) return { manufacturers: manufacturerRows, families: familyRows };
         return {
-            manufacturers: manufacturerRows.filter(r => r.name.toLowerCase().includes(kw)),
+            manufacturers: manufacturerRows.filter(r =>
+                r.name.toLowerCase().includes(kw) || r.shortLabel.toLowerCase().includes(kw),
+            ),
             families: familyRows.filter(r => r.name.toLowerCase().includes(kw)),
         };
     }, [navKeyword, manufacturerRows, familyRows]);
@@ -160,8 +183,7 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
                         <button
                             type="button"
                             aria-label="收起导航"
-                            className="w-6 h-6 rounded-md flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover transition-colors duration-150"
-                            style={{ transitionTimingFunction: 'var(--ease-ui)' }}
+                            className="vp-pressable w-6 h-6 rounded-md flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover"
                             onClick={onCollapse}
                         >
                             <CloseOutlined className="text-[12px]" />
@@ -185,47 +207,58 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
                     icon={<HomeOutlined />}
                     label="主机厂"
                     count={navFiltered.manufacturers.length}
+                    trailing={<CaretRightOutlined className={`vp-caret text-[11px] text-3 ${(mfrExpanded || Boolean(navKeyword.trim())) ? 'rotate-90' : ''}`} />}
                     onClick={() => setMfrExpanded(!mfrExpanded)}
                 />
-                {(mfrExpanded || navKeyword.trim()) && navFiltered.manufacturers.map(m => (
-                    <NavItem
-                        key={m.name}
-                        icon={<span />}
-                        label={m.name}
-                        count={m.count}
-                        indent
-                        active={facetSelection.manufacturers.includes(m.name)}
-                        onClick={() => handleDimClick('manufacturer', m.name)}
-                    />
-                ))}
-                {(mfrExpanded || navKeyword.trim()) && navKeyword.trim() && navFiltered.manufacturers.length === 0 && (
-                    <div className="pl-12 pr-3 py-1 text-caption text-4">无匹配主机厂</div>
+                {(mfrExpanded || navKeyword.trim()) && (
+                    <div className="vp-reveal-down">
+                        {navFiltered.manufacturers.map(m => (
+                            <NavItem
+                                key={m.name}
+                                icon={<span />}
+                                label={m.shortLabel}
+                                title={m.name}
+                                count={m.count}
+                                indent
+                                active={facetSelection.manufacturers.includes(m.name)}
+                                onClick={() => handleDimClick('manufacturer', m.name)}
+                            />
+                        ))}
+                        {navKeyword.trim() && navFiltered.manufacturers.length === 0 && (
+                            <div className="pl-12 pr-3 py-1 text-caption text-4">无匹配主机厂</div>
+                        )}
+                    </div>
                 )}
                 <NavItem
                     icon={<AppstoreOutlined />}
                     label="车型族群"
                     count={navFiltered.families.length}
+                    trailing={<CaretRightOutlined className={`vp-caret text-[11px] text-3 ${(familyExpanded || Boolean(navKeyword.trim())) ? 'rotate-90' : ''}`} />}
                     onClick={() => setFamilyExpanded(!familyExpanded)}
                 />
-                {(familyExpanded || navKeyword.trim()) && navFiltered.families.map(f => (
-                    <NavItem
-                        key={f.name}
-                        icon={<span />}
-                        label={f.name}
-                        count={f.count}
-                        indent
-                        active={facetSelection.families.includes(f.name)}
-                        onClick={() => handleDimClick('vehicleFamily', f.name)}
-                    />
-                ))}
-                {(familyExpanded || navKeyword.trim()) && navKeyword.trim() && navFiltered.families.length === 0 && (
-                    <div className="pl-12 pr-3 py-1 text-caption text-4">无匹配族群</div>
+                {(familyExpanded || navKeyword.trim()) && (
+                    <div className="vp-reveal-down">
+                        {navFiltered.families.map(f => (
+                            <NavItem
+                                key={f.name}
+                                icon={<span />}
+                                label={f.name}
+                                count={f.count}
+                                indent
+                                active={facetSelection.families.includes(f.name)}
+                                onClick={() => handleDimClick('vehicleFamily', f.name)}
+                            />
+                        ))}
+                        {navKeyword.trim() && navFiltered.families.length === 0 && (
+                            <div className="pl-12 pr-3 py-1 text-caption text-4">无匹配族群</div>
+                        )}
+                    </div>
                 )}
             </div>
 
             <div className="h-px bg-[var(--border-default)] mx-4 my-3" />
 
-            {/* 治理视角 */}
+            {/* 治理视角（资产治理 2.0：精简为 4 项，移除历史版本与命名噪音） */}
             <div className="mb-4">
                 <SectionTitle>治理视角</SectionTitle>
                 <NavItem
@@ -236,16 +269,8 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
                     onClick={() => handleGovernanceClick('keyVehicle')}
                 />
                 <NavItem
-                    icon={<WarningOutlined />}
-                    label="命名问题"
-                    count={counts.namingIssue}
-                    warn={counts.namingIssue > 0}
-                    active={governanceView === 'namingIssue'}
-                    onClick={() => handleGovernanceClick('namingIssue')}
-                />
-                <NavItem
                     icon={<BranchesOutlined />}
-                    label="版本问题"
+                    label="待归并异常"
                     count={counts.versionIssue}
                     warn={counts.versionIssue > 0}
                     active={governanceView === 'versionIssue'}
@@ -257,13 +282,6 @@ const AssetSidebar: React.FC<AssetSidebarProps> = ({
                     count={counts.incomplete}
                     active={governanceView === 'incomplete'}
                     onClick={() => handleGovernanceClick('incomplete')}
-                />
-                <NavItem
-                    icon={<HistoryOutlined />}
-                    label="历史版本"
-                    count={counts.superseded}
-                    active={governanceView === 'superseded'}
-                    onClick={() => handleGovernanceClick('superseded')}
                 />
                 <NavItem
                     icon={<DeleteOutlined />}

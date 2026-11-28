@@ -151,8 +151,17 @@ export const ASSET_GROUP_LABELS: Record<AssetGroupDim, string> = {
     status: '状态',
 };
 
-/** 默认分组维度（车型，等价于迭代 3 的聚拢） */
-export const DEFAULT_ASSET_GROUP: AssetGroupDim = 'vehicle';
+/** 界面分组下拉展示的客观维度（资产治理 2.0：移除人造「车型组」，仅保留客观受控属性与状态） */
+export const VISIBLE_ASSET_GROUP_DIMS: AssetGroupDim[] = [
+    'vehicleFamily',
+    'manufacturer',
+    'batteryBrand',
+    'admissionLevel',
+    'status',
+];
+
+/** 默认分组维度：按车型族群（大面 / 中面 / 小卡 / 微卡 / 轻卡 / 无人车） */
+export const DEFAULT_ASSET_GROUP: AssetGroupDim = 'vehicleFamily';
 
 /** 多层分组上限（设计文档 2026-10-14-asset-pool-multigroup-views-design §3.1） */
 export const MAX_GROUP_LEVELS = 3;

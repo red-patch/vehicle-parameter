@@ -24,10 +24,12 @@ export interface StatusDotProps {
     children: ReactNode;
     /** 悬停说明（如「已被 GB xxx 替代」） */
     title?: string;
+    /** 仅用于实时进行中状态（如中继连接中） */
+    pulse?: boolean;
     className?: string;
 }
 
-const StatusDot: React.FC<StatusDotProps> = ({ tone, children, title, className = '' }) => (
+const StatusDot: React.FC<StatusDotProps> = ({ tone, children, title, pulse = false, className = '' }) => (
     <span
         className={`inline-flex items-center gap-1.5 whitespace-nowrap ${
             tone === 'neutral' ? 'text-3' : 'text-1'
@@ -37,8 +39,8 @@ const StatusDot: React.FC<StatusDotProps> = ({ tone, children, title, className 
     >
         <span
             aria-hidden
-            className="inline-block rounded-full flex-shrink-0"
-            style={{ width: 6, height: 6, backgroundColor: DOT_COLOR[tone] }}
+            className={`inline-block rounded-full flex-shrink-0 ${pulse ? 'vp-dot-pulse' : ''}`}
+            style={{ width: 6, height: 6, backgroundColor: DOT_COLOR[tone], color: DOT_COLOR[tone] }}
         />
         {children}
     </span>

@@ -3,6 +3,7 @@ import type { VehicleParameter } from '../../types';
 import type { ResolvedFacets } from '../assetFacets';
 import {
     applyParamFieldEdit,
+    ASSET_LEVEL_FACET_DIMS,
     buildFacetBatchPatch,
     buildFieldEditPlan,
     isEmptyFieldValue,
@@ -140,7 +141,7 @@ describe('applyParamFieldEdit', () => {
         const params = [p('轴距', '3000')];
         const next = applyParamFieldEdit(params, { layer: 'param', name: '整备质量', group: '质量参数' }, '1990', NOW);
         expect(next).toHaveLength(2);
-        expect(next[1]).toEqual({ id: '质量参数::整备质量', group: '质量参数', name: '整备质量', value: '1990', updatedAt: NOW });
+        expect(next[1]).toEqual({ id: '质量参数::整备质量', group: '质量参数', name: '整备质量', value: '1990', updatedAt: NOW, editedBy: 'manual' });
     });
 
     it('新增行无 group 时回落默认分组', () => {
@@ -165,10 +166,12 @@ describe('buildFacetBatchPatch / isWritableTarget', () => {
         expect(buildFacetBatchPatch('capacityKwh', 50.5)).toEqual({ capacityKwh: 50.5 });
     });
 
-    it('字段名非空、维度合法才算可写', () => {
+    it('字段名非空、维度合法才算可写（含升格后的车型族群）', () => {
+        expect(ASSET_LEVEL_FACET_DIMS).toContain('vehicleFamily');
         expect(isWritableTarget({ layer: 'param', name: '整备质量' })).toBe(true);
         expect(isWritableTarget({ layer: 'param', name: '  ' })).toBe(false);
         expect(isWritableTarget({ layer: 'facet', dim: 'manufacturer' })).toBe(true);
+        expect(isWritableTarget({ layer: 'facet', dim: 'vehicleFamily' })).toBe(true);
         expect(isWritableTarget(null)).toBe(false);
     });
 });

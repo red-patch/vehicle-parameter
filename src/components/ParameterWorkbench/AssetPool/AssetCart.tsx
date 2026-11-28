@@ -22,11 +22,12 @@ export interface AssetCartProps {
     onFocusFile: (fileName: string | null) => void;
     onLocateAsset?: (fileName: string) => void;
     onGoCompare?: () => void;
+    onGoFill?: () => void;
     /** 收起浮层（浮动购物车模式） */
     onClose?: () => void;
 }
 
-const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoCompare, onClose }) => {
+const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoCompare, onGoFill, onClose }) => {
     const {
         removeActiveAsset,
         setCompareProducts,
@@ -155,7 +156,7 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
                     </span>
                     {onClose && (
                         <button
-                            className="w-5 h-5 rounded flex items-center justify-center text-3 hover:text-1 hover:surface-inset transition-colors duration-150"
+                            className="w-5 h-5 rounded flex items-center justify-center text-3 hover:text-1 hover:bg-surface-hover transition-colors duration-150"
                             style={{ transitionTimingFunction: 'var(--ease-ui)' }}
                             onClick={onClose}
                             title="收起"
@@ -190,11 +191,16 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
 
             {/* 底部 CTA */}
             {activeVehicles.length > 0 && (
-                <div className="flex-none px-3 py-3 border-t border-default">
+                <div className="flex-none px-3 py-3 border-t border-default flex items-center gap-2">
+                    {onGoFill && (
+                        <Button className="flex-1" onClick={onGoFill}>
+                            去填报
+                        </Button>
+                    )}
                     <Button
                         type="primary"
                         icon={<ArrowRightOutlined />}
-                        block
+                        className="flex-1"
                         onClick={handleGoCompare}
                     >
                         去对比

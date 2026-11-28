@@ -5,7 +5,9 @@ import type {
     MobileAssetMetaMap,
     MobileAssetSummary,
     MobileDeviceSession,
+    MobileFacetsPayload,
     MobileFieldGroup,
+    MobileHistoryEntry,
     MobileRegulationRecord,
     MobileRegulationsPayload,
     MobileTagsPayload,
@@ -97,6 +99,40 @@ export async function fetchAssetDetail(fileName: string): Promise<MobileAssetDet
     return requestJson(`./api/assets/${encodeURIComponent(fileName)}`);
 }
 
+export async function fetchAssetHistory(fileName: string): Promise<MobileHistoryEntry[]> {
+    try {
+        const list = await requestJson<MobileHistoryEntry[]>(
+            `./api/assets/${encodeURIComponent(fileName)}/history`,
+        );
+        return Array.isArray(list) ? list : [];
+    } catch (err) {
+        if (err instanceof MobileApiError && (err.kind === 'auth' || err.kind === 'offline' || err.kind === 'paused')) {
+            throw err;
+        }
+        return [];
+    }
+}
+
+export async function fetchAssetHistorySnapshot(
+    fileName: string,
+    snapshotId: string,
+): Promise<MobileAssetDetail> {
+    return requestJson(
+        `./api/assets/${encodeURIComponent(fileName)}/history/${encodeURIComponent(snapshotId)}`,
+    );
+}
+
+export async function fetchAssetFacets(): Promise<MobileFacetsPayload> {
+    try {
+        return await requestJson('./api/facets');
+    } catch (err) {
+        if (err instanceof MobileApiError && (err.kind === 'auth' || err.kind === 'offline' || err.kind === 'paused')) {
+            throw err;
+        }
+        return {};
+    }
+}
+
 export async function fetchAssetMeta(): Promise<MobileAssetMetaMap> {
     try {
         return await requestJson('./api/meta');
@@ -123,8 +159,6 @@ export async function fetchFieldGroups(): Promise<MobileFieldGroup[]> {
     try {
         const raw = await requestJson<{
             groups?: Array<{ id?: string; name?: string; fields?: string[]; required?: string[] }>;
-            systemRequired?: string[];
-            qualityCheck?: string[];
         }>('./api/field-groups');
 
         if (Array.isArray(raw.groups) && raw.groups.length > 0) {
@@ -137,14 +171,7 @@ export async function fetchFieldGroups(): Promise<MobileFieldGroup[]> {
                     required: Array.isArray(g.required) ? g.required.map(String) : undefined,
                 }));
         }
-        const fallback: MobileFieldGroup[] = [];
-        if (Array.isArray(raw.systemRequired) && raw.systemRequired.length > 0) {
-            fallback.push({ id: 'system-required', name: '系统必填字段', fields: raw.systemRequired });
-        }
-        if (Array.isArray(raw.qualityCheck) && raw.qualityCheck.length > 0) {
-            fallback.push({ id: 'quality-check', name: '质量验车字段', fields: raw.qualityCheck });
-        }
-        return fallback;
+        return [];
     } catch {
         return [];
     }

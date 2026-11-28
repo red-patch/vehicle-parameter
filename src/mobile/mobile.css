@@ -33,6 +33,10 @@
   --m-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   --m-float-shadow: 0 10px 26px -6px rgba(15, 23, 42, 0.22);
   --m-tabbar-h: 60px;
+  --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  --duration-micro: 90ms;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -135,7 +139,10 @@ select {
 
 button {
   cursor: pointer;
-  transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: transform var(--duration-micro) var(--ease-ui),
+              background-color var(--duration-fast) var(--ease-ui),
+              border-color var(--duration-fast) var(--ease-ui),
+              color var(--duration-fast) var(--ease-ui);
 }
 
 button:active:not(:disabled) {
@@ -228,7 +235,7 @@ button:active:not(:disabled) {
   background: var(--m-surface);
   color: var(--m-text-1);
   outline: none;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  transition: border-color var(--duration-fast) var(--ease-ui), box-shadow var(--duration-fast) var(--ease-ui);
 }
 
 .m-input::placeholder {
@@ -646,7 +653,7 @@ button:active:not(:disabled) {
 .m-group-chevron {
   display: inline-flex;
   color: var(--m-text-3);
-  transition: transform 160ms ease;
+  transition: transform var(--duration-fast) var(--ease-ui);
 }
 
 .m-group-chevron-closed {
@@ -719,19 +726,86 @@ button:active:not(:disabled) {
   padding: 0 4px;
 }
 
-/* 横向对比表 */
+/* 横向对比表（紧凑高密度 + 粘性薄表头 + 多车卡片视图） */
+.m-compare-header {
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  padding-bottom: 8px;
+}
+
+.m-compare-tools-drawer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--m-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .m-compare-actions {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
-  margin-top: 8px;
+}
+
+.m-compare-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  background: var(--m-surface-inset);
+  border: 1px solid var(--m-border);
+  border-radius: 999px;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.m-compare-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--m-text-3);
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.m-compare-mode-btn-active {
+  background: var(--m-surface);
+  color: var(--m-brand);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.m-compare-page-table {
+  height: calc(100dvh - var(--m-tabbar-h) - env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.m-compare-page-table .m-header {
+  flex-shrink: 0;
+}
+
+.m-compare-page-table .m-banner {
+  flex-shrink: 0;
+}
+
+.m-compare-page-table .m-content {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .m-compare-wrap {
-  overflow-x: auto;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   background: var(--m-surface);
   border: 1px solid var(--m-border);
-  border-radius: 13px;
+  border-radius: 11px;
   box-shadow: var(--m-card-shadow);
   -webkit-overflow-scrolling: touch;
 }
@@ -740,15 +814,18 @@ button:active:not(:disabled) {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 12.5px;
+  font-size: 12px;
+  table-layout: fixed;
 }
 
 .m-compare-table th,
 .m-compare-table td {
-  padding: 10px 11px;
+  padding: 7px 8px;
   border-bottom: 1px solid var(--m-border);
   text-align: left;
   vertical-align: top;
+  word-break: break-word;
+  line-height: 1.38;
 }
 
 .m-compare-table tbody tr:last-child th,
@@ -757,12 +834,60 @@ button:active:not(:disabled) {
 }
 
 .m-compare-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   background: var(--m-surface-inset);
   color: var(--m-text-1);
   font-weight: 600;
-  min-width: 134px;
-  max-width: 176px;
-  line-height: 1.35;
+  width: 126px;
+  min-width: 116px;
+  padding: 6px 8px;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.m-compare-th-btn {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+
+.m-compare-th-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.m-compare-th-name > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-compare-car-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--m-brand-weak);
+  color: var(--m-brand);
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .m-compare-table thead th:first-child,
@@ -773,14 +898,15 @@ button:active:not(:disabled) {
   background: var(--m-surface);
   border-right: 1px solid var(--m-border);
   box-shadow: var(--m-sticky-shadow);
-  min-width: 112px;
-  max-width: 132px;
+  width: 96px;
+  min-width: 88px;
+  max-width: 104px;
   font-weight: 500;
   color: var(--m-text-2);
 }
 
 .m-compare-table thead th:first-child {
-  z-index: 3;
+  z-index: 5;
   background: var(--m-surface-inset);
 }
 
@@ -788,19 +914,103 @@ button:active:not(:disabled) {
   background: var(--m-brand-weak);
   color: var(--m-brand);
   font-weight: 600;
-  font-size: 12px;
-  padding: 7px 11px;
+  font-size: 11.5px;
+  padding: 5px 8px;
 }
 
 .m-compare-group-label {
   position: sticky;
-  left: 11px;
+  left: 8px;
   display: inline-block;
   white-space: nowrap;
 }
 
 .m-compare-diff td {
   background: var(--m-diff-bg);
+}
+
+/* 多车逐项卡片对比视图（3–5 车免横滚，全宽可读） */
+.m-compare-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-compare-group-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--m-brand);
+  padding: 6px 2px 2px;
+}
+
+.m-compare-param-card {
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: 11px;
+  overflow: hidden;
+  box-shadow: var(--m-card-shadow);
+}
+
+.m-compare-param-head {
+  padding: 7px 11px;
+  background: var(--m-surface-inset);
+  border-bottom: 1px solid var(--m-border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--m-text-1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-compare-param-vals {
+  display: flex;
+  flex-direction: column;
+}
+
+.m-compare-param-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--m-border);
+  font-size: 12.5px;
+}
+
+.m-compare-param-line:last-child {
+  border-bottom: 0;
+}
+
+.m-compare-param-car {
+  flex: 0 0 38%;
+  min-width: 0;
+  color: var(--m-text-3);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 1px;
+}
+
+.m-compare-car-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-compare-param-val {
+  flex: 1;
+  min-width: 0;
+  color: var(--m-text-1);
+  font-weight: 500;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.m-compare-param-val-empty {
+  color: var(--m-text-4);
+  font-weight: 400;
 }
 
 /* 底部毛玻璃 Tab 栏 */
@@ -971,7 +1181,7 @@ button:active:not(:disabled) {
   background: var(--m-border-strong);
   position: relative;
   display: inline-block;
-  transition: background 150ms ease;
+  transition: background var(--duration-fast) var(--ease-ui);
 }
 
 .m-switch-on {
@@ -988,7 +1198,7 @@ button:active:not(:disabled) {
   border-radius: 999px;
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  transition: transform 160ms ease;
+  transition: transform var(--duration-base) var(--ease-ui);
 }
 
 .m-switch-on::after {
@@ -1035,6 +1245,279 @@ button:active:not(:disabled) {
   width: 100%;
 }
 
+.m-seg-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* 紧凑型车型列表行（一屏可展示 7–8 台车，点击整行直达详情） */
+.m-asset-list-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m-asset-row {
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: 11px;
+  padding: 9px 10px 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: var(--m-card-shadow);
+}
+
+.m-asset-row-selected {
+  border-color: var(--m-brand-border);
+  background: linear-gradient(to right, var(--m-brand-weak), var(--m-surface) 28%);
+}
+
+.m-asset-row-main {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.m-asset-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.m-asset-row-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--m-text-1);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-asset-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--m-text-3);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-tag-mini {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--m-surface-inset);
+  color: var(--m-text-2);
+  flex-shrink: 0;
+}
+
+.m-tag-mini-brand {
+  background: var(--m-brand-weak);
+  color: var(--m-brand);
+}
+
+.m-tag-mini-warn {
+  background: var(--m-warning-weak);
+  color: var(--m-warning);
+}
+
+.m-asset-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.m-mini-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--m-border);
+  background: var(--m-surface);
+  color: var(--m-text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.m-mini-icon-btn-star {
+  background: var(--m-star-weak);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: var(--m-star);
+}
+
+.m-mini-compare-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--m-border);
+  background: var(--m-surface);
+  color: var(--m-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.m-mini-compare-btn-active {
+  background: var(--m-brand);
+  border-color: var(--m-brand);
+  color: #ffffff;
+}
+
+/* 可展开高级筛选面板（主机厂 / 电池品牌 / 准入等级） */
+.m-filter-panel {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--m-surface-inset);
+  border: 1px solid var(--m-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-filter-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--m-text-3);
+  margin-bottom: 4px;
+}
+
+.m-filter-wrap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.m-filter-wrap-chips .m-chip {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* 手机端只读版本历史时间线 */
+.m-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-history-card {
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: 11px;
+  overflow: hidden;
+  box-shadow: var(--m-card-shadow);
+}
+
+.m-history-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 11px 12px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-history-diff-list {
+  border-top: 1px solid var(--m-border);
+  background: var(--m-surface-inset);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m-history-diff-row {
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.m-history-diff-name {
+  font-weight: 600;
+  color: var(--m-text-1);
+}
+
+.m-history-diff-old {
+  color: var(--m-text-3);
+  text-decoration: line-through;
+  word-break: break-word;
+}
+
+.m-history-diff-new {
+  color: var(--m-text-1);
+  word-break: break-word;
+}
+
+.m-reg-title {
+  font-size: 13px;
+  color: var(--m-text-2);
+  line-height: 1.38;
+}
+
+.m-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.m-diff-badge-added {
+  background: var(--m-success-weak);
+  color: var(--m-success);
+}
+
+.m-diff-badge-removed {
+  background: var(--m-danger-weak);
+  color: var(--m-danger);
+}
+
+.m-diff-badge-changed {
+  background: var(--m-warning-weak);
+  color: var(--m-warning);
+}
+
+/* 对比表列头完整性小字 */
+.m-compare-th-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--m-text-3);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 桌面工作集直达横幅 */
 .m-workspace-bar {
   margin-bottom: 10px;
@@ -1062,7 +1545,7 @@ button:active:not(:disabled) {
   height: 100%;
   border-radius: 999px;
   background: var(--m-brand);
-  transition: width 200ms ease;
+  transition: width var(--duration-base) var(--ease-ui);
 }
 
 .m-perf-bars {

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Modal, Tag, Button, Empty } from 'antd';
 import { CheckOutlined, WarningFilled, CloseCircleOutlined, HistoryOutlined, StopOutlined, MergeOutlined } from '@ant-design/icons';
 import type { AssetFileInfo, AssetGovernanceMeta } from '../../utils/assetManager';
-import { pickGroupAlias, type GovernanceReport, type UnconvergedCar } from '../../utils/assetGovernance';
+import { type GovernanceReport, type UnconvergedCar } from '../../utils/assetGovernance';
 
 interface GovernanceReportModalProps {
     open: boolean;
@@ -17,6 +17,8 @@ interface GovernanceReportModalProps {
     };
     /** 打开批量补录表格 */
     onOpenBatchEditor?: () => void;
+    /** 打开「存量治理瘦身向导」（资产治理 2.0：归并旧版进 _history/、批量归档废弃驳回、裁定疑似、清洗旧标签） */
+    onOpenMigrationWizard?: () => void;
 }
 
 const StatChip = ({ label, value, tone }: { label: string; value: number; tone?: 'warn' }) => (
@@ -86,7 +88,7 @@ const UnconvergedCarCard = ({
 
 /** 治理体检弹窗：版本链收敛 + 驳回/重复/命名问题清单（ADR-0003，主文件概念已退役） */
 const GovernanceReportModal: React.FC<GovernanceReportModalProps> = ({
-    open, onClose, report, onConvergeCars, facetIssues, onOpenBatchEditor,
+    open, onClose, report, onConvergeCars, facetIssues, onOpenBatchEditor, onOpenMigrationWizard,
 }) => {
     const [convergingCount, setConvergingCount] = useState(0);
     // 已收敛、正在播收起动画的车：报告刷新后仍挂载 240ms，避免卡片瞬跳消失
@@ -100,7 +102,6 @@ const GovernanceReportModal: React.FC<GovernanceReportModalProps> = ({
         );
     }
 
-    const latestSet = new Set(report.latestFileNames);
     const leavingKeys = new Set(leavingCars.map(c => c.identityKey));
     const displayCars = [
         ...report.unconvergedCars.filter(c => !leavingKeys.has(c.identityKey)),
@@ -132,8 +133,17 @@ const GovernanceReportModal: React.FC<GovernanceReportModalProps> = ({
             width={760}
             footer={
                 <div className="flex items-center gap-2">
+                    {onOpenMigrationWizard && (
+                        <Button
+                            type="primary"
+                            icon={<MergeOutlined />}
+                            onClick={onOpenMigrationWizard}
+                        >
+                            打开存量瘦身治理向导…
+                        </Button>
+                    )}
                     <Button
-                        type="primary"
+                        type={onOpenMigrationWizard ? 'default' : 'primary'}
                         icon={<CheckOutlined />}
                         disabled={report.unconvergedCars.length === 0 || convergingCount > 0}
                         loading={convergingCount > 0}
@@ -149,12 +159,10 @@ const GovernanceReportModal: React.FC<GovernanceReportModalProps> = ({
                 {/* 总览 */}
                 <div className="flex flex-wrap gap-1.5 items-center">
                     <StatChip label="文件" value={report.totalFiles} />
-                    <StatChip label="车型组" value={report.totalGroups} />
-                    <StatChip label="车辆" value={report.latestFileNames.length} />
-                    <StatChip label="版本链未收敛" value={report.unconvergedCars.length} tone="warn" />
+                    <StatChip label="活体车型" value={report.latestFileNames.length} />
+                    <StatChip label="待归并异常" value={report.unconvergedCars.length} tone="warn" />
                     <StatChip label="驳回件" value={report.rejectedFiles.length} tone="warn" />
                     <StatChip label="疑似重复簇" value={report.duplicateClusters.length} tone="warn" />
-                    <StatChip label="命名不规范" value={report.namingNonCompliant.length} tone="warn" />
                     {facetIssues && <StatChip label="受控属性待补全" value={facetIssues.missingCount} tone="warn" />}
                 </div>
 
@@ -249,29 +257,10 @@ const GovernanceReportModal: React.FC<GovernanceReportModalProps> = ({
                     </div>
                 )}
 
-                {/* 命名不规范 */}
+                {/* 命名不规范（可选提示） */}
                 {report.namingNonCompliant.length > 0 && (
                     <div className="text-[12px] text-2 surface-inset border border-default rounded-lg px-3 py-2">
-                        命名不规范 <b>{report.namingNonCompliant.length}</b> 个（未包含公告号），可在资产面板顶部的提醒条中一键修复。
-                    </div>
-                )}
-
-                {/* 全部车型组一览 */}
-                {report.groups.length > 0 && (
-                    <div className="space-y-1">
-                        <div className="text-[13px] font-semibold text-1">全部车型组（{report.totalGroups}）</div>
-                        <div className="surface-inset border border-default rounded-lg px-3 py-2">
-                            {report.groups.map(group => {
-                                const latestCount = group.files.filter(f => latestSet.has(f.info.fileName)).length;
-                                return (
-                                    <div key={group.groupKey} className="flex items-center gap-2 py-0.5 min-w-0">
-                                        <span className="text-[12px] text-1 font-medium flex-shrink-0">{pickGroupAlias(group.files, group.groupKey)}</span>
-                                        <span className="text-[12px] text-3 flex-shrink-0">{group.files.length} 文件</span>
-                                        <span className="text-[12px] text-brand flex-shrink-0">{latestCount} 辆车</span>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        文件名未含公告号 <b>{report.namingNonCompliant.length}</b> 个（仅作参考，不影响身份识别与展示）。
                     </div>
                 )}
             </div>

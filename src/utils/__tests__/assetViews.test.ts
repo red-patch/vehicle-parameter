@@ -27,7 +27,7 @@ describe('assetViews', () => {
 
     it('EMPTY_VIEW_STATE：字段完整，可用作新视图基底', () => {
         expect(EMPTY_VIEW_STATE.searchKeyword).toBe('');
-        expect(EMPTY_VIEW_STATE.groupDims).toEqual(['vehicle']);
+        expect(EMPTY_VIEW_STATE.groupDims).toEqual(['vehicleFamily']);
         expect(EMPTY_VIEW_STATE.columnMode).toBe('auto');
     });
 

@@ -19,8 +19,8 @@ import { getFieldGroupsSync } from '../../utils/fieldLists';
 import Fuse from 'fuse.js';
 import type { VehicleParameter } from '../../types';
 import SaveAssetModal from '../AssetLibrary/SaveAssetModal';
-import { loadAssetFile, saveAssetFile, checkAssetExists } from '../../utils/assetManager';
-import { ASSET_SOURCE_TAGS } from '../../utils/assetSourceTags';
+import { loadAssetFile, checkAssetExists } from '../../utils/assetManager';
+import { commitSingleAsset } from '../../utils/assetCommit';
 import { getAssetBackedSourceFile } from '../ParameterWorkbench/quickRepair';
 import type { RepairSourceModule } from '../../types';
 import { buildVehicleDisplayLabels, buildVehicleInstanceKey, buildVehicleOptionLabel, getVehicleProductName } from '../../utils/vehicleInstance';
@@ -242,7 +242,7 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
      */
     const handleUpdateParam = useCallback((id: string, field: 'group' | 'value', value: string | number) => {
         const nowStr = new Date().toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-        setPurifyParams((prev: VehicleParameter[]) => prev.map(p => p.id === id ? { ...p, [field]: value, updatedAt: nowStr } : p));
+        setPurifyParams((prev: VehicleParameter[]) => prev.map(p => p.id === id ? { ...p, [field]: value, updatedAt: nowStr, editedBy: 'manual' } : p));
         setIsDirty(true);
     }, []);
 
@@ -276,7 +276,8 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
             name,
             value: '',
             productName: selectedProductName,
-            updatedAt: nowStr
+            updatedAt: nowStr,
+            editedBy: 'manual',
         };
         setNewParamName('');
         setAddParamPopoverOpen(false);
@@ -301,18 +302,35 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
         
         setSaving(true);
         try {
-            await saveAssetFile(
-                assetLibraryPath, 
-                fileName, 
-                selectedProductName, 
-                purifyParams
+            const targetJson = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
+            const targetExists = await checkAssetExists(assetLibraryPath, targetJson);
+            const commitRes = await commitSingleAsset(assetLibraryPath, targetExists
+                ? {
+                    action: 'update',
+                    liveFileName: targetJson,
+                    productName: selectedProductName,
+                    parameters: purifyParams,
+                    source: 'data-purify',
+                    note: '数据体检人工修复（改动字段已标人工精校保护）',
+                }
+                : {
+                    action: 'create',
+                    baseName: fileName.replace(/\.json$/i, ''),
+                    productName: selectedProductName,
+                    parameters: purifyParams,
+                    source: 'data-purify',
+                    note: '数据体检新建活体',
+                },
             );
-            message.success(`已保存资产：${fileName}`);
+            if (!commitRes.ok) {
+                throw new Error(commitRes.error || '提交保存失败');
+            }
+            const newFileNameJson = commitRes.fileName;
+            message.success(targetExists ? `已更新活体：${newFileNameJson}（旧版已存版本历史）` : `已新增活体：${newFileNameJson}`);
             setIsDirty(false);
 
             // 同步更新 activeAssets 和 selectedProductNames
-            const newFileNameJson = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
-            // 如果是重命名，先移除旧文件
+            // 如果是另存新文件，先移除旧文件
             if (currentAssetFileName && currentAssetFileName !== newFileNameJson) {
                 removeActiveAsset(currentAssetFileName, selectedProductName);
             }
@@ -325,19 +343,18 @@ const DataPurifyView: React.FC<DataPurifyViewProps> = ({ onReturnToSource, onGoP
             }
 
             // 立即加载资产数据到 assetFiles，不等 AssetDataSynchronizer 异步同步
-            const targetJson = fileName.endsWith('.json') ? fileName : `${fileName}.json`;
-            const loaded = await loadAssetFile(assetLibraryPath, targetJson);
+            const loaded = await loadAssetFile(assetLibraryPath, newFileNameJson);
             if (loaded) {
-                const exists = assetFiles.some(f => f.fileName === targetJson);
-                setAssetFiles(exists
-                    ? assetFiles.map(f => f.fileName === targetJson ? loaded : f)
+                const existsInStore = assetFiles.some(f => f.fileName === newFileNameJson);
+                setAssetFiles(existsInStore
+                    ? assetFiles.map(f => f.fileName === newFileNameJson ? loaded : f)
                     : [...assetFiles, loaded]
                 );
             }
 
             // bumpAssetVersion 移至 SaveAssetModal.performSave 中标签保存后触发
             // 更新状态
-            if (fileName === selectedProductName || fileName === `${selectedProductName}.json`) {
+            if (fileName === selectedProductName || newFileNameJson === `${selectedProductName}.json`) {
                 setIsExistingAsset(true);
             }
             if (options?.clearTask) {
@@ -1000,7 +1017,7 @@ type PurifyRow = VehicleParameter & {
                 onSave={handleSaveToAsset}
                 onSaved={bumpAssetVersion}
                 defaultName={`${selectedProductName || '未知车型'}_${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`}
-                defaultTags={[ASSET_SOURCE_TAGS.purify]}
+                parameters={purifyParams}
             />
         </div>
     );
