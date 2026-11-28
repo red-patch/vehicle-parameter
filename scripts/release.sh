@@ -1,189 +1,185 @@
 #!/bin/bash
 
-# 颜色定义
+# ====================================================================
+# Vehicle Parameter 正式发版脚本（worktree 隔离版，兼容 macOS Bash 3.2）
+#
+# 用法:
+#   scripts/release.sh <版本号>             基于 origin/main 临时 worktree 改版本号
+#                                           → 推 release 分支 → 自动建 PR 并开 auto-merge
+#   scripts/release.sh --finish <版本号>    PR 合入 origin/main 后收尾：
+#                                           校验 origin/main 版本 → 打 tag → 推 tag
+#                                           （触发 CI Draft → 双端打包 → 自动发布 Release）
+#                                           → 调用 ship-local.sh --branch v<版本号> 本地安装
+#   scripts/release.sh <版本号> --no-push   仅在临时分支提交试跑（不推、不开 PR）
+#   scripts/release.sh --finish <版本号> --no-local  只打/推 tag，跳过本地编译安装
+# ====================================================================
+
+set -euo pipefail
+
 GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 RED='\033[0;31m'
 YELLOW='\033[0;33m'
-NC='\033[0m' # No Color
-
-# 错误处理
-set -e
-
-# ====================================================================
-# 用法:
-#   scripts/release.sh <版本号>             改版本号 → 开 release 分支 → 推 → 提示开 PR
-#   scripts/release.sh --finish <版本号>    PR 合并后收尾：同步 main → 打 tag → 推 tag
-#                                           （触发 CI 打包并创建 GitHub Release）
-#                                           → 本地构建 → 安装到 /Applications
-#   scripts/release.sh <版本号> --no-push   只改版本号并本地提交（试跑）
-#
-# 2026-10-17 修订（四处缺陷）：
-# 1. 版本号改为位置参数 —— 原 read -p 交互，agent 会话无法执行
-# 2. main 有 ruleset 保护（required check "check"、无 bypass 白名单），直推必被拒。
-#    故版本提交走 release 分支 + PR；合并后才由 --finish 打 tag（LESSONS L-6）
-# 3. 不再 sed `tauri.conf.json` —— 其 version 是 "../package.json" 引用（版本单一源，
-#    刻意的设计），改写死会破坏该引用
-# 4. `.app` 名取 productName（原脚本写死 vehicle-parameter.app，与实际不符）
-# ====================================================================
+NC='\033[0m'
 
 NO_PUSH=0
 FINISH=0
+NO_LOCAL=0
 ARGS=()
+
 for arg in "$@"; do
     case "$arg" in
-        --no-push) NO_PUSH=1 ;;
-        --finish)  FINISH=1 ;;
-        *)         ARGS+=("$arg") ;;
+        --no-push)  NO_PUSH=1 ;;
+        --finish)   FINISH=1 ;;
+        --no-local) NO_LOCAL=1 ;;
+        -h|--help)  sed -n '3,16p' "$0"; exit 0 ;;
+        *)          ARGS+=("$arg") ;;
     esac
 done
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
 
 echo -e "\n${BLUE}=== 🚀 Vehicle Parameter 发布脚本 ===${NC}\n"
 
 NEW_VERSION="${ARGS[0]:-}"
-NEW_VERSION="${NEW_VERSION#v}"   # 容忍带 v 前缀
+NEW_VERSION="${NEW_VERSION#v}"
 
 if [ -z "$NEW_VERSION" ]; then
-    echo -e "${RED}错误: 请传入版本号，例如 scripts/release.sh 4.14.0${NC}"
+    echo -e "${RED}错误: 请传入版本号，例如 scripts/release.sh 4.16.0${NC}"
     echo -e "      当前 package.json 版本: $(node -p "require('./package.json').version")"
     exit 1
 fi
 
+if ! echo "$NEW_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+    echo -e "${RED}错误: 非法版本号 '${NEW_VERSION}'（示例: 4.16.0）${NC}"
+    exit 1
+fi
+
+TAG_NAME="v${NEW_VERSION}"
+RELEASE_BRANCH="chore/release-${TAG_NAME}"
+
 if [ "$FINISH" = "1" ]; then
-# ====================================================================
-# 模式二：--finish（release PR 已合并后收尾）
-# ====================================================================
-    echo -e "${BLUE}模式: --finish（打 tag + 推 tag + 本地构建安装）${NC}\n"
+    # ====================================================================
+    # 模式二：--finish（release PR 合入 origin/main 后打 tag + 本地安装）
+    # ====================================================================
+    echo -e "${BLUE}模式: --finish（基于 origin/main 打 tag + 触发 Release + 本地安装）${NC}\n"
 
-    # 共享工作树会被并行会话切分支，打 tag 前必须重确认（AGENTS.md 纪律）
-    BRANCH=$(git branch --show-current)
-    if [ "$BRANCH" != "main" ]; then
-        echo -e "${RED}错误: --finish 须在 main 上执行（当前 ${BRANCH}）${NC}"
+    echo -e "${BLUE}---> 🔄 拉取 origin...${NC}"
+    git fetch origin --tags --quiet
+
+    ON_ORIGIN_VERSION=$(git show origin/main:package.json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.version)")
+    if [ "$ON_ORIGIN_VERSION" != "$NEW_VERSION" ]; then
+        echo -e "${RED}错误: origin/main 上 package.json 版本是 ${ON_ORIGIN_VERSION}，不是 ${NEW_VERSION}${NC}"
+        echo -e "      请确认 release PR 已合入 main"
         exit 1
     fi
 
-    echo -e "${BLUE}---> 🔄 同步 main...${NC}"
-    git fetch origin
-    git merge --ff-only origin/main
+    ON_ORIGIN_CARGO=$(git show origin/main:src-tauri/Cargo.toml | node -e "
+      const s = require('fs').readFileSync(0,'utf8');
+      const m = s.match(/\[package\][\s\S]*?^version\s*=\s*\"([^\"]+)\"/m);
+      console.log(m ? m[1] : '');
+    ")
+    if [ "$ON_ORIGIN_CARGO" != "$NEW_VERSION" ]; then
+        echo -e "${YELLOW}提示: origin/main src-tauri/Cargo.toml 版本为 ${ON_ORIGIN_CARGO}（与 ${NEW_VERSION} 不一致）${NC}"
+    fi
 
-    # 校验：即将打 tag 的这棵树上版本号确实是目标版本
-    ON_MAIN_VERSION=$(node -p "require('./package.json').version")
-    if [ "$ON_MAIN_VERSION" != "$NEW_VERSION" ]; then
-        echo -e "${RED}错误: main 上版本是 ${ON_MAIN_VERSION}，不是 ${NEW_VERSION}${NC}"
-        echo -e "      请确认 release PR 已合并${NC}"
+    if git rev-parse "$TAG_NAME" >/dev/null 2>&1 || git ls-remote --tags origin "refs/tags/${TAG_NAME}" | grep -q .; then
+        echo -e "${RED}错误: tag ${TAG_NAME} 已存在于本地或远端${NC}"
         exit 1
     fi
 
-    if git rev-parse "v$NEW_VERSION" >/dev/null 2>&1; then
-        echo -e "${RED}错误: tag v$NEW_VERSION 已存在${NC}"
-        exit 1
-    fi
+    TARGET_SHA=$(git rev-parse --short origin/main)
+    echo -e "${BLUE}---> 🏷  对 origin/main (${TARGET_SHA}) 打 tag ${TAG_NAME} 并推送...${NC}"
+    git tag -a "$TAG_NAME" origin/main -m "Release ${TAG_NAME}"
+    git push origin "$TAG_NAME"
+    echo -e "${GREEN}✓ tag ${TAG_NAME} 已推送，GitHub Actions 将构建双端包并在双端成功后自动发布 Release${NC}"
 
-    echo -e "${BLUE}---> 🏷  打 tag 并推送（触发 CI 打包 GitHub Release）...${NC}"
-    git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
-    git push origin "v$NEW_VERSION"
-    echo -e "${GREEN}✓ tag 已推，CI 将构建 Windows/macOS 安装包并创建 Release${NC}"
-
-else
-# ====================================================================
-# 模式一：改版本号 → release 分支 → 推 → 提示开 PR
-# ====================================================================
-    CURRENT_VERSION=$(node -p "require('./package.json').version")
-    echo -e "当前版本: ${GREEN}${CURRENT_VERSION}${NC}"
-
-    if [ -n "$(git status --porcelain)" ]; then
-        echo -e "${RED}错误: 工作树不干净，先提交或清理${NC}"
-        git status --short
-        exit 1
-    fi
-
-    BRANCH=$(git branch --show-current)
-    echo -e "当前分支: ${GREEN}${BRANCH}${NC}"
-
-    echo -e "\n${BLUE}---> 📦 更新版本号到 ${NEW_VERSION}...${NC}"
-    # 只改 package.json：tauri.conf.json 的 version 引用它（单一源）
-    npm version "$NEW_VERSION" --no-git-tag-version
-    echo -e "${GREEN}✓ 版本号已更新（tauri.conf.json 经 ../package.json 自动跟随）${NC}"
-
-    echo -e "\n${BLUE}---> 🐱 提交...${NC}"
-    git add package.json package-lock.json
-    git commit -m "chore(release): v$NEW_VERSION"
-
-    if [ "$NO_PUSH" = "1" ]; then
-        echo -e "${YELLOW}--no-push：已本地提交，未推未打 tag${NC}"
+    if [ "$NO_LOCAL" = "1" ]; then
+        echo -e "\n${YELLOW}--no-local：跳过本机编译安装${NC}"
         exit 0
     fi
 
-    RELEASE_BRANCH="chore/release-v$NEW_VERSION"
-    echo -e "\n${BLUE}---> 📤 开 release 分支并推送（main 受保护，不能直推）...${NC}"
-    git checkout -b "$RELEASE_BRANCH"
-    git push -u origin "$RELEASE_BRANCH"
-    echo -e "${GREEN}✓ 已推: $RELEASE_BRANCH${NC}"
-    echo -e "\n${YELLOW}下一步：${NC}"
-    echo -e "  1. 开 PR 并合并："
-    echo -e "     gh pr create --base main --head $RELEASE_BRANCH --title 'chore(release): v$NEW_VERSION'"
-    echo -e "  2. 合并后收尾： ${BLUE}scripts/release.sh --finish $NEW_VERSION${NC}"
+    echo -e "\n${BLUE}---> 📲 复用 ship-local.sh 编译安装 ${TAG_NAME} 到 /Applications...${NC}"
+    exec "${REPO_ROOT}/scripts/ship-local.sh" --branch "$TAG_NAME"
+fi
+
+# ====================================================================
+# 模式一：基于 origin/main 临时 worktree bump 版本 → 推分支 → 自动 PR + auto-merge
+# ====================================================================
+echo -e "${BLUE}---> 🔄 拉取最新 origin/main...${NC}"
+git fetch origin --quiet
+
+CURRENT_VERSION=$(git show origin/main:package.json | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.version)")
+echo -e "origin/main 当前版本: ${GREEN}${CURRENT_VERSION}${NC}"
+echo -e "目标发布版本:         ${GREEN}${NEW_VERSION}${NC}"
+
+if git show-ref --verify --quiet "refs/heads/${RELEASE_BRANCH}"; then
+    echo -e "${RED}错误: 本地分支 ${RELEASE_BRANCH} 已存在，请先清理${NC}"
+    exit 1
+fi
+if git ls-remote --heads origin "$RELEASE_BRANCH" | grep -q .; then
+    echo -e "${RED}错误: 远端分支 origin/${RELEASE_BRANCH} 已存在${NC}"
+    exit 1
+fi
+
+TMP_BASE="${TMPDIR:-/tmp}"; TMP_BASE="${TMP_BASE%/}"
+WORKTREE=$(mktemp -d "${TMP_BASE}/vpw-release.XXXXXX")
+cleanup() {
+    git -C "$REPO_ROOT" worktree remove --force "$WORKTREE" >/dev/null 2>&1 || rm -rf "$WORKTREE"
+    if [ "$NO_PUSH" = "0" ]; then
+        git -C "$REPO_ROOT" branch -D "$RELEASE_BRANCH" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+
+echo -e "${BLUE}---> 🌿 从 origin/main 创建临时 worktree (${RELEASE_BRANCH})...${NC}"
+git worktree add -b "$RELEASE_BRANCH" "$WORKTREE" origin/main >/dev/null
+
+echo -e "${BLUE}---> 📦 同步版本号到 ${NEW_VERSION}...${NC}"
+(
+    cd "$WORKTREE"
+    npm version "$NEW_VERSION" --no-git-tag-version >/dev/null
+    node -e "
+      const fs = require('fs');
+      const p = 'src-tauri/Cargo.toml';
+      const src = fs.readFileSync(p, 'utf8');
+      const next = src.replace(/(\[package\][\s\S]*?^version\s*=\s*\")[^\"]+(\")/m, '\$1${NEW_VERSION}\$2');
+      if (src === next && !src.includes('version = \"${NEW_VERSION}\"')) {
+        throw new Error('未能更新 src-tauri/Cargo.toml 版本号');
+      }
+      fs.writeFileSync(p, next);
+    "
+    if command -v cargo >/dev/null 2>&1; then
+        cargo update --workspace --offline --manifest-path src-tauri/Cargo.toml >/dev/null 2>&1 \
+            || cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 >/dev/null 2>&1 \
+            || true
+    fi
+    git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+    git commit -m "chore(release): ${TAG_NAME}"
+)
+
+if [ "$NO_PUSH" = "1" ]; then
+    echo -e "\n${YELLOW}--no-push：已在本地分支 ${RELEASE_BRANCH} 提交，未推送、未创建 PR${NC}"
     exit 0
 fi
 
-# ====================================================================
-# 本地构建 + 整理产物 + 安装（两条模式共用；模式一在此前已 exit）
-# ====================================================================
-echo -e "\n${BLUE}---> 🔨 开始本地 Tauri 构建...${NC}"
+echo -e "\n${BLUE}---> 📤 推送分支并自动建 PR（开启 auto-merge）...${NC}"
+git -C "$WORKTREE" push -u origin "$RELEASE_BRANCH"
 
-# 允许构建返回错误（DMG 打包脚本可能失败），只要 .app 生成了就行
-set +e
-npm run tauri build
-BUILD_EXIT_CODE=$?
-set -e
+PR_URL=$(gh pr create \
+    --base main \
+    --head "$RELEASE_BRANCH" \
+    --title "chore(release): ${TAG_NAME}" \
+    --body "发布版本号更新：\`${CURRENT_VERSION}\` → \`${NEW_VERSION}\`（同步更新 \`package.json\`、\`package-lock.json\` 与 \`src-tauri/Cargo.toml\`）。")
 
-if [ $BUILD_EXIT_CODE -ne 0 ]; then
-    echo -e "${YELLOW}⚠️  构建报告错误 (退出码 $BUILD_EXIT_CODE)，检查是否仍生成了可用产物...${NC}"
-fi
+PR_NUM=$(echo "$PR_URL" | grep -Eo '[0-9]+$')
+echo -e "${GREEN}✓ PR 已创建: ${PR_URL}${NC}"
 
-echo -e "\n${BLUE}---> 📂 整理构建产物...${NC}"
+gh pr merge "$PR_NUM" --squash --auto --delete-branch
+echo -e "${GREEN}✓ 已开启自动 squash 合并，CI check 通过后将自动合入 main${NC}"
 
-BUNDLE_DIR="src-tauri/target/release/bundle"
-# .app 在 bundle/macos/，DMG 在 bundle/dmg/（不同子目录，勿用同一个 TARGET_DIR）
-APP_DIR="$BUNDLE_DIR/macos"
-PRODUCT_NAME=$(node -p "require('./src-tauri/tauri.conf.json').productName")
-APP_PATH="$APP_DIR/${PRODUCT_NAME}.app"
-DEST_DIR="$HOME/Desktop/VehicleParameter_v$NEW_VERSION"
-
-mkdir -p "$DEST_DIR"
-
-if [ -d "$APP_PATH" ]; then
-    cp -r "$APP_PATH" "$DEST_DIR/"
-    echo -e "${GREEN}✓ App 已复制到: $DEST_DIR${NC}"
-else
-    echo -e "${RED}⚠️  未找到 .app（预期路径: $APP_PATH）${NC}"
-fi
-
-DMG_FILE=$(find "$BUNDLE_DIR" -name "*.dmg" 2>/dev/null | head -n 1)
-if [ -n "$DMG_FILE" ]; then
-    cp "$DMG_FILE" "$DEST_DIR/"
-    echo -e "${GREEN}✓ DMG 已复制到: $DEST_DIR${NC}"
-else
-    echo -e "${YELLOW}⚠️  未找到 DMG${NC}"
-fi
-
-# ---- 安装到 /Applications ----
-echo -e "\n${BLUE}---> 📲 安装到 /Applications...${NC}"
-INSTALLED="/Applications/${PRODUCT_NAME}.app"
-if [ -d "$APP_PATH" ]; then
-    if [ -d "$INSTALLED" ]; then
-        BACKUP="/Applications/${PRODUCT_NAME}.app.bak-$(date +%Y%m%d%H%M%S)"
-        mv "$INSTALLED" "$BACKUP"
-        echo -e "${YELLOW}旧版已备份: ${BACKUP}${NC}"
-    fi
-    cp -R "$APP_PATH" "$INSTALLED"
-    # 去 quarantine，避免首次打开被 Gatekeeper 拦
-    xattr -dr com.apple.quarantine "$INSTALLED" 2>/dev/null || true
-    echo -e "${GREEN}✓ 已安装: $INSTALLED${NC}"
-else
-    echo -e "${RED}⚠️  未找到 .app，跳过安装${NC}"
-fi
-
-echo -e "\n${GREEN}✨ 发布流程完成!${NC}"
-echo -e "产物目录: ${BLUE}$DEST_DIR${NC}"
-echo -e "已安装:   ${BLUE}$INSTALLED${NC}"
+echo -e "\n${YELLOW}下一步：${NC}"
+echo -e "  1. 等待 CI 通过并自动合入 main： ${BLUE}gh pr checks ${PR_NUM} --watch${NC}"
+echo -e "  2. 合入后执行收尾（打 tag + 触发 Release + 本机安装）："
+echo -e "     ${BLUE}./scripts/release.sh --finish ${NEW_VERSION}${NC}"

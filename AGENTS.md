@@ -5,7 +5,7 @@
 
 ## 红线（碰到先停下问用户）
 
-- **不发布**：不在 agent 会话里执行 `npm run release` / `scripts/release.sh`
+- **不擅自发布**：未经用户明确授权并指定版本号，不在 agent 会话里执行 `npm run release` / `scripts/release.sh`
 - **不直推 `main`**：`main` 有分支保护（必需检查 `check`，管理员也不能绕），一律「分支 + PR」（[LESSONS.md](LESSONS.md) L-6）
 - **不改 `identifier`**：`src-tauri/tauri.conf.json` 的 `com.vehicle.parameter` 决定用户数据目录，改了老用户的配置/资产路径/令牌全部失联。产品名与包标识解耦是刻意的
 - **手机查看服务三条不动**（`src-tauri/src/mobile.rs`，ADR-0004）：**只绑 `127.0.0.1`**（局域网不可见，只经隧道对外）、**只读**（非 GET 一律 405，无写端点）、**每设备长期 token**（非共享码）；改动后跑 `cargo test`
@@ -53,8 +53,8 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
   ```bash
   gh pr merge <号> --squash --auto --delete-branch
   ```
-  `check` 现在与本地 `npm run check` 同义（lint → typecheck → test → **build**），
-  所以「CI 绿」就等于「能构建」，自动合并才站得住。改 CI 时别把 build 步骤拿掉。
+  `check` 现在覆盖 `npm run check`（lint → typecheck → test → **build**）与 Rust `cargo test`，
+  所以「CI 绿」就等于「前后端全量测试通过且能构建」，自动合并才站得住。改 CI 时别把 build 或 cargo test 拿掉。
 - **`--delete-branch` 不能省**：它同时删**本地和远端**同名分支。省掉（或写成
   `--delete-branch=false`）会让远端分支留在 `origin`，本地分支也留在仓库里——见 L-10。
 - **合并后收尾**：`bash scripts/prune-merged-branches.sh` 先看，`--apply` 再删。
@@ -76,7 +76,7 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 所以工作区里别的会话没提交的东西不会混进装好的 app。它不动当前分支、不碰未提交改动。
 不要在工作区直接跑 `npm run tauri build`：那样打出来的是当前工作区（可能混着多个会话的在制品）的混合物。
 
-正式发布（bump 版本号 + 打 tag + CI 出 Release）走 `scripts/release.sh`，属红线，agent 不执行。
+正式发布（在独立 worktree 中同步版本 + 自动 PR + 打 tag 触发 CI Draft→双端构建→自动公开 Release）走 `scripts/release.sh`，未经明确授权不执行。
 
 ## 执行纪律
 

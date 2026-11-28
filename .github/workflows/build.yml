@@ -1,21 +1,17 @@
 name: Build
 
 on:
-  workflow_dispatch: # 手动触发
+  workflow_dispatch: # 手动触发（仅产出 CI 构件 artifact，不创建异常 Release）
   push:
     branches:
       - main
     tags:
-      - "v*" # 任何v开头的标签触发
+      - "v*" # 任何 v 开头的正式版本号标签触发双端 Release
   pull_request:
 
 jobs:
-  # lint + typecheck + test + build：非 tag 的 push / PR 都跑（tag 推送走下面的打包 job）
-  #
-  # build 必须在这里跑：脚本 `npm run check` 是四步（lint→typecheck→test→build），
-  # 而这条 job 的名字就是 main 保护规则要求的那项检查（context "check"）。
-  # 少跑 build 时，tsc -b / vite 打包 / 配置层面的错误拦不住，却照样能被判为「绿」——
-  # 一旦开了自动合并，等于让没构建过的代码进主干（LESSONS L-7 同类：假绿）。
+  # lint + typecheck + test + build + Rust cargo test：非 tag 的 push / PR 必跑
+  # 此 job 名称对应 main 分支保护 ruleset 必需检查 context "check"
   check:
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
@@ -42,15 +38,54 @@ jobs:
         run: npm run test
 
       # 与本地 `npm run check` 的第四步对齐：tsc -b 全量构建 + vite 打包
-      - name: Build
+      - name: Build frontend & mobile
         run: npm run build
 
+      - name: Install Linux Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # 阶段 1：先创建 Draft Release 并由 GitHub 自动汇总上一个 tag 至今的变更日志
+  create-release:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create or reuse draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, ensuring draft mode before artifact uploads."
+            gh release edit "$TAG" --draft=true
+          else
+            gh release create "$TAG" --draft --generate-notes --title "整车产品工作台 VPW $TAG"
+          fi
+
+  # 阶段 2A：构建 Windows 安装包（仅 NSIS，规避 WiX 非 ASCII 产品名问题，L-1）
   build-windows:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+    needs: [create-release]
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && needs.create-release.result == 'success')) }}
     runs-on: windows-latest
     permissions:
       contents: write
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -64,39 +99,43 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Install bun
-        uses: oven-sh/setup-bun@v2
+      - name: Build Tauri app (Windows NSIS)
+        run: npx tauri build --bundles nsis
 
-      - name: Build Tauri app (Windows)
-        uses: tauri-apps/tauri-action@v0
+      - name: Upload installer to draft release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -File
+          if ($files.Count -eq 0) { throw "未找到 Windows NSIS 安装包" }
+          foreach ($f in $files) {
+            gh release upload "$env:GITHUB_REF_NAME" "$($f.FullName)" --clobber
+          }
+
+      - name: Upload workflow artifact (manual dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "整车产品工作台 VPW ${{ github.ref_name }}"
-          releaseBody: |
-            ## 整车产品工作台 VPW ${{ github.ref_name }}
+          name: windows-nsis-installer
+          path: src-tauri/target/release/bundle/nsis/*.exe
 
-            本次改动见提交历史与设计文档：
-
-            - 提交历史：https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}
-            - 设计方案：`docs/plans/`
-
-            ---
-            下载 `.exe` 安装程序（Windows）或 `.dmg` 磁盘映像（macOS）。
-          releaseDraft: false
-          prerelease: false
-          args: --bundles nsis
-
+  # 阶段 2B：构建 macOS 磁盘映像（DMG）
   build-macos:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+    needs: [create-release]
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || (startsWith(github.ref, 'refs/tags/v') && needs.create-release.result == 'success')) }}
     runs-on: macos-latest
     permissions:
       contents: write
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -110,28 +149,50 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Install bun
-        uses: oven-sh/setup-bun@v2
+      - name: Build Tauri app (macOS DMG)
+        run: npx tauri build --bundles dmg
 
-      - name: Build Tauri app (macOS)
-        uses: tauri-apps/tauri-action@v0
+      - name: Upload DMG to draft release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          found=0
+          for f in src-tauri/target/release/bundle/dmg/*.dmg; do
+            [ -f "$f" ] || continue
+            found=1
+            gh release upload "$GITHUB_REF_NAME" "$f" --clobber
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "未找到 macOS DMG 安装包" >&2
+            exit 1
+          fi
+
+      - name: Upload workflow artifact (manual dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "整车产品工作台 VPW ${{ github.ref_name }}"
-          releaseBody: |
-            ## 整车产品工作台 VPW ${{ github.ref_name }}
+          name: macos-dmg-installer
+          path: src-tauri/target/release/bundle/dmg/*.dmg
 
-            本次改动见提交历史与设计文档：
-
-            - 提交历史：https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}
-            - 设计方案：`docs/plans/`
-
-            ---
-            下载 `.exe` 安装程序（Windows）或 `.dmg` 磁盘映像（macOS）。
-          releaseDraft: false
-          prerelease: false
+  # 阶段 3：双端全部构建上传成功后，正式将 Release 由 Draft 转为公开
+  publish-release:
+    needs: [create-release, build-windows, build-macos]
+    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "$GITHUB_REF_NAME" --draft=false
