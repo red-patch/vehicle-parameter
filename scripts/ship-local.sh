@@ -130,7 +130,7 @@ cp -R "$APP" "$INSTALLED"
 xattr -dr com.apple.quarantine "$INSTALLED" 2>/dev/null || true
 
 INSTALLED_VERSION=$(defaults read "$INSTALLED/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo '?')
-echo -e "${GREEN}✓ 已安装: $INSTALLED（v${INSTALLED_VERSION}）${NC}"
+echo -e "${GREEN}✓ 已安装: ${INSTALLED}（v${INSTALLED_VERSION}）${NC}"
 
 echo -e "\n${GREEN}✨ 完成：${COMMIT} ${SUBJECT}${NC}"
 echo -e "   旧版备份仍在 /Applications/（需要时手动删）"
