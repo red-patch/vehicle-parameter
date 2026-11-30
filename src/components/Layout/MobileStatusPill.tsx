@@ -51,6 +51,20 @@ const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath })
             });
     }, [regulationRoot, selectedProductNames, status?.running]);
 
+    // 同步本机最近使用的资产库路径，供开机后台静默启动时 Rust 直接恢复手机服务
+    useEffect(() => {
+        if (!isTauriEnv()) return;
+        void import('@tauri-apps/api/core')
+            .then(({ invoke }) =>
+                invoke('sync_last_library_path', {
+                    libraryPath: assetLibraryPath ?? null,
+                }),
+            )
+            .catch(() => {
+                // 非关键同步，静默忽略
+            });
+    }, [assetLibraryPath]);
+
     useEffect(() => {
         if (!pairing) {
             setRemainingSec(0);

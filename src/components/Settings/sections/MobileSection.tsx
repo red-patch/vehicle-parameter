@@ -31,6 +31,7 @@ import { useVehicleStore } from '../../../store/vehicleStore';
 import { formatErrorMessage } from '../../../utils/errorMessage';
 import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../../utils/libraryPathPrompt';
 import StatusDot, { type StatusTone } from '../../common/StatusDot';
+import BackgroundModeCard from './BackgroundModeCard';
 
 const { Text, Title } = Typography;
 
@@ -375,6 +376,9 @@ const MobileSection: React.FC = () => {
                     <span>仅监听本机回环 127.0.0.1 · 严格只读无写端点 · 每台设备独立令牌</span>
                 </div>
             </section>
+
+            {/* 1.5 后台运行与防误关 */}
+            <BackgroundModeCard />
 
             {/* 2. 自建中继（主路径） */}
             <section className="space-y-2.5">

@@ -270,6 +270,7 @@ pub(crate) fn notify_status_changed() {
         use tauri::Emitter;
         let _ = app.emit(MOBILE_STATUS_EVENT, ());
     }
+    crate::background::refresh_tray_status();
 }
 
 // ============================================================
@@ -1250,6 +1251,49 @@ pub(crate) fn remember_library_path(dir: &Path) {
         if let Ok(mut cache) = state.assets_cache.lock() {
             *cache = None;
         }
+    }
+    crate::background::record_last_library_path(dir);
+}
+
+/// 供托盘/菜单栏与关闭拦截使用的轻量状态快照（各自短持锁，避免锁嵌套）
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MobileTraySnapshot {
+    pub running: bool,
+    pub paused: bool,
+    pub port: Option<u16>,
+    pub relay_enabled: bool,
+    pub relay_state: String,
+    pub device_count: usize,
+}
+
+pub fn tray_snapshot() -> MobileTraySnapshot {
+    let port = running_port();
+    let state = global_state();
+    let paused = state.paused.load(Ordering::SeqCst);
+    let device_count = state.devices.lock().map(|d| d.len()).unwrap_or(0);
+    let relay = crate::mobile_relay::status();
+    MobileTraySnapshot {
+        running: port.is_some(),
+        paused,
+        port,
+        relay_enabled: relay.enabled,
+        relay_state: relay.state,
+        device_count,
+    }
+}
+
+/// 后台静默启动时按上次资产库配置判定是否自动拉起手机只读服务与中继
+pub async fn auto_start_if_eligible(dir: PathBuf) {
+    if !dir.is_dir() {
+        return;
+    }
+    remember_library_path(&dir);
+    crate::mobile_relay::ensure_loaded(&dir);
+    let cfg = load_config(&dir);
+    let devices = load_registry(&dir);
+    let relay = crate::mobile_relay::status();
+    if effective_auto_start(&cfg, relay.enabled, devices.len()) {
+        let _ = start_mobile_server(dir.to_string_lossy().to_string()).await;
     }
 }
 

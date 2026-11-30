@@ -1,5 +1,13 @@
 import React from 'react';
-import { useSettingsStore } from '../../store/settingsStore';
+import { useSettingsStore, type SettingsSection } from '../../store/settingsStore';
+
+const VALID_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
+    'appearance',
+    'paths',
+    'mobile',
+    'shortcuts',
+    'data',
+]);
 
 const isTauri = (): boolean =>
     typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -33,7 +41,16 @@ export function useSettingsHotkey(): void {
         let disposed = false;
         let unlisten: (() => void) | undefined;
         import('@tauri-apps/api/event')
-            .then(({ listen }) => listen('open-settings', () => useSettingsStore.getState().open()))
+            .then(({ listen }) =>
+                listen<SettingsSection | null | undefined>('open-settings', (event) => {
+                    const payload = event?.payload;
+                    const section =
+                        typeof payload === 'string' && VALID_SECTIONS.has(payload)
+                            ? (payload as SettingsSection)
+                            : undefined;
+                    useSettingsStore.getState().open(section);
+                }),
+            )
             .then(fn => {
                 if (disposed) fn();
                 else unlisten = fn;

@@ -23,6 +23,13 @@
  */
 (() => {
     const LIB = '/mock/lib';
+    let mockBackgroundSettings = {
+        closeBehavior: 'smart',
+        confirmQuitWhenMobileRunning: true,
+        hideDockWhenHidden: false,
+        autoLaunch: false,
+        autoLaunchSupported: true,
+    };
     const APP_DATA = '/mock/appdata';
     const files = new Map(); // 绝对路径 → 文本内容
     const callbacks = new Map();
@@ -144,7 +151,32 @@
             paramCount: (r.parameters ?? []).length,
             orphan: false,
         })),
-        mobile_server_status: () => ({ running: false, enabled: false, port: 0, devices: [] }),
+        mobile_server_status: () => ({
+            running: false,
+            port: null,
+            preferredPort: 17890,
+            paused: false,
+            autoStart: false,
+            deviceCount: 0,
+            devices: [],
+            publicUrl: null,
+            manualPublicUrl: null,
+            relay: {
+                configured: false,
+                enabled: false,
+                hasRegisterKey: false,
+                url: null,
+                publicUrl: null,
+                state: 'idle',
+                message: null,
+            },
+        }),
+        get_background_settings: () => ({ ...mockBackgroundSettings }),
+        set_background_settings: ({ patch }) => {
+            mockBackgroundSettings = { ...mockBackgroundSettings, ...(patch || {}) };
+            return { ...mockBackgroundSettings };
+        },
+        sync_last_library_path: () => null,
     };
 
     window.__VPW_MOCK_FS__ = files;
