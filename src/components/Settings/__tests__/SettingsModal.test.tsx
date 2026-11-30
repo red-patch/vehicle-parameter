@@ -98,13 +98,13 @@ describe('SettingsModal', () => {
         expect(useSettingsStore.getState().isOpen).toBe(true);
     });
 
-    it('macOS 菜单事件 open-settings 打开面板', async () => {
+    it('macOS 菜单事件 open-settings 打开面板并支持直达指定分区', async () => {
         // 模拟 Tauri：__TAURI_INTERNALS__ 存在时 useSettingsHotkey 才去订阅事件
         (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {};
 
-        let handler: (() => void) | undefined;
+        let handler: ((event?: { payload?: unknown }) => void) | undefined;
         vi.doMock('@tauri-apps/api/event', () => ({
-            listen: vi.fn(async (_event: string, cb: () => void) => {
+            listen: vi.fn(async (_event: string, cb: (event?: { payload?: unknown }) => void) => {
                 handler = cb;
                 return () => {};
             }),
@@ -117,6 +117,12 @@ describe('SettingsModal', () => {
         await vi.waitFor(() => expect(handler).toBeTypeOf('function'));
         handler?.();
         expect(useSettingsStore.getState().isOpen).toBe(true);
+        expect(useSettingsStore.getState().activeSection).toBe('appearance');
+
+        useSettingsStore.setState({ isOpen: false, activeSection: 'appearance' });
+        handler?.({ payload: 'mobile' });
+        expect(useSettingsStore.getState().isOpen).toBe(true);
+        expect(useSettingsStore.getState().activeSection).toBe('mobile');
 
         delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
         vi.doUnmock('@tauri-apps/api/event');

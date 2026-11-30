@@ -21,12 +21,14 @@ tauri-build = { version = "2.5.3", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.9.5", features = [] }
+tauri = { version = "2.9.5", features = ["tray-icon", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2.5.2"
 tauri-plugin-dialog = "2.4.2"
 tauri-plugin-fs = "2"
 tauri-plugin-window-state = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
 # 公告删除走系统废纸篓（fs 插件无 trash API）
 trash = "5"
 # 公告 PDF 批量扫描：walkdir 已在依赖树；嗅探只用 lopdf（轻量模式——pdf-extract

@@ -1,5 +1,6 @@
 mod announcements;
 mod assets;
+mod background;
 mod excel;
 mod mobile;
 mod mobile_relay;
@@ -16,6 +17,10 @@ pub const SETTINGS_EVENT: &str = "open-settings";
 /// WKWebView 会弹"保存页面"对话框），必须由原生菜单消费再转发给前端。
 pub const SAVE_VIEW_MENU_ID: &str = "save-view";
 pub const SAVE_VIEW_EVENT: &str = "save-view";
+
+/// 「退出」菜单项的 id：替换系统预定义 `.quit()`，以便在手机服务运行中弹窗二次确认（防 ⌘Q 误关）。
+#[cfg(target_os = "macos")]
+pub const QUIT_MENU_ID: &str = "quit-app";
 
 /// macOS 标准应用菜单：系统预定义项自带加速键（Cmd+Q 退出 / Cmd+W 关窗 /
 /// Cmd+M 最小化 / Cmd+H 隐藏 / Cmd+C·V·X·Z·A 编辑）。不配菜单时 macOS 落到
@@ -36,6 +41,11 @@ fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     .accelerator("CmdOrCtrl+S")
     .build(app)?;
 
+  // ⌘Q 退出：交由 background::request_quit 决定直接退出或提示转为后台运行。
+  let quit_item = MenuItemBuilder::with_id(QUIT_MENU_ID, "退出 整车产品工作台 VPW")
+    .accelerator("CmdOrCtrl+Q")
+    .build(app)?;
+
   let app_menu = SubmenuBuilder::new(app, "整车产品工作台 VPW")
     .about(None)
     .separator()
@@ -45,7 +55,7 @@ fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     .hide_others()
     .show_all()
     .separator()
-    .quit()
+    .item(&quit_item)
     .build()?;
 
   let file_menu = SubmenuBuilder::new(app, "文件")
@@ -81,18 +91,48 @@ fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
-    // 菜单项「设置…」被选中 → 通知前端打开设置面板。仅 macOS 有该菜单项；
-    // Windows 的 Ctrl+, 走前端键盘监听（见 useSettingsHotkey）。
+    // 单实例必须作为第一个插件注册：重复拉起时直接唤回既有主窗口并退出新进程。
+    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+      background::show_main_window(app);
+    }))
+    .plugin(tauri_plugin_autostart::init(
+      tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+      Some(vec!["--background"]),
+    ))
+    // 菜单项「设置…」被选中 → 通知前端打开设置面板；「退出」走防误关确认。
     .on_menu_event(|app, event| {
       if event.id() == SETTINGS_MENU_ID {
         use tauri::Emitter;
-        let _ = app.emit(SETTINGS_EVENT, ());
+        let _ = app.emit(SETTINGS_EVENT, Option::<&str>::None);
       } else if event.id() == SAVE_VIEW_MENU_ID {
         use tauri::Emitter;
         let _ = app.emit(SAVE_VIEW_EVENT, ());
+      } else {
+        #[cfg(target_os = "macos")]
+        if event.id() == QUIT_MENU_ID {
+          background::request_quit(app, false);
+        }
       }
     })
-    .plugin(tauri_plugin_window_state::Builder::new().build())
+    .on_window_event(|window, event| {
+      if window.label() == "main" {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+          if background::should_intercept_close() {
+            use tauri::Manager;
+            api.prevent_close();
+            background::hide_main_window(window.app_handle());
+          }
+        }
+      }
+    })
+    .plugin(
+      tauri_plugin_window_state::Builder::new()
+        .with_state_flags(
+          tauri_plugin_window_state::StateFlags::all()
+            - tauri_plugin_window_state::StateFlags::VISIBLE,
+        )
+        .build(),
+    )
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_opener::init())
@@ -120,6 +160,9 @@ pub fn run() {
       mobile::sync_mobile_desktop_context,
       mobile_relay::set_mobile_relay,
       mobile_relay::regenerate_mobile_relay_token,
+      background::get_background_settings,
+      background::set_background_settings,
+      background::sync_last_library_path,
       regulations::read_regulation_sidecar,
       regulations::write_regulation_sidecar,
       regulations::scan_regulations,
@@ -131,6 +174,7 @@ pub fn run() {
     ])
     .setup(|app| {
       mobile::register_app_handle(app.handle().clone());
+      background::init(app.handle())?;
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()
@@ -145,6 +189,24 @@ pub fn run() {
       setup_macos_menu(app.handle())?;
       Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|app_handle, event| match event {
+      tauri::RunEvent::ExitRequested { api, code, .. } => {
+        if code.is_none() && background::should_prevent_exit() {
+          api.prevent_exit();
+          background::request_quit(app_handle, false);
+        }
+      }
+      #[cfg(target_os = "macos")]
+      tauri::RunEvent::Reopen {
+        has_visible_windows,
+        ..
+      } => {
+        if !has_visible_windows {
+          background::show_main_window(app_handle);
+        }
+      }
+      _ => {}
+    });
 }

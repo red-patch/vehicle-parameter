@@ -17,6 +17,8 @@ export const PLATFORM_COPY = {
     revealInFileManager: IS_MAC ? '在访达中显示' : '在文件资源管理器中显示',
     trashName: IS_MAC ? '废纸篓' : '回收站',
     moveToTrash: IS_MAC ? '移入废纸篓' : '移入回收站',
+    trayName: IS_MAC ? '顶部菜单栏' : '系统托盘',
+    dockName: IS_MAC ? '程序坞（Dock）' : '任务栏',
 } as const;
 
 /** 领域核心术语（对齐 CONTEXT.md） */
