@@ -28,9 +28,19 @@ const BEHAVIOR_FILE: &str = "app_behavior.json";
 const TRAY_ID: &str = "vpw-tray";
 const TRAY_STATUS_ID: &str = "tray-status";
 const TRAY_SHOW_ID: &str = "tray-show";
+const TRAY_COPY_URL_ID: &str = "tray-copy-url";
 const TRAY_TOGGLE_MOBILE_ID: &str = "tray-toggle-mobile";
 const TRAY_OPEN_SETTINGS_ID: &str = "tray-open-settings";
 const TRAY_QUIT_ID: &str = "tray-quit";
+
+pub const MOBILE_URL_COPIED_EVENT: &str = "mobile-url-copied";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MobileUrlCopiedPayload {
+    kind: &'static str,
+    url: String,
+}
 
 const QUIT_BG_LABEL: &str = "转为后台运行";
 const QUIT_FORCE_LABEL: &str = "仍要退出";
@@ -94,6 +104,7 @@ pub enum QuitDialogAction {
 struct TrayHandles {
     tray: TrayIcon<Wry>,
     status_item: MenuItem<Wry>,
+    copy_url_item: MenuItem<Wry>,
     toggle_item: MenuItem<Wry>,
 }
 
@@ -183,10 +194,15 @@ pub fn format_tray_status_line(snap: &MobileTraySnapshot) -> String {
         };
         return format!("● 手机已开放 · {relay_desc}");
     }
-    match snap.port {
-        Some(port) => format!("● 手机已开放 · 127.0.0.1:{port}"),
-        None => "● 手机已开放".to_string(),
+    if snap
+        .public_url
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|u| !u.is_empty())
+    {
+        return "● 手机已开放 · 外部隧道".to_string();
     }
+    "● 仅本机运行 · 未配公网通道".to_string()
 }
 
 pub fn format_tray_tooltip(snap: &MobileTraySnapshot) -> String {
@@ -205,7 +221,37 @@ pub fn format_tray_tooltip(snap: &MobileTraySnapshot) -> String {
         };
         return format!("整车产品工作台 VPW · 手机已开放（{relay_desc}）");
     }
-    "整车产品工作台 VPW · 手机已开放（本地只读）".to_string()
+    if snap
+        .public_url
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|u| !u.is_empty())
+    {
+        return "整车产品工作台 VPW · 手机已开放（外部隧道）".to_string();
+    }
+    "整车产品工作台 VPW · 仅本机运行（未配公网通道）".to_string()
+}
+
+/// 托盘「一键复制地址」菜单项文案与目标地址（无可用地址时禁用菜单）
+pub fn tray_copy_url_action(snap: &MobileTraySnapshot) -> (String, Option<(&'static str, String)>) {
+    if let Some(url) = snap
+        .public_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        let normalized = format!("{}/", url.trim_end_matches('/'));
+        return ("复制手机访问地址".to_string(), Some(("mobile", normalized)));
+    }
+    if snap.running {
+        if let Some(port) = snap.port {
+            return (
+                format!("复制隧道转发地址 (127.0.0.1:{port})"),
+                Some(("tunnel", format!("http://127.0.0.1:{port}"))),
+            );
+        }
+    }
+    ("复制手机访问地址（服务未启动）".to_string(), None)
 }
 
 pub fn toggle_mobile_label(snap: &MobileTraySnapshot) -> &'static str {
@@ -328,6 +374,7 @@ pub fn request_quit(app: &AppHandle<Wry>, force: bool) {
 
 fn build_tray(app: &AppHandle<Wry>) -> tauri::Result<()> {
     let snap = crate::mobile::tray_snapshot();
+    let (copy_label, copy_target) = tray_copy_url_action(&snap);
 
     let status_item = MenuItem::with_id(
         app,
@@ -338,6 +385,13 @@ fn build_tray(app: &AppHandle<Wry>) -> tauri::Result<()> {
     )?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let show_item = MenuItem::with_id(app, TRAY_SHOW_ID, "显示主窗口", true, None::<&str>)?;
+    let copy_url_item = MenuItem::with_id(
+        app,
+        TRAY_COPY_URL_ID,
+        copy_label,
+        copy_target.is_some(),
+        None::<&str>,
+    )?;
     let toggle_item = MenuItem::with_id(
         app,
         TRAY_TOGGLE_MOBILE_ID,
@@ -361,6 +415,7 @@ fn build_tray(app: &AppHandle<Wry>) -> tauri::Result<()> {
             &status_item,
             &sep1,
             &show_item,
+            &copy_url_item,
             &toggle_item,
             &settings_item,
             &sep2,
@@ -404,6 +459,7 @@ fn build_tray(app: &AppHandle<Wry>) -> tauri::Result<()> {
     let tray = builder
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_SHOW_ID => show_main_window(app),
+            TRAY_COPY_URL_ID => handle_tray_copy_url(app),
             TRAY_TOGGLE_MOBILE_ID => handle_tray_toggle_mobile(app),
             TRAY_OPEN_SETTINGS_ID => {
                 show_main_window(app);
@@ -418,10 +474,90 @@ fn build_tray(app: &AppHandle<Wry>) -> tauri::Result<()> {
         *slot = Some(TrayHandles {
             tray,
             status_item,
+            copy_url_item,
             toggle_item,
         });
     }
     Ok(())
+}
+
+fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut child = Command::new("pbcopy")
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("无法启动 pbcopy: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| format!("写入剪贴板失败: {e}"))?;
+        }
+        let status = child.wait().map_err(|e| format!("pbcopy 执行失败: {e}"))?;
+        if !status.success() {
+            return Err("pbcopy 返回异常状态".to_string());
+        }
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = Command::new("clip")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("无法启动 clip: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| format!("写入剪贴板失败: {e}"))?;
+        }
+        let status = child.wait().map_err(|e| format!("clip 执行失败: {e}"))?;
+        if !status.success() {
+            return Err("clip 返回异常状态".to_string());
+        }
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (bin, args) in [
+            ("wl-copy", &[][..]),
+            ("xclip", &["-selection", "clipboard"][..]),
+            ("xsel", &["--clipboard", "--input"][..]),
+        ] {
+            if let Ok(mut child) = Command::new(bin).args(args).stdin(Stdio::piped()).spawn() {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                if child.wait().is_ok_and(|s| s.success()) {
+                    return Ok(());
+                }
+            }
+        }
+        Err("未找到可用的系统剪贴板工具".to_string())
+    }
+}
+
+fn handle_tray_copy_url(app: &AppHandle<Wry>) {
+    let snap = crate::mobile::tray_snapshot();
+    let (_, Some((kind, url))) = tray_copy_url_action(&snap) else {
+        return;
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if copy_text_to_clipboard(&url).is_ok() {
+            let _ = handle.emit(
+                MOBILE_URL_COPIED_EVENT,
+                MobileUrlCopiedPayload { kind, url },
+            );
+        }
+    });
 }
 
 fn handle_tray_toggle_mobile(app: &AppHandle<Wry>) {
@@ -454,6 +590,8 @@ pub fn refresh_tray_status() {
     };
     let snap = crate::mobile::tray_snapshot();
     let status_text = format_tray_status_line(&snap);
+    let (copy_label, copy_target) = tray_copy_url_action(&snap);
+    let copy_enabled = copy_target.is_some();
     let toggle_text = toggle_mobile_label(&snap).to_string();
     let tooltip_text = format_tray_tooltip(&snap);
 
@@ -461,6 +599,8 @@ pub fn refresh_tray_status() {
         if let Ok(slot) = tray_slot().lock() {
             if let Some(handles) = slot.as_ref() {
                 let _ = handles.status_item.set_text(&status_text);
+                let _ = handles.copy_url_item.set_text(&copy_label);
+                let _ = handles.copy_url_item.set_enabled(copy_enabled);
                 let _ = handles.toggle_item.set_text(&toggle_text);
                 let _ = handles.tray.set_tooltip(Some(&tooltip_text));
             }
@@ -651,6 +791,7 @@ mod tests {
             relay_enabled: true,
             relay_state: "connected".to_string(),
             device_count: 1,
+            public_url: Some("https://relay.example.com/c/abc".to_string()),
         }
     }
 
@@ -662,6 +803,7 @@ mod tests {
             relay_enabled: false,
             relay_state: "disabled".to_string(),
             device_count: 1,
+            public_url: None,
         }
     }
 
@@ -754,6 +896,32 @@ mod tests {
         assert_eq!(format_tray_status_line(&relay_ok), "● 手机已开放 · 中继已连接");
         assert_eq!(toggle_mobile_label(&relay_ok), "暂停手机访问");
         assert!(format_tray_tooltip(&relay_ok).contains("中继已连接"));
+        assert_eq!(
+            tray_copy_url_action(&relay_ok),
+            (
+                "复制手机访问地址".to_string(),
+                Some(("mobile", "https://relay.example.com/c/abc/".to_string()))
+            )
+        );
+
+        let tunnel_ok = MobileTraySnapshot {
+            running: true,
+            paused: false,
+            port: Some(17890),
+            relay_enabled: false,
+            relay_state: "disabled".to_string(),
+            device_count: 1,
+            public_url: Some("https://vp.example.com/".to_string()),
+        };
+        assert_eq!(format_tray_status_line(&tunnel_ok), "● 手机已开放 · 外部隧道");
+        assert!(format_tray_tooltip(&tunnel_ok).contains("外部隧道"));
+        assert_eq!(
+            tray_copy_url_action(&tunnel_ok),
+            (
+                "复制手机访问地址".to_string(),
+                Some(("mobile", "https://vp.example.com/".to_string()))
+            )
+        );
 
         let local_only = MobileTraySnapshot {
             running: true,
@@ -762,12 +930,24 @@ mod tests {
             relay_enabled: false,
             relay_state: "disabled".to_string(),
             device_count: 0,
+            public_url: None,
         };
         assert_eq!(
             format_tray_status_line(&local_only),
-            "● 手机已开放 · 127.0.0.1:17890"
+            "● 仅本机运行 · 未配公网通道"
         );
-        assert!(format_tray_tooltip(&local_only).contains("本地只读"));
+        assert!(format_tray_tooltip(&local_only).contains("未配公网通道"));
+        assert_eq!(
+            tray_copy_url_action(&local_only),
+            (
+                "复制隧道转发地址 (127.0.0.1:17890)".to_string(),
+                Some(("tunnel", "http://127.0.0.1:17890".to_string()))
+            )
+        );
+        assert_eq!(
+            tray_copy_url_action(&off),
+            ("复制手机访问地址（服务未启动）".to_string(), None)
+        );
     }
 
     #[test]

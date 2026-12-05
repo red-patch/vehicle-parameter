@@ -76,8 +76,11 @@ describe('MobileSection（手机查看 2.0 设置页）', () => {
         render(<MobileSection />);
 
         await waitFor(() => {
-            expect(screen.getByText(/127\.0\.0\.1:17890/)).toBeInTheDocument();
+            expect(screen.getAllByText(/127\.0\.0\.1:17890/).length).toBeGreaterThanOrEqual(1);
         });
+        expect(screen.getByText('访问入口与隧道地址')).toBeInTheDocument();
+        expect(screen.getByText('https://relay.example.com/c/tok123/')).toBeInTheDocument();
+        expect(screen.getByText('http://127.0.0.1:17890')).toBeInTheDocument();
         expect(screen.getByText('已连接')).toBeInTheDocument();
         expect(screen.getByText(/已启用注册密钥鉴权/)).toBeInTheDocument();
         expect(screen.getByText('Ethan 的 iPhone')).toBeInTheDocument();
