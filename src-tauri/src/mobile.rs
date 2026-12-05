@@ -1264,6 +1264,7 @@ pub struct MobileTraySnapshot {
     pub relay_enabled: bool,
     pub relay_state: String,
     pub device_count: usize,
+    pub public_url: Option<String>,
 }
 
 pub fn tray_snapshot() -> MobileTraySnapshot {
@@ -1272,6 +1273,7 @@ pub fn tray_snapshot() -> MobileTraySnapshot {
     let paused = state.paused.load(Ordering::SeqCst);
     let device_count = state.devices.lock().map(|d| d.len()).unwrap_or(0);
     let relay = crate::mobile_relay::status();
+    let public_url = effective_public_url(&state);
     MobileTraySnapshot {
         running: port.is_some(),
         paused,
@@ -1279,6 +1281,7 @@ pub fn tray_snapshot() -> MobileTraySnapshot {
         relay_enabled: relay.enabled,
         relay_state: relay.state,
         device_count,
+        public_url,
     }
 }
 

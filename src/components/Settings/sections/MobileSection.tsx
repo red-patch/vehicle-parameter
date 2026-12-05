@@ -30,8 +30,10 @@ import {
 import { useVehicleStore } from '../../../store/vehicleStore';
 import { formatErrorMessage } from '../../../utils/errorMessage';
 import { LIBRARY_PATH_MISSING_TEXT, openLibraryPathSettings } from '../../../utils/libraryPathPrompt';
+import { resolveMobileAccessInfo } from '../../../utils/mobileAccessInfo';
 import StatusDot, { type StatusTone } from '../../common/StatusDot';
 import BackgroundModeCard from './BackgroundModeCard';
+import MobileAccessCard from './MobileAccessCard';
 
 const { Text, Title } = Typography;
 
@@ -309,6 +311,7 @@ const MobileSection: React.FC = () => {
     const qrValue = pairing ? (pairing.pairUrl ?? localFallbackUrl) : null;
     const pairingExpired = Boolean(pairing && remainingSec <= 0);
     const devices = status?.devices ?? [];
+    const accessInfo = resolveMobileAccessInfo(status);
 
     return (
         <div className="space-y-5">
@@ -377,6 +380,9 @@ const MobileSection: React.FC = () => {
                 </div>
             </section>
 
+            {/* 1.2 访问入口与隧道地址速览 */}
+            <MobileAccessCard status={status} />
+
             {/* 1.5 后台运行与防误关 */}
             <BackgroundModeCard />
 
@@ -436,16 +442,10 @@ const MobileSection: React.FC = () => {
                 )}
 
                 {status?.relay.enabled && status.publicUrl && (
-                    <div className="rounded-md border border-default surface-inset px-3 py-2 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                            <div className="text-caption text-3">手机访问地址</div>
-                            <Text
-                                copyable={{ text: `${status.publicUrl}/` }}
-                                className="text-aux break-all"
-                            >
-                                {status.publicUrl}/
-                            </Text>
-                        </div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                        <Text type="secondary" className="text-caption">
+                            若访问链接疑似泄露，可更换路由令牌作废旧链接（需重新扫码配对）。
+                        </Text>
                         <Button size="small" danger type="text" onClick={rotateRelayToken}>
                             更换令牌
                         </Button>
@@ -614,6 +614,17 @@ const MobileSection: React.FC = () => {
                                                     保存
                                                 </Button>
                                             </Space.Compact>
+                                            {accessInfo.cloudflaredCommand && (
+                                                <div className="rounded-md border border-default surface-inset px-2.5 py-2 space-y-1">
+                                                    <div className="text-caption text-3">Cloudflare 具名隧道启动命令参考</div>
+                                                    <Text
+                                                        copyable={{ text: accessInfo.cloudflaredCommand }}
+                                                        className="font-mono text-caption break-all"
+                                                    >
+                                                        {accessInfo.cloudflaredCommand}
+                                                    </Text>
+                                                </div>
+                                            )}
                                         </>
                                     )}
                                 </div>
