@@ -1,4 +1,4 @@
-import { FolderOutlined, BarChartOutlined, MobileOutlined, BgColorsOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ApiOutlined, FolderOutlined, BarChartOutlined, MobileOutlined, BgColorsOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { SettingsSection } from '../../store/settingsStore';
 
 /**
@@ -37,6 +37,12 @@ export const SETTINGS_SECTIONS: SectionMeta[] = [
         label: '手机查看',
         subtitle: '只读服务、中继通道与已配对设备管理',
         icon: <MobileOutlined />,
+    },
+    {
+        key: 'agent',
+        label: 'Agent 接入',
+        subtitle: '一句话让其他 AI Agent 接入 VPW（MCP + Skill）',
+        icon: <ApiOutlined />,
     },
     {
         key: 'data',

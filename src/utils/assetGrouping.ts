@@ -1,5 +1,5 @@
 import type { AssetFileInfo } from './assetManager';
-import type { ResolvedFacets } from './assetFacets';
+import type { ResolvedFacets } from './assetFacetsPure';
 import type { AssetSortRow } from './assetSort';
 
 // ============================================================

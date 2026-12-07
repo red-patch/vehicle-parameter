@@ -1,7 +1,7 @@
 import type { AssetFileInfo, AssetMetaMap } from './assetManager';
 import type { VehicleParameter } from '../types';
 import { deriveVehicleGroupKey, normalizeGroupKey, resolveVehicleGroupKey, DEFAULT_BRAND_NAMES } from './assetGovernance';
-import { normalizeAdmissionLevel } from './assetFacets';
+import { normalizeAdmissionLevel } from './assetFacetsPure';
 
 // ============================================================
 // 导入三分类查重（纯函数，零 IO）

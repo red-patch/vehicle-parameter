@@ -11,7 +11,7 @@ import { persist } from 'zustand/middleware';
  *   开合有单一源。
  */
 
-export type SettingsSection = 'appearance' | 'paths' | 'mobile' | 'shortcuts' | 'data';
+export type SettingsSection = 'appearance' | 'paths' | 'mobile' | 'agent' | 'shortcuts' | 'data';
 
 /** 界面字号三档。`medium` 是不设置属性时的默认值（与 index.css 的 --fs-* 同源）。 */
 export type FontScale = 'small' | 'medium' | 'large';
@@ -34,6 +34,8 @@ interface SettingsState {
     sidebarCollapsed: boolean;
     /** 各工作页顶部上下文配置条的折叠记忆（按模块 key 存储，保护日常心流） */
     collapsedContextBars: Record<string, boolean>;
+    /** VPW 项目本地仓库路径（仅用于生成其他 Agent 的 MCP/Skill 接入提示词） */
+    mcpRepoPath: string;
     open: (section?: SettingsSection) => void;
     close: () => void;
     setActiveSection: (section: SettingsSection) => void;
@@ -41,6 +43,7 @@ interface SettingsState {
     setSidebarCollapsed: (collapsed: boolean) => void;
     toggleSidebar: () => void;
     setContextBarCollapsed: (key: string, collapsed: boolean) => void;
+    setMcpRepoPath: (path: string) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -51,6 +54,7 @@ export const useSettingsStore = create<SettingsState>()(
             fontSize: 'medium',
             sidebarCollapsed: false,
             collapsedContextBars: {},
+            mcpRepoPath: '',
             open: (section) =>
                 set((s) => ({
                     isOpen: true,
@@ -65,15 +69,17 @@ export const useSettingsStore = create<SettingsState>()(
                 set((s) => ({
                     collapsedContextBars: { ...s.collapsedContextBars, [key]: collapsed },
                 })),
+            setMcpRepoPath: (mcpRepoPath) => set({ mcpRepoPath }),
         }),
         {
             name: 'settings-storage',
             // isOpen / activeSection 是会话态，不该跨启动恢复——重开应用时不应该
-            // 弹着一个设置面板。持久化字号、侧栏折展与各页配置条折叠偏好。
+            // 弹着一个设置面板。持久化字号、侧栏折展、各页配置条折叠偏好与 MCP 仓库路径。
             partialize: (s) => ({
                 fontSize: s.fontSize,
                 sidebarCollapsed: s.sidebarCollapsed,
                 collapsedContextBars: s.collapsedContextBars,
+                mcpRepoPath: s.mcpRepoPath,
             }),
         }
     )

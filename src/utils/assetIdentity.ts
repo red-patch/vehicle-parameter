@@ -7,7 +7,7 @@ import {
     resolveByAlias,
     type FacetValues,
     type FacetVocab,
-} from './assetFacets';
+} from './assetFacetsPure';
 import { getAssetBaseName, parseAssetName } from './assetNaming';
 
 // ============================================================

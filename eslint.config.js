@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'src-tauri/target', 'src-tauri/mobile-dist']),
+  globalIgnores(['dist', 'src-tauri/target', 'src-tauri/mobile-dist', 'mcp/dist']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -22,6 +22,16 @@ export default defineConfig([
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,
+    },
+  },
+  {
+    files: ['mcp/**/*.ts', 'scripts/**/*.mjs'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: globals.node,
     },
   },
 ])
