@@ -1,4 +1,4 @@
-import { batchSeq, normalizeAnnounceNo, type AnnouncementInfo } from './announcementRecord';
+import { batchSeq, normalizeAnnounceNo, type AnnouncementInfo } from './announcementPure';
 
 /**
  * 公告归档分组（设计文档 docs/plans/2026-10-02-announcement-archive-grouped-view-design.md §3）。

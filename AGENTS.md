@@ -115,7 +115,7 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 | 字段与词表（`dict`） | 入口不在 `Settings/`：`src/components/SmartFiller/ConfigManagerView.tsx`；三个 Tab 为枚举字典配置、核心字段配置、标签分组配置。招标映射不在这里，在智能填报 → `BidMappingDrawer.tsx` | `vehicleStore`（库路径）+ `attributeEnums` 的模块级缓存 | 无专属命令；配置文件（如 `custom_enums.json`）走 FS 插件 | `fieldLists`、`attributeEnums`、`fieldMapping`、`enumImportRowMapping`、`assetTagGroups` |
 | 整车设计（`designer`） | `src/components/VehicleDesigner/`：入口 `VehicleDesigner.tsx`；`Canvas/`、`ParameterPanel/`、`modals/` | `useSavedConfigs.ts`（页内保存配置）；不写 `vehicleStore` | 无 | `parseParams`、`deriveParams`；3D 用 three.js / React Three Fiber |
 | 全局搜索（`⌘K`） | `src/components/GlobalSearch/`：入口 `GlobalSearchModal.tsx`，由 `src/components/Layout/MainLayout.tsx` 挂载 | `globalSearchStore`（只管面板开合）；三域数据读 `useAssetLibrarySnapshot` / `announcementStore` / `regulationStore`；跳页信号 `vehicleStore.pendingGlobalSearch` | 无 | `globalSearch`、`assetAlias`、`assetGovernance` |
-| 设置（含手机查看 / 中继） | `src/components/Settings/`：入口 `SettingsModal.tsx` → `sections/`（`AppearanceSection` / `PathsSection` / `MobileSection` / `ShortcutsSection` / `DataSection`） | `settingsStore`（开关、字号、当前分区）、`themeStore`；资产库路径在 `vehicleStore.assetLibraryPath` | 手机查看：`start_mobile_server`、`mobile_server_status`、`set_mobile_server_enabled`、`set_mobile_public_url`、`create_mobile_pairing_code`、`revoke_all_mobile_devices`（`mobile.rs`）；自建中继：`set_mobile_relay`、`regenerate_mobile_relay_token`（`mobile_relay.rs`） | `constants/shortcuts`、`libraryPathPrompt` |
+| 设置（含手机查看 / Agent 接入） | `src/components/Settings/`：入口 `SettingsModal.tsx` → `sections/`（`AppearanceSection` / `PathsSection` / `MobileSection` / `AgentSection` / `ShortcutsSection` / `DataSection`） | `settingsStore`（开关、字号、当前分区）、`themeStore`；资产库路径在 `vehicleStore.assetLibraryPath` | 手机查看：`start_mobile_server`、`mobile_server_status`、`set_mobile_server_enabled`、`set_mobile_public_url`、`create_mobile_pairing_code`、`revoke_all_mobile_devices`（`mobile.rs`）；自建中继：`set_mobile_relay`、`regenerate_mobile_relay_token`（`mobile_relay.rs`） | `constants/shortcuts`、`libraryPathPrompt`、`mcpSetupSnippet` |
 | 参数导入（跨页面，不占顶层 tab） | 现行入口在车型资产左栏 `AssetSidebar.tsx` → `FileManager.tsx`；`src/components/FileUpload/ExcelUploader.tsx` 只服务旧版 `LegacyDiffPanel` | `vehicleStore`（工作集；会话由 `sessionPersistence` 恢复到 `appDataDir/session.json`） | `read_workbook`（`excel.rs`） | `excelParser`、`excelParserAsync`、`excelParserHorizontal`、`src/workers/excelParser.worker.ts`、`assetImportDedup`、`importTransients` |
 
 - **共用底座**：`App.tsx` 负责 tab 分发与全局主题；`Layout/MainLayout.tsx` 挂全局搜索、设置、快捷键；`common/` 是列表页与控件的统一构件（见「UI 构件」）；车辆身份键与显示名统一走 `vehicleInstance` + `store/vehicleSelectors`，各页不要自己拼。
@@ -130,7 +130,9 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 | `src/workers/` | Web Worker（解析等重计算） |
 | `src/utils/` | 纯函数工具，优先把逻辑放这里方便测试 |
 | `src-tauri/` | Rust 后端、Tauri 配置、capabilities 权限 |
-| `scripts/` | 在用：`release.sh`（正式发布）、`ship-local.sh`（本地打包安装）、`prune-merged-branches.sh`（清理已合并分支）、`start.sh`、`dev-mock/`；`debug_*` / `test_*` / `verify_*` 多为一次性验证脚本 |
+| `mcp/` | VPW 对外只读 MCP Server 与受控旁路治理引擎（复用 `src/utils/` 纯函数） |
+| `skills/` | 配套 Agent Skill（如 `skills/vpw-data/`），指导外部 Agent 正确调用 VPW MCP |
+| `scripts/` | 在用：`release.sh`（正式发布）、`ship-local.sh`（本地打包安装）、`prune-merged-branches.sh`（清理已合并分支）、`start.sh`、`dev-mock/`、`build-mcp.mjs`、`install-mcp.mjs`；`debug_*` / `test_*` / `verify_*` 多为一次性验证脚本 |
 | `docs/` | PRD.md、User_Manual.md、ADR、设计方案、测试数据 |
 
 ## 大文件（改动需格外小心）

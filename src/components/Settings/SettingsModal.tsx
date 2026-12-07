@@ -9,6 +9,7 @@ import { useSettingsHotkey } from './useSettingsHotkey';
 import AppearanceSection from './sections/AppearanceSection';
 import PathsSection from './sections/PathsSection';
 import MobileSection from './sections/MobileSection';
+import AgentSection from './sections/AgentSection';
 import ShortcutsSection from './sections/ShortcutsSection';
 import DataSection from './sections/DataSection';
 
@@ -37,6 +38,7 @@ const SettingsModal: React.FC = () => {
             case 'appearance': return <AppearanceSection />;
             case 'paths': return <PathsSection />;
             case 'mobile': return <MobileSection />;
+            case 'agent': return <AgentSection />;
             case 'shortcuts': return <ShortcutsSection />;
             case 'data': return <DataSection />;
             default: return null;

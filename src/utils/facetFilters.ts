@@ -1,4 +1,4 @@
-import type { ResolvedFacets } from './assetFacets';
+import type { ResolvedFacets } from './assetFacetsPure';
 
 // ============================================================
 // 受控属性横切筛选（纯函数）：

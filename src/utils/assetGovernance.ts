@@ -1,7 +1,7 @@
 import type { AssetFileInfo, AssetGovernanceMeta, AssetMetaMap } from './assetManager';
 import { getAssetBaseName, parseAssetName, validateAssetName } from './assetNaming';
 import { buildAssetIdentity, areCapacitiesNear } from './assetIdentity';
-import { DEFAULT_FACET_VOCAB, type FacetValues, type FacetVocab } from './assetFacets';
+import { DEFAULT_FACET_VOCAB, type FacetValues, type FacetVocab } from './assetFacetsPure';
 
 // ============================================================
 // 资产数据治理：车型分组、主文件建议、治理体检报告

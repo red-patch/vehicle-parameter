@@ -1,7 +1,7 @@
 import type { AssetFileInfo } from './assetManager';
-import type { AnnouncementInfo } from './announcementRecord';
+import type { AnnouncementInfo } from './announcementPure';
 import type { RegulationRecord } from './regulationTypes';
-import { normalizeAnnounceNo } from './announcementRecord';
+import { normalizeAnnounceNo } from './announcementPure';
 
 /**
  * 全局搜索纯函数层（设计文档 docs/plans/2026-10-15-全局搜索面板-design.md §3.3）。

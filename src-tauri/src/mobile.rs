@@ -43,6 +43,8 @@ const ASSET_TAGS_FILE: &str = "_asset_tags.json";
 const TAG_GROUPS_FILE: &str = "custom_asset_tag_groups.json";
 /// 核心字段配置组（桌面端「字段与词表」维护，手机端只读过滤用）
 const CUSTOM_FIELDS_FILE: &str = "custom_fields.json";
+/// 投标字段关联映射方案（供远程只读端/MCP 复用）
+const BID_MAPPINGS_FILE: &str = "custom_bid_field_mappings.json";
 
 const COOKIE_NAME: &str = "vp_device";
 /// 中继代理在转发到 127.0.0.1 时注入的可信前缀头（用于收窄 Cookie Path）
@@ -358,6 +360,20 @@ fn cookie_value(headers: &[Header], key: &str) -> Option<String> {
     None
 }
 
+/// 从 Authorization: Bearer <token> 头取令牌（供远程 MCP 等无 Cookie 客户端使用）
+fn bearer_token(headers: &[Header]) -> Option<String> {
+    let raw = header_value(headers, "Authorization")?.trim();
+    if raw.len() <= 7 || !raw[..7].eq_ignore_ascii_case("bearer ") {
+        return None;
+    }
+    let token = raw[7..].trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
 /// 只保留纯字母数字的配对码输入（用户可能粘贴进空格/换行）
 fn normalize_pairing_code(raw: &str) -> String {
     raw.trim().to_ascii_uppercase()
@@ -577,9 +593,9 @@ fn build_cached_response(
     resp
 }
 
-/// 认证：Cookie 里的 token 命中名单即通过，并返回设备快照（同时节流刷新 lastSeenAtMs）
+/// 认证：Authorization Bearer 或 Cookie 里的 token 命中名单即通过，并返回设备快照（同时节流刷新 lastSeenAtMs）
 fn authenticate(state: &State, headers: &[Header]) -> Option<Device> {
-    let token = cookie_value(headers, COOKIE_NAME)?;
+    let token = bearer_token(headers).or_else(|| cookie_value(headers, COOKIE_NAME))?;
     let now = now_ms();
     let mut should_persist = false;
 
@@ -886,6 +902,16 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
         }
         ["api", "field-groups"] => {
             let body = read_sidecar(&dir, CUSTOM_FIELDS_FILE);
+            build_cached_response(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                body.as_bytes(),
+            )
+        }
+        ["api", "bid-mappings"] => {
+            let body = read_sidecar(&dir, BID_MAPPINGS_FILE);
             build_cached_response(
                 req.headers(),
                 is_head,
@@ -2355,6 +2381,87 @@ mod tests {
             &format!(
                 "POST /api/assets/carA.json/history HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\
                  Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(c, 405);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bearer_auth_and_bid_mappings_are_strictly_read_only() {
+        let dir = temp_dir("bearer-bid");
+        write_asset(&dir, "车A.json", "车 A");
+
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        // 1. 未认证访问 /api/bid-mappings 必须 401
+        let (c, _, _) = get(port, "/api/bid-mappings", None);
+        assert_eq!(c, 401);
+
+        // 配对获取每设备 token
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "MCP00001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"MCP00001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        // 2. Bearer 鉴权访问 /api/assets 与 /api/auth/status
+        let (c, _, b) = raw_http(
+            port,
+            &format!(
+                "GET /api/auth/status HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Authorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(c, 200);
+        assert!(b.contains("\"authenticated\":true"));
+
+        // 3. 错误 Bearer token 必须 401
+        let (c, _, _) = raw_http(
+            port,
+            "GET /api/bid-mappings HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             Authorization: Bearer wrong-token\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(c, 401);
+
+        // 4. 缺失 custom_bid_field_mappings.json 时返回 "{}"
+        let (c, _, b) = raw_http(
+            port,
+            &format!(
+                "GET /api/bid-mappings HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Authorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(c, 200);
+        assert_eq!(b, "{}");
+
+        // 5. 写入 custom_bid_field_mappings.json 后可读出内容
+        std::fs::write(
+            dir.join(BID_MAPPINGS_FILE),
+            serde_json::json!({
+                "schemes": [{ "id": "s1", "name": "招标方案", "rules": [] }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (c, _, b) = raw_http(
+            port,
+            &format!(
+                "GET /api/bid-mappings HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Authorization: bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(c, 200);
+        assert!(b.contains("招标方案"));
+
+        // 6. ADR-0004 红线：即使携带有效 Bearer token，POST 也必须 405
+        let (c, _, _) = raw_http(
+            port,
+            &format!(
+                "POST /api/bid-mappings HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Authorization: Bearer {token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             ),
         );
         assert_eq!(c, 405);
