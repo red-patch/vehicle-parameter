@@ -55,15 +55,21 @@ import {
     buildAssetIdentity,
     classifyImportCandidatesV2,
     computeParamsContentHash,
+    detectModelNameConflict,
+    extractShortModelCode,
+    isDeprecatedAssetFileName,
     matchCandidateAgainstLive,
+    normalizeAnnouncementBatch,
     normalizeModelYear,
     type LiveAssetIndexEntry,
 } from '../assetIdentity';
 import {
+    analyzeBatchChangeImpact,
     applyConflictStrategyToPlan,
     applyFieldMergePlan,
     buildFieldMergePlan,
     mergeComplementaryFields,
+    normalizeComparableParamValue,
 } from '../assetMerge';
 import {
     checkoutSnapshotAsNewAsset,
@@ -646,5 +652,169 @@ describe('assetCommit & assetHistory & assetMigrationV2（原子提交、回滚�
         expect((await loadAssetMeta(LIB))['V8E_new.json']?.alias).toBe('V8E 50度');
         expect((await loadFacetValues(LIB)).assetLevel['V8E_new.json']?.manufacturer).toBe('上汽大通汽车有限公司');
         expect((await loadHistoryIndex(LIB))['V8E_new.json'].length).toBeGreaterThanOrEqual(1);
+    });
+});
+
+describe('导入冲突与跨公告批次智能决策（4 条防误合规则）', () => {
+    it('规则 1a：跨公告批次（399 → 410）且电机厂商/轮胎数量等关键零部件变更 → 建议新批次独立入库', () => {
+        const liveParams = [
+            p('公告号', 'SH5047XXYZFEVMZA'),
+            p('公告批次', '399'),
+            p('电机厂商', '中创（安徽）动力科技'),
+            p('轮胎数量', '6+1'),
+            p('驱动型式', '后置后驱(RR)'),
+        ];
+        const incomingParams = [
+            p('公告号', 'SH5047XXYZFEVMZA'),
+            p('公告批次', '410'),
+            p('电机厂商', '上汽大通汽车有限公司'),
+            p('轮胎数量', '6'),
+            p('驱动型式', '后置后驱（RR）'),
+        ];
+        const plan = buildFieldMergePlan(liveParams, incomingParams);
+        const impact = analyzeBatchChangeImpact(liveParams, incomingParams, plan);
+
+        expect(normalizeAnnouncementBatch('第399批')).toBe('399');
+        expect(impact.batchChanged).toBe(true);
+        expect(impact.liveBatch).toBe('399');
+        expect(impact.incomingBatch).toBe('410');
+        expect(impact.coreHardwareConflicts).toContain('电机厂商');
+        expect(impact.coreHardwareConflicts).toContain('轮胎数量');
+        expect(impact.coreHardwareConflicts).not.toContain('驱动型式'); // 仅全半角括号差异，已去噪
+        expect(impact.recommendNewAsset).toBe(true);
+        expect(impact.suggestedVariant).toBe('410批');
+    });
+
+    it('规则 1b：跨公告批次（399 → 410）仅改少数非核心文案且冲突 < 10 → 维持合并更新不拆新车', () => {
+        const liveParams = [
+            p('公告号', 'SH5047XXYZFEVMZA'),
+            p('公告批次', '399'),
+            p('电机厂商', '上汽大通'),
+            p('申报联系人', '张三'),
+            p('备注说明', '初版'),
+        ];
+        const incomingParams = [
+            p('公告号', 'SH5047XXYZFEVMZA'),
+            p('公告批次', '410'),
+            p('电机厂商', '上汽大通'),
+            p('申报联系人', '李四'),
+            p('备注说明', '合规修订'),
+        ];
+        const plan = buildFieldMergePlan(liveParams, incomingParams);
+        const impact = analyzeBatchChangeImpact(liveParams, incomingParams, plan);
+
+        expect(impact.batchChanged).toBe(true);
+        expect(impact.coreHardwareConflicts).toEqual([]);
+        expect(impact.totalConflicts).toBe(2);
+        expect(impact.recommendNewAsset).toBe(false);
+    });
+
+    it('规则 1c：库内同时存在 399 批与 410批（variant=410批）活体时，再次导入 410 批精准命中 410 批', () => {
+        const live: LiveAssetIndexEntry[] = [
+            mkLive({
+                fileName: '大拿T2-399.json',
+                productName: '大拿T2-SH5047XXYZFEVMZA',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '399',
+                admissionLevelRaw: null,
+            }, 'T2'),
+            mkLive({
+                fileName: '大拿T2-410.json',
+                productName: '大拿T2 宁德时代 81.12 SH5047XXYZFEVMZA I',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '410',
+                admissionLevelRaw: 'Ⅰ',
+                variant: '410批',
+            }, 'T2'),
+        ];
+        const cand410 = buildAssetIdentity({
+            fileName: '大拿T2 410',
+            productName: '大拿T2 宁德时代新能源科技股份有限公司 81.12 SH5047XXYZFEVMZA Ⅰ',
+            groupKey: 'T2',
+            announceNos: ['SH5047XXYZFEVMZA'],
+            capacityRaw: '81.12',
+            batteryBrandRaw: '宁德时代',
+            admissionLevelRaw: 'Ⅰ',
+            announcementBatchRaw: '410',
+        });
+        const match = matchCandidateAgainstLive(cand410, live);
+        expect(match.kind).toBe('exact_match');
+        expect(match.matchedFiles).toEqual(['大拿T2-410.json']);
+    });
+
+    it('规则 2：同公告号但主车型代号不同（H8E vs H9E）降级疑似归属；V8E vs 远程V8E 正常命中', () => {
+        expect(extractShortModelCode('H8E 宁德时代 50.23')).toBe('H8E');
+        expect(extractShortModelCode('H9E 宁德时代 50.23')).toBe('H9E');
+        expect(extractShortModelCode('远程V8E 宁德 66.67')).toBe('V8E');
+        expect(extractShortModelCode('大拿T2-SH5047XXYZFEVMZA')).toBe('T2');
+        expect(detectModelNameConflict('H8E 宁德时代', 'H9E 宁德时代')).toContain('H8E vs H9E');
+        expect(detectModelNameConflict('V8E 宁德时代', '远程V8E 宁德')).toBeNull();
+
+        const live = [
+            mkLive({
+                fileName: 'H9E.json',
+                productName: 'H9E 宁德时代新能源科技股份有限公司 50.23',
+                announceNos: ['HZK5030XXYBEV'],
+                capacityRaw: '50.23',
+                batteryBrandRaw: '宁德时代',
+            }, 'H9E'),
+        ];
+        const candH8E = buildAssetIdentity({
+            fileName: 'H8E',
+            productName: 'H8E 宁德时代新能源科技股份有限公司 50.23',
+            groupKey: 'H8E',
+            announceNos: ['HZK5030XXYBEV'],
+            capacityRaw: '50.23',
+            batteryBrandRaw: '宁德时代',
+        });
+        const res = matchCandidateAgainstLive(candH8E, live);
+        expect(res.kind).toBe('suspect_partial');
+        expect(res.reason).toContain('H8E vs H9E');
+    });
+
+    it('规则 3：文件名带【废弃】前缀的存量文件不参与活体查重索引', () => {
+        expect(isDeprecatedAssetFileName('【废弃】V7E客运版-25款.json')).toBe(true);
+        expect(isDeprecatedAssetFileName('V7E客运版-25款.json')).toBe(false);
+
+        const existingInfos: AssetFileInfo[] = [
+            mkInfo({
+                fileName: '【废弃】V7E客运版-25款.json',
+                productName: 'V7E客运版-25款',
+                announceNos: ['JHC6507BEVR2'],
+                capacityRaw: '50.23',
+                batteryBrandRaw: '宁德时代',
+            }),
+        ];
+        const [res] = classifyImportCandidatesV2(
+            [{
+                fileName: 'V7E客运版-25款',
+                productName: 'V7E客运版-25款 宁德时代',
+                groupKey: 'V7E',
+                params: [
+                    p('公告号', 'JHC6507BEVR2'),
+                    p('动力电池包电量（kWh）', '50.23'),
+                    p('动力电池包厂商', '宁德时代'),
+                ],
+            }],
+            existingInfos,
+            {},
+            () => 'V7E',
+        );
+        expect(res.verdict).toBe('new');
+        expect(res.matchedFiles).toEqual([]);
+    });
+
+    it('规则 4：纯全半角括号/分号/空白差异在字段合并中视为一致，不产生假冲突', () => {
+        expect(normalizeComparableParamValue('后置后驱（RR）')).toBe(normalizeComparableParamValue('后置后驱(RR)'));
+        const plan = buildFieldMergePlan(
+            [p('驱动型式', '后置后驱(RR)'), p('轴荷（kg）', '1760； 2735')],
+            [p('驱动型式', '后置后驱（RR）'), p('轴荷(kg)', '1760;2735')],
+        );
+        expect(plan.category).toBe('unchanged');
+        expect(plan.summary.sourceConflict).toBe(0);
     });
 });

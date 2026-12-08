@@ -29,6 +29,71 @@ import { getAssetBaseName, parseAssetName } from './assetNaming';
 
 const ANNOUNCE_NAME_KEYS = ['公告号', '产品号', '产品ID', '公告产品号', '产品编号'];
 const MODEL_YEAR_PARAM_NAMES = ['年款', '车型年款', '年款/版本'];
+export const ANNOUNCEMENT_BATCH_PARAM_NAMES = ['公告批次', '批次', '工信部批次'];
+
+const DEPRECATED_FILE_PREFIX_RE = /^[【[]\s*废弃\s*[】\]]/;
+
+/** 文件名本身带【废弃】/[废弃] 前缀的存量文件视同已废弃，不参与活体查重与合并 */
+export const isDeprecatedAssetFileName = (fileName: string): boolean =>
+    DEPRECATED_FILE_PREFIX_RE.test(fileName.trim());
+
+/** 公告批次归一：'第399批' / '399批' / '399' → '399'；无法识别返回 null */
+export const normalizeAnnouncementBatch = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    const m = s.match(/(?:第\s*)?(\d{2,4})(?:\s*批)?/);
+    if (!m) return null;
+    return m[1];
+};
+
+/** 从参数体提取公告批次（归一化为纯数字字符串如 '399'） */
+export const extractAnnouncementBatchFromParams = (params: VehicleParameter[]): string | null => {
+    for (const name of ANNOUNCEMENT_BATCH_PARAM_NAMES) {
+        const hit = params.find(p => p.name === name);
+        if (!hit) continue;
+        const norm = normalizeAnnouncementBatch(hit.value === null || hit.value === undefined ? null : String(hit.value));
+        if (norm) return norm;
+    }
+    return null;
+};
+
+/** 从车型名中提取主短车型代号（如 H8E / H9E / V8E / T2），用于防止同公告号跨车型误合 */
+export const extractShortModelCode = (text: string | null | undefined): string | null => {
+    if (!text) return null;
+    const stripped = text.replace(/^[【[][^】\]]*[】\]]/, '').trim();
+    if (!stripped) return null;
+    const segments = stripped.split(/[\s_\-—–]+/).filter(Boolean).slice(0, 2);
+    for (const seg of segments) {
+        const clean = seg.replace(/[（(][^（）()]*[）)]/g, '').trim();
+        if (!clean || /^\d+(?:\.\d+)?\s*kwh$/i.test(clean) || /^ZR\d+/i.test(clean)) continue;
+        const matches = clean.match(/[A-Za-z]+\d+[A-Za-z0-9]*|\d+[A-Za-z]+/g);
+        if (!matches) continue;
+        for (const m of matches) {
+            if (m.length >= 2 && m.length <= 8 && !/kwh$/i.test(m)) {
+                return m.toUpperCase();
+            }
+        }
+    }
+    return null;
+};
+
+/** 检测同公告号下两车名称是否存在明显车型代号或用途冲突（如 H8E vs H9E、客运 vs 货运） */
+export const detectModelNameConflict = (candName: string, liveName: string): string | null => {
+    const candCode = extractShortModelCode(candName);
+    const liveCode = extractShortModelCode(liveName);
+    if (candCode && liveCode && candCode !== liveCode) {
+        return `车型代号不同（${candCode} vs ${liveCode}）`;
+    }
+    const candPassenger = candName.includes('客运') && !candName.includes('货运');
+    const candCargo = candName.includes('货运') && !candName.includes('客运');
+    const livePassenger = liveName.includes('客运') && !liveName.includes('货运');
+    const liveCargo = liveName.includes('货运') && !liveName.includes('客运');
+    if ((candPassenger && liveCargo) || (candCargo && livePassenger)) {
+        return `用途版本不同（${candPassenger ? '客运' : '货运'} vs ${livePassenger ? '客运' : '货运'}）`;
+    }
+    return null;
+};
 
 /** 电量精确相等容差（kWh） */
 export const CAPACITY_EXACT_TOLERANCE = 0.05;
@@ -217,6 +282,7 @@ export const extractIdentityRawFromParams = (params: VehicleParameter[]) => {
         capacityRaw: capacityParam ? String(capacityParam.value ?? '').trim() || null : null,
         admissionLevelRaw: firstTextParam(params, ['产品等级标准']),
         modelYearRaw: firstTextParam(params, MODEL_YEAR_PARAM_NAMES),
+        announcementBatchRaw: firstTextParam(params, ANNOUNCEMENT_BATCH_PARAM_NAMES),
         admissionNos: Array.from(new Set(
             params
                 .filter(p => (p.name || '').includes('准入编号'))
@@ -265,6 +331,7 @@ export interface AssetIdentity {
     batteryBrandUnmapped: boolean;
     modelYear: string | null;
     admissionLevel: string | null;
+    announcementBatch: string | null;
     variant: string | null;
     /** 物理硬件基础键（不含可选槽位） */
     baseKey: string;
@@ -284,6 +351,7 @@ export interface BuildIdentityInput {
     batteryBrandRaw?: string | null;
     modelYearRaw?: string | null;
     admissionLevelRaw?: string | null;
+    announcementBatchRaw?: string | null;
     variant?: string | null;
     /** 资产级受控属性人工修正（如已存在） */
     facetOverride?: FacetValues['assetLevel'][string];
@@ -305,6 +373,7 @@ export const buildAssetIdentity = (
     const modelYear = extractModelYear(input.modelYearRaw, input.fileName, input.productName);
     const admissionLevel = normalizeAdmissionLevel(input.facetOverride?.admissionLevel ?? input.admissionLevelRaw);
     const variant = (input.variant ?? '').trim() || null;
+    const announcementBatch = normalizeAnnouncementBatch(input.announcementBatchRaw) ?? normalizeAnnouncementBatch(variant);
     const groupKey = normToken(input.groupKey || '未分组');
     const productNameNorm = input.productName.trim().replace(/\s+/g, ' ').toUpperCase();
 
@@ -343,6 +412,7 @@ export const buildAssetIdentity = (
         batteryBrandUnmapped,
         modelYear,
         admissionLevel,
+        announcementBatch,
         variant,
         baseKey,
         fullKey,
@@ -366,6 +436,7 @@ export const buildAssetIdentityFromInfo = (
         batteryBrandRaw: info.batteryBrandRaw,
         modelYearRaw: info.modelYearRaw,
         admissionLevelRaw: info.admissionLevelRaw,
+        announcementBatchRaw: info.announcementBatchRaw,
         variant: info.variant,
         facetOverride: facetValues?.assetLevel[info.fileName],
     }, vocab);
@@ -422,6 +493,11 @@ const compareHardwareBase = (
     // 人工显式区分版型不同直接视为不同车
     if (cand.variant && live.variant && normToken(cand.variant) !== normToken(live.variant)) {
         return { status: 'conflict', detail: `版型不同（${cand.variant} ≠ ${live.variant}）` };
+    }
+    // 已有显式批次版型（如 410批）的活体，不接受其他明确公告批次的数据误合
+    const liveVariantBatch = normalizeAnnouncementBatch(live.variant);
+    if (liveVariantBatch && cand.announcementBatch && cand.announcementBatch !== liveVariantBatch) {
+        return { status: 'conflict', detail: `公告批次版型不同（${cand.announcementBatch}批 ≠ ${live.variant}）` };
     }
 
     if (cand.hasAnnounce && live.hasAnnounce) {
@@ -496,6 +572,12 @@ const compareHardwareBase = (
     }
 
     if (capStatus === 'exact' && brandStatus === 'exact') {
+        if (cand.hasAnnounce && live.hasAnnounce && hasAnnounceOverlap(cand, live)) {
+            const modelConflict = detectModelNameConflict(cand.productNameNorm, live.productNameNorm);
+            if (modelConflict) {
+                return { status: 'missing', detail: `同公告号但${modelConflict}，请人工确认` };
+            }
+        }
         return { status: 'exact', detail: '' };
     }
     if (capStatus === 'near') {
@@ -530,13 +612,19 @@ export const matchCandidateAgainstLive = (
     }
 
     if (exactHardwareHits.length > 0) {
+        // 同公告批次活体优先：库内并存多批次版本时，先锁同批次再做双槽位判定
+        const sameBatchHits = cand.announcementBatch
+            ? exactHardwareHits.filter(e => e.identity.announcementBatch === cand.announcementBatch)
+            : [];
+        const effectiveHits = sameBatchHits.length > 0 ? sameBatchHits : exactHardwareHits;
+
         // 对命中同一物理硬件基础键的所有活体，评估双可选槽位（年款 + 准入等级）
         const exactSlotMatches: LiveAssetIndexEntry[] = [];
         const liveEmptyMatches: { entry: LiveAssetIndexEntry; promoted: { admissionLevel?: string; modelYear?: string } }[] = [];
         const candEmptyMatches: LiveAssetIndexEntry[] = [];
         const slotConflictDetails: string[] = [];
 
-        for (const entry of exactHardwareHits) {
+        for (const entry of effectiveHits) {
             const live = entry.identity;
             const levelCmp = compareSlot(cand.admissionLevel, live.admissionLevel);
             // 有公告号时年款是可选槽位；无公告号时年款已在硬件基础键中判过
@@ -696,11 +784,11 @@ export const classifyImportCandidatesV2 = (
     vocab: FacetVocab = DEFAULT_FACET_VOCAB,
     facetValues?: FacetValues,
 ): ImportClassifyResultV2[] => {
-    // 严格只用活体资产建查重索引（历史与废弃永不充当比对基准）
+    // 严格只用活体资产建查重索引（历史、废弃、及文件名带【废弃】前缀的存量文件永不充当比对基准）
     const liveEntries: LiveAssetIndexEntry[] = existingInfos
         .filter(info => {
             const st = metaMap[info.fileName]?.status;
-            return st !== 'deprecated' && st !== 'superseded';
+            return st !== 'deprecated' && st !== 'superseded' && !isDeprecatedAssetFileName(info.fileName);
         })
         .map(info => ({
             info,
@@ -743,6 +831,7 @@ export const classifyImportCandidatesV2 = (
             batteryBrandRaw: raw.batteryBrandRaw,
             modelYearRaw: raw.modelYearRaw,
             admissionLevelRaw: raw.admissionLevelRaw,
+            announcementBatchRaw: raw.announcementBatchRaw,
             variant: c.variant,
         }, vocab);
         const contentHash = computeParamsContentHash(c.params);
@@ -786,8 +875,10 @@ export const classifyImportCandidatesV2 = (
             productNameChanged: match.productNameChanged,
         };
 
-        // 批内互查：仅当同一批次内两条候选的完整两段式身份键完全一致时判批内重复
-        const batchKey = identity.fullKey;
+        // 批内互查：仅当同一批次内两条候选的完整两段式身份键（含公告批次）完全一致时判批内重复
+        const batchKey = identity.announcementBatch
+            ? `${identity.fullKey}|B:${identity.announcementBatch}`
+            : identity.fullKey;
         const firstIdx = seenBatchKeys.get(batchKey);
         if (firstIdx !== undefined) {
             finalResult = {

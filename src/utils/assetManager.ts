@@ -226,6 +226,8 @@ export interface AssetFileInfo {
     modelYearRaw?: string | null;
     /** 车型族群原文（参数「车型族群」，用于受控属性自动派生） */
     vehicleFamilyRaw?: string | null;
+    /** 公告批次原文（公告批次 / 批次 / 工信部批次，用于跨批次核心件换代识别） */
+    announcementBatchRaw?: string | null;
     /** 有效参数规范内容指纹（FNV-1a 64-bit hex，与 Rust scan_one 同算法） */
     contentHash?: string;
     /** 人工显式区分版型（可选） */
@@ -336,6 +338,7 @@ const scanAssetFiles = async (libraryPath: string): Promise<AssetFileInfo[]> => 
                     ));
                     const modelYearRaw = firstOf(['年款', '车型年款', '年款/版本']);
                     const vehicleFamilyRaw = firstOf(['车型族群']);
+                    const announcementBatchRaw = firstOf(['公告批次', '批次', '工信部批次']);
                     const contentHash = computeParamsContentHash(params);
 
                     return {
@@ -355,6 +358,7 @@ const scanAssetFiles = async (libraryPath: string): Promise<AssetFileInfo[]> => 
                         admissionNos,
                         modelYearRaw,
                         vehicleFamilyRaw,
+                        announcementBatchRaw,
                         contentHash,
                         variant: parsed.variant?.trim() || null,
                         revisionCount: Math.max(1, parsed.revisionCount ?? 1),

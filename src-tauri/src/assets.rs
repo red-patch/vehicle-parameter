@@ -70,6 +70,8 @@ pub struct AssetFileInfo {
     pub model_year_raw: Option<String>,
     /// 车型族群原文（参数「车型族群」，用于受控属性自动派生）
     pub vehicle_family_raw: Option<String>,
+    /// 公告批次原文（公告批次 / 批次 / 工信部批次，用于跨批次核心件换代防误合）
+    pub announcement_batch_raw: Option<String>,
     /// 有效参数规范内容指纹（FNV-1a 64-bit hex，忽略空值和首尾空白；与前端同算法）
     pub content_hash: String,
     /// 人工显式区分版型（可选）
@@ -195,6 +197,7 @@ fn scan_one(path: &Path, file_name: &str) -> Option<AssetFileInfo> {
     let mut admission_nos: Vec<String> = Vec::new();
     let mut model_year_raw: Option<String> = None;
     let mut vehicle_family_raw: Option<String> = None;
+    let mut announcement_batch_raw: Option<String> = None;
 
     let value_as_text = |v: &serde_json::Value| -> Option<String> {
         match v {
@@ -288,6 +291,10 @@ fn scan_one(path: &Path, file_name: &str) -> Option<AssetFileInfo> {
         if vehicle_family_raw.is_none() && name == "车型族群" {
             vehicle_family_raw = value_as_text(&p.value);
         }
+        // 公告批次（跨批次核心件换代识别）
+        if announcement_batch_raw.is_none() && (name == "公告批次" || name == "批次" || name == "工信部批次") {
+            announcement_batch_raw = value_as_text(&p.value);
+        }
     }
 
     let content_hash = compute_params_content_hash(&parsed.parameters);
@@ -312,6 +319,7 @@ fn scan_one(path: &Path, file_name: &str) -> Option<AssetFileInfo> {
         admission_nos,
         model_year_raw,
         vehicle_family_raw,
+        announcement_batch_raw,
         content_hash,
         variant: parsed.variant.filter(|s| !s.trim().is_empty()),
         revision_count: parsed.revision_count.unwrap_or(1).max(1),
@@ -850,6 +858,7 @@ mod tests {
                 product_name: "V8E 50.23".into(),
                 parameters: serde_json::json!([
                     { "name": "公告号", "value": "DNC5037XXYBEVGR5" },
+                    { "name": "公告批次", "value": "第399批" },
                     { "name": "年款", "value": "2025款" },
                     { "name": "动力电池包电量（kWh）", "value": "50.23" }
                 ]),
@@ -870,6 +879,7 @@ mod tests {
         let scanned1 = scan_asset_library_blocking(path_str.clone()).unwrap();
         assert_eq!(scanned1.len(), 1);
         assert_eq!(scanned1[0].model_year_raw.as_deref(), Some("2025款"));
+        assert_eq!(scanned1[0].announcement_batch_raw.as_deref(), Some("第399批"));
         assert_eq!(scanned1[0].revision_count, 1);
         assert_eq!(scanned1[0].last_source.as_deref(), Some("batch-import"));
         let hash1 = scanned1[0].content_hash.clone();
