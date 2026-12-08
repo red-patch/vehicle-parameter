@@ -1,5 +1,9 @@
 import type { VehicleParameter } from '../types';
-import { computeParamsContentHash } from './assetIdentity';
+import {
+    ANNOUNCEMENT_BATCH_PARAM_NAMES,
+    computeParamsContentHash,
+    extractAnnouncementBatchFromParams,
+} from './assetIdentity';
 
 // ============================================================
 // 资产治理 2.0：统一字段级增量合并引擎（纯函数，零 IO）
@@ -60,6 +64,19 @@ export interface BuildMergePlanOptions {
 }
 
 const normValue = (v: unknown): string => String(v ?? '').trim();
+
+/** 比对去噪：仅归一全半角常见标点与多余空白，消除「后置后驱(RR)」vs「后置后驱（RR）」等假冲突 */
+export const normalizeComparableParamValue = (raw: string): string =>
+    raw
+        .trim()
+        .replace(/（/g, '(')
+        .replace(/）/g, ')')
+        .replace(/；/g, ';')
+        .replace(/，/g, ',')
+        .replace(/：/g, ':')
+        .replace(/／/g, '/')
+        .replace(/\s+/g, ' ')
+        .replace(/\s*([();,:/])\s*/g, '$1');
 
 const normFieldKey = (name: string): string =>
     name.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
@@ -164,7 +181,7 @@ export const buildFieldMergePlan = (
             continue;
         }
 
-        if (oldVal === newVal) {
+        if (oldVal === newVal || normalizeComparableParamValue(oldVal) === normalizeComparableParamValue(newVal)) {
             summary.same += 1;
             items.push({
                 key,
@@ -376,4 +393,74 @@ export const mergeComplementaryFields = (
     }
 
     return { mergedParams: result, filledCount };
+};
+
+// ==================== 跨公告批次核心配置变更分析 ====================
+
+export const CROSS_BATCH_CONFLICT_THRESHOLD = 10;
+
+export const CORE_HARDWARE_FIELD_KEYWORDS = [
+    // 三电核心
+    '电机厂商', '电机型号', '电机生产企业', '驱动电机', '电机额定功率', '电机峰值功率',
+    '电控厂商', '电控型号', '电机控制器', '驱动型式', '驱动形式', '驱动方式', '电池单体',
+    // 底盘承载
+    '轮胎规格', '轮胎型号', '轮胎数量', '轴距', '整备质量', '总质量', '额定载质量', '轴荷', '制动', '悬架',
+    // 车身尺寸与货厢
+    '外形尺寸', '整车长', '整车宽', '整车高', '货厢', '货箱', '容积', '座位数', '准乘人数',
+    // 核心性能
+    '续航', '最高车速', '最大爬坡度',
+] as const;
+
+export const isCoreHardwareField = (fieldName: string): boolean => {
+    const clean = fieldName.replace(/\s+/g, '');
+    if (!clean || ANNOUNCEMENT_BATCH_PARAM_NAMES.includes(clean)) return false;
+    return CORE_HARDWARE_FIELD_KEYWORDS.some(kw => clean.includes(kw));
+};
+
+export interface BatchChangeImpact {
+    liveBatch: string | null;
+    incomingBatch: string | null;
+    batchChanged: boolean;
+    totalConflicts: number;
+    coreHardwareConflicts: string[];
+    recommendNewAsset: boolean;
+    suggestedVariant: string | null;
+}
+
+/**
+ * 评估跨公告批次导入的变更影响：
+ * - 同一车型跨批次（如 399 → 410）且命中关键零部件变更或实质冲突 ≥ 10 项时，
+ *   建议默认按「新批次独立款」入库（携带 `<批次>批` 版型标识），避免历史配置被静默覆盖；
+ * - 若跨批次但核心件完全一致且冲突 < 10 项，维持合并路径并提示批次演进。
+ */
+export const analyzeBatchChangeImpact = (
+    liveParams: VehicleParameter[],
+    incomingParams: VehicleParameter[],
+    plan: FieldMergePlan,
+): BatchChangeImpact => {
+    const liveBatch = extractAnnouncementBatchFromParams(liveParams);
+    const incomingBatch = extractAnnouncementBatchFromParams(incomingParams);
+    const batchChanged = Boolean(liveBatch && incomingBatch && liveBatch !== incomingBatch);
+
+    const conflictItems = plan.items.filter(
+        item => item.category === 'conflict' && !ANNOUNCEMENT_BATCH_PARAM_NAMES.includes(item.fieldName.trim()),
+    );
+    const totalConflicts = conflictItems.length;
+    const coreHardwareConflicts = conflictItems
+        .filter(item => isCoreHardwareField(item.fieldName))
+        .map(item => item.fieldName);
+
+    const recommendNewAsset = batchChanged
+        && (coreHardwareConflicts.length > 0 || totalConflicts >= CROSS_BATCH_CONFLICT_THRESHOLD);
+    const suggestedVariant = batchChanged && incomingBatch ? `${incomingBatch}批` : null;
+
+    return {
+        liveBatch,
+        incomingBatch,
+        batchChanged,
+        totalConflicts,
+        coreHardwareConflicts,
+        recommendNewAsset,
+        suggestedVariant,
+    };
 };

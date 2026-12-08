@@ -22,12 +22,15 @@ import { loadFacetValues, loadFacetVocab } from '../../utils/assetFacets';
 import { deriveVehicleGroupKey, resolveVehicleGroupKey } from '../../utils/assetGovernance';
 import {
     classifyImportCandidatesV2,
+    isDeprecatedAssetFileName,
     type MatchKind,
 } from '../../utils/assetIdentity';
 import {
+    analyzeBatchChangeImpact,
     applyConflictStrategyToPlan,
     applyFieldMergePlan,
     buildFieldMergePlan,
+    type BatchChangeImpact,
     type FieldMergePlan,
 } from '../../utils/assetMerge';
 import { commitAssetsBatch, revertImportBatch, type CommitAssetItem } from '../../utils/assetCommit';
@@ -76,6 +79,8 @@ interface PendingImportProduct {
   mergePlan?: FieldMergePlan | null;
   promotedSlots?: { admissionLevel?: string; modelYear?: string };
   productNameChanged?: boolean;
+  variant?: string | null;
+  batchChangeHint?: string;
 }
 
 interface FileManagerProps {
@@ -168,7 +173,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
         ]);
         const liveInfos = infos.filter(i => {
           const st = meta[i.fileName]?.status;
-          return st !== 'deprecated' && st !== 'superseded';
+          return st !== 'deprecated' && st !== 'superseded' && !isDeprecatedAssetFileName(i.fileName);
         });
         setLiveAssetsSnapshot(liveInfos);
         const candidates = Array.from(productGroups.entries()).map(([name, params]) => ({
@@ -319,6 +324,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
             baseName: finalName,
             productName: finalName,
             parameters: incomingParams.map(p => ({ ...p, productName: finalName, editedBy: 'import' })),
+            variant: prod.variant ?? undefined,
             source: 'batch-import',
             sourceFile: pendingPendingFileName,
           });
@@ -534,7 +540,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
         if (list) list.push(x);
         else paramsByProduct.set(key, [x]);
       }
-      const updates = new Map<number, { plan: FieldMergePlan }>();
+      const updates = new Map<number, { plan: FieldMergePlan; impact: BatchChangeImpact }>();
       const CHUNK = 8;
       for (let i = 0; i < targets.length; i += CHUNK) {
         if (cancelled) return;
@@ -545,19 +551,20 @@ const FileManager: React.FC<FileManagerProps> = () => {
             if (!base) return null;
             const incoming = paramsByProduct.get(p.name) ?? [];
             const plan = buildFieldMergePlan(base.data, incoming);
-            return { idx, plan };
+            const impact = analyzeBatchChangeImpact(base.data, incoming, plan);
+            return { idx, plan, impact };
           } catch {
             return null;
           }
         }));
-        batchResults.forEach(item => { if (item) updates.set(item.idx, { plan: item.plan }); });
+        batchResults.forEach(item => { if (item) updates.set(item.idx, { plan: item.plan, impact: item.impact }); });
       }
       if (cancelled || updates.size === 0) return;
       let autoSkipped = 0;
       setPendingProducts(prev => prev.map((p, idx) => {
         const hit = updates.get(idx);
         if (!hit) return p;
-        const { plan } = hit;
+        const { plan, impact } = hit;
         if (plan.category === 'unchanged') {
           autoSkipped += 1;
           return {
@@ -569,6 +576,34 @@ const FileManager: React.FC<FileManagerProps> = () => {
             reason: '字段内容无实质差异（仅空模板列或空白差异），已自动跳过',
           };
         }
+        // 跨公告批次且命中核心零部件变更（或总冲突 >= 10）：默认转为「新批次独立款」防误覆盖
+        if (impact.recommendNewAsset) {
+          const baseTargetName = (p.matchedFiles[0] || '').replace(/\.json$/i, '').trim();
+          const needBatchSuffix = Boolean(
+            impact.suggestedVariant
+            && !p.name.includes(impact.suggestedVariant)
+            && p.name.trim() === baseTargetName,
+          );
+          const coreSample = impact.coreHardwareConflicts.slice(0, 2).join('、');
+          const batchRange = `${impact.liveBatch}批 → ${impact.incomingBatch}批`;
+          const detailNote = coreSample
+            ? `含 ${coreSample} 等 ${impact.totalConflicts} 项冲突`
+            : `共 ${impact.totalConflicts} 项变更冲突`;
+          return {
+            ...p,
+            verdict: 'new',
+            decision: 'save',
+            checked: true,
+            variant: impact.suggestedVariant,
+            customName: needBatchSuffix ? `${p.name} (${impact.suggestedVariant})` : p.customName,
+            batchChangeHint: batchRange,
+            mergePlan: plan,
+            reason: `跨公告批次且核心配置变更（${batchRange}，${detailNote}），默认新批次独立入库`,
+          };
+        }
+        const batchPrefix = impact.batchChanged
+          ? `公告批次 ${impact.liveBatch} → ${impact.incomingBatch}（核心件一致）；`
+          : '';
         if (plan.category === 'conflict') {
           const { sourceConflict, manualConflict, fillEmpty, newField } = plan.summary;
           const desc = [
@@ -580,8 +615,9 @@ const FileManager: React.FC<FileManagerProps> = () => {
             ...p,
             verdict: 'conflict',
             decision: 'merge',
+            batchChangeHint: impact.batchChanged ? `${impact.liveBatch}→${impact.incomingBatch}` : undefined,
             mergePlan: plan,
-            reason: `${p.reason ? `${p.reason}；` : ''}${desc}`,
+            reason: `${batchPrefix}${p.reason ? `${p.reason}；` : ''}${desc}`,
           };
         }
         const inc = plan.summary.fillEmpty + plan.summary.newField;
@@ -590,7 +626,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
           verdict: 'safe_increment',
           decision: 'merge',
           mergePlan: plan,
-          reason: `${p.reason ? `${p.reason}；` : ''}纯安全增量（+${inc} 项）`,
+          reason: `${batchPrefix}${p.reason ? `${p.reason}；` : ''}纯安全增量（+${inc} 项）`,
         };
       }));
       if (autoSkipped > 0) {
@@ -789,6 +825,9 @@ const FileManager: React.FC<FileManagerProps> = () => {
                 ellipsis: true,
                 render: (_, prod) => (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%' }}>
+                    {prod.variant && (
+                      <Tag className="m-0 flex-shrink-0">{prod.variant}</Tag>
+                    )}
                     {prod.promotedSlots?.admissionLevel && (
                       <Tag className="m-0 flex-shrink-0">转正{prod.promotedSlots.admissionLevel}级</Tag>
                     )}
@@ -807,23 +846,32 @@ const FileManager: React.FC<FileManagerProps> = () => {
                 title: '处理',
                 key: 'decision',
                 width: 138,
-                render: (_, prod) => (
-                  <Select
-                    size="small"
-                    value={prod.decision}
-                    style={{ width: 126 }}
-                    onChange={(value: PreviewDecision) => {
-                      const next = [...pendingProducts];
-                      next[prod.__idx] = {
-                        ...next[prod.__idx],
-                        decision: value,
-                        checked: value !== 'skip',
-                      };
-                      setPendingProducts(next);
-                    }}
-                    options={DECISION_OPTIONS[prod.verdict]}
-                  />
-                ),
+                render: (_, prod) => {
+                  const decisionOptions = prod.verdict === 'new' && prod.matchedFiles.length > 0
+                    ? [
+                        { value: 'save' as const, label: '新批次独立入库' },
+                        { value: 'merge' as const, label: '改为合并原活体' },
+                        { value: 'skip' as const, label: '跳过' },
+                      ]
+                    : DECISION_OPTIONS[prod.verdict];
+                  return (
+                    <Select
+                      size="small"
+                      value={prod.decision}
+                      style={{ width: 126 }}
+                      onChange={(value: PreviewDecision) => {
+                        const next = [...pendingProducts];
+                        next[prod.__idx] = {
+                          ...next[prod.__idx],
+                          decision: value,
+                          checked: value !== 'skip',
+                        };
+                        setPendingProducts(next);
+                      }}
+                      options={decisionOptions}
+                    />
+                  );
+                },
               },
               {
                 title: '目标活体 / 新文件名',
