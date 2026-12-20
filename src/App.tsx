@@ -26,6 +26,12 @@ const AnnouncementQuery = React.lazy(() => import('./components/AnnouncementQuer
 const RegulationLibrary = React.lazy(() => import('./components/RegulationLibrary/RegulationLibrary'));
 const ConfigManagerView = React.lazy(() => import('./components/SmartFiller/ConfigManagerView'));
 const VehicleDesigner = React.lazy(() => import('./components/VehicleDesigner/VehicleDesigner'));
+const DynamicsSelection = React.lazy(() => import('./components/DynamicsSelection/DynamicsSelection'));
+const BatteryRangeLab = React.lazy(() => import('./components/BatteryRangeLab/BatteryRangeLab'));
+const TurningRadiusLab = React.lazy(() => import('./components/TurningRadiusLab/TurningRadiusLab'));
+const AdasScenarioLab = React.lazy(() => import('./components/AdasScenarioLab/AdasScenarioLab'));
+const BomCostLab = React.lazy(() => import('./components/BomCostLab/BomCostLab'));
+const StructureProcessLab = React.lazy(() => import('./components/StructureProcessLab/StructureProcessLab'));
 
 type WorkbenchTab = 'pool' | 'compare' | 'fill' | 'purify';
 const WORKBENCH_TABS: WorkbenchTab[] = ['pool', 'compare', 'fill', 'purify'];
@@ -48,6 +54,14 @@ const MemoRegulationLibrary = React.memo(() => <RegulationLibrary />);
 const MemoConfigManager = React.memo(() => <ConfigManagerView />);
 /** active 只在进出本页时变化：设计器的快捷键据此只在可见时绑定（见 useDesignerHotkeys） */
 const MemoVehicleDesigner = React.memo(({ active }: { active: boolean }) => <VehicleDesigner active={active} />);
+const MemoDynamicsSelection = React.memo(({ active }: { active: boolean }) => <DynamicsSelection active={active} />);
+const MemoBatteryRangeLab = React.memo(({ active }: { active: boolean }) => <BatteryRangeLab active={active} />);
+const MemoTurningRadiusLab = React.memo(({ active }: { active: boolean }) => <TurningRadiusLab active={active} />);
+const MemoAdasScenarioLab = React.memo(({ active }: { active: boolean }) => <AdasScenarioLab active={active} />);
+const MemoBomCostLab = React.memo(({ active }: { active: boolean }) => <BomCostLab active={active} />);
+const MemoStructureProcessLab = React.memo(({ active, onJumpToBom }: { active: boolean; onJumpToBom: () => void }) => (
+  <StructureProcessLab active={active} onJumpToBom={onJumpToBom} />
+));
 
 /**
  * 页面外边距已统一收口至 MainLayout `<main>` 的单层 `12px`（--shell-gutter），
@@ -56,12 +70,28 @@ const MemoVehicleDesigner = React.memo(({ active }: { active: boolean }) => <Veh
 const PAGE_PANE_CLASS = 'vp-fade-in h-full min-h-0 flex flex-col';
 
 const App: React.FC = () => {
-  const { baseFile, targetFile, setDiffResult, compareMode, pendingGlobalSearch } = useVehicleStore(useShallow(state => ({
+  const {
+    baseFile,
+    targetFile,
+    setDiffResult,
+    compareMode,
+    pendingGlobalSearch,
+    pendingDynamicsTransfer,
+    pendingDesignerTransfer,
+    pendingTurningTransfer,
+    pendingBatteryTransfer,
+    pendingProcessGuideTransfer,
+  } = useVehicleStore(useShallow(state => ({
     baseFile: state.baseFile,
     targetFile: state.targetFile,
     setDiffResult: state.setDiffResult,
     compareMode: state.compareMode,
     pendingGlobalSearch: state.pendingGlobalSearch,
+    pendingDynamicsTransfer: state.pendingDynamicsTransfer,
+    pendingDesignerTransfer: state.pendingDesignerTransfer,
+    pendingTurningTransfer: state.pendingTurningTransfer,
+    pendingBatteryTransfer: state.pendingBatteryTransfer,
+    pendingProcessGuideTransfer: state.pendingProcessGuideTransfer,
   })));
   const { isDarkMode } = useThemeStore();
   const fontSize = useSettingsStore(state => state.fontSize);
@@ -81,7 +111,7 @@ const App: React.FC = () => {
   }, []);
   const handleOpenWorkbench = React.useCallback(() => handleTabChange('pool'), [handleTabChange]);
 
-  // 同步暗黑模式到 DOM
+  // 同步暗黑模式到 DOM，并立即清理 index.html 防 FOUC 写入的内联 background-color 交还 CSS 变量
   React.useEffect(() => {
     const root = document.documentElement;
     if (isDarkMode) {
@@ -89,6 +119,7 @@ const App: React.FC = () => {
     } else {
       root.classList.remove('dark');
     }
+    root.style.removeProperty('background-color');
   }, [isDarkMode]);
 
   // 同步界面字号到 DOM：驱动 index.css 的 --fs-* 变量（medium 移除属性即回默认）
@@ -108,6 +139,37 @@ const App: React.FC = () => {
       handleTabChange(pendingGlobalSearch.tab);
     }
   }, [pendingGlobalSearch, handleTabChange]);
+
+  // 整车设计 <-> 动力制动选型跨页传输信号：触发目标模块首次懒挂载与切换
+  React.useEffect(() => {
+    if (pendingDynamicsTransfer) {
+      handleTabChange('dynamics');
+    }
+  }, [pendingDynamicsTransfer, handleTabChange]);
+
+  React.useEffect(() => {
+    if (pendingDesignerTransfer) {
+      handleTabChange('designer');
+    }
+  }, [pendingDesignerTransfer, handleTabChange]);
+
+  React.useEffect(() => {
+    if (pendingTurningTransfer) {
+      handleTabChange('turning');
+    }
+  }, [pendingTurningTransfer, handleTabChange]);
+
+  React.useEffect(() => {
+    if (pendingBatteryTransfer) {
+      handleTabChange('battery');
+    }
+  }, [pendingBatteryTransfer, handleTabChange]);
+
+  React.useEffect(() => {
+    if (pendingProcessGuideTransfer) {
+      handleTabChange('process');
+    }
+  }, [pendingProcessGuideTransfer, handleTabChange]);
 
   // Auto-run diff when both files are present or mode changes
   React.useEffect(() => {
@@ -193,6 +255,66 @@ const App: React.FC = () => {
               <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'designer' ? undefined : 'none' }}>
                 <MemoVehicleDesigner active={activeTab === 'designer'} />
               </div>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('dynamics') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'dynamics'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'dynamics' ? undefined : 'none' }}>
+                  <MemoDynamicsSelection active={activeTab === 'dynamics'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('battery') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'battery'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'battery' ? undefined : 'none' }}>
+                  <MemoBatteryRangeLab active={activeTab === 'battery'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('turning') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'turning'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'turning' ? undefined : 'none' }}>
+                  <MemoTurningRadiusLab active={activeTab === 'turning'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('adas-scenario') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'adas-scenario'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'adas-scenario' ? undefined : 'none' }}>
+                  <MemoAdasScenarioLab active={activeTab === 'adas-scenario'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('bom') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'bom'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'bom' ? undefined : 'none' }}>
+                  <MemoBomCostLab active={activeTab === 'bom'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('process') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'process'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'process' ? undefined : 'none' }}>
+                  <MemoStructureProcessLab active={activeTab === 'process'} onJumpToBom={() => handleTabChange('bom')} />
+                </div>
+              </ModuleActiveContext.Provider>
             </React.Suspense>
           )}
 

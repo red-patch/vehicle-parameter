@@ -259,7 +259,11 @@ const readIndexCss = async (): Promise<string> => {
     };
     // import.meta.url 在 vitest(jsdom) 下不是 file:// 协议，改用 cwd（vitest 根 = 仓库根）
     const cwd = (globalThis as unknown as { process: { cwd: () => string } }).process.cwd();
-    return readFileSync(`${cwd}/src/index.css`, 'utf8');
+    return (
+        readFileSync(`${cwd}/src/styles/tokens.generated.css`, 'utf8') +
+        '\n' +
+        readFileSync(`${cwd}/src/index.css`, 'utf8')
+    );
 };
 
 const ALL_TS_SOURCES = import.meta.glob(['../**/*.{ts,tsx}', '!../**/__tests__/**'], {

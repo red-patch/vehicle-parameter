@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { measureFetchJson, MobileApiError, pingPerf } from '../api';
+import { copyMobileText } from '../clipboard';
 import type { MobileAssetDetail, MobileAssetSummary } from '../types';
 import { IconChevronLeft, IconCopy, IconGauge, IconRefresh } from './Icons';
 
@@ -232,12 +233,8 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
             `4. ${report.concurrentCount} 车并发对比：总耗时 ${formatMs(report.concurrentWallMs)}（总原文 ${formatBytes(report.concurrentTotalRawBytes)}）`,
             `诊断建议：${report.summaryHint}`,
         ].join('\n');
-        try {
-            await navigator.clipboard.writeText(text);
-            onNotify('已复制全链路诊断报告');
-        } catch {
-            onNotify('复制失败，请检查浏览器剪贴板权限');
-        }
+        const ok = await copyMobileText(text);
+        onNotify(ok ? '已复制全链路诊断报告' : '复制失败，请检查浏览器剪贴板权限');
     };
 
     const maxPing = report ? Math.max(...report.pingsMs, 1) : 1;
@@ -317,12 +314,12 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
                         {/* 综合评级卡片 */}
                         <section className={`m-card m-perf-grade-${report.grade}`}>
                             <div className="m-header-row" style={{ marginBottom: 6 }}>
-                                <div style={{ fontSize: 16, fontWeight: 700 }}>
+                                <div style={{ fontSize: "var(--fs-section)", fontWeight: 700 }}>
                                     综合评级：{report.gradeLabel}
                                 </div>
                                 <span className="m-subtitle">测于 {report.testedAt}</span>
                             </div>
-                            <div style={{ fontSize: 13, lineHeight: 1.5 }}>{report.summaryHint}</div>
+                            <div style={{ fontSize: "var(--fs-body)", lineHeight: 1.5 }}>{report.summaryHint}</div>
                         </section>
 
                         {/* 1. RTT 延迟柱状图 */}

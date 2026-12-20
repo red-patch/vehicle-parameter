@@ -407,7 +407,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                 <button
                                     type="button"
                                     className="m-btn m-btn-sm"
-                                    style={{ height: 28, fontSize: 12 }}
+                                    style={{ height: 28, fontSize: "var(--fs-aux)" }}
                                     onClick={() => {
                                         setMfrFilter('');
                                         setBatteryFilter('');
@@ -426,7 +426,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                 {workspaceFiles.length >= 2 && (
                     <div className="m-workspace-bar" role="region" aria-label="桌面端当前工作集">
                         <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>
+                            <div style={{ fontSize: "var(--fs-body)", fontWeight: 600 }}>
                                 桌面工作集（{workspaceFiles.length} 台车）
                             </div>
                             <div className="m-subtitle">与电脑端已选车型同步，一键直达对比</div>
@@ -554,7 +554,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
 
             {compareList.length >= 2 && (
                 <div className="m-compare-dock" role="region" aria-label="快捷对比栏">
-                    <div style={{ fontSize: 13, fontWeight: 500 }}>
+                    <div style={{ fontSize: "var(--fs-body)", fontWeight: 500 }}>
                         已选 {compareList.length} 台车参与对比
                     </div>
                     <div className="m-actions-row">

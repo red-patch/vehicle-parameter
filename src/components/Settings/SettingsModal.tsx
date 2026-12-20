@@ -1,13 +1,14 @@
 import React from 'react';
-import { Modal } from 'antd';
+import { Modal, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import { version } from '../../../package.json';
-import { APP_NAME } from '../../constants/app';
+import { APP_NAME, APP_TAGLINE, formatAppVersion } from '../../constants/app';
 import { useSettingsStore } from '../../store/settingsStore';
 import { SETTINGS_SECTIONS } from './sections';
 import { useSettingsHotkey } from './useSettingsHotkey';
 import AppearanceSection from './sections/AppearanceSection';
 import PathsSection from './sections/PathsSection';
+import RegulationOcrSection from './sections/RegulationOcrSection';
 import MobileSection from './sections/MobileSection';
 import AgentSection from './sections/AgentSection';
 import ShortcutsSection from './sections/ShortcutsSection';
@@ -37,6 +38,7 @@ const SettingsModal: React.FC = () => {
         switch (activeSection) {
             case 'appearance': return <AppearanceSection />;
             case 'paths': return <PathsSection />;
+            case 'regulationOcr': return <RegulationOcrSection />;
             case 'mobile': return <MobileSection />;
             case 'agent': return <AgentSection />;
             case 'shortcuts': return <ShortcutsSection />;
@@ -96,11 +98,13 @@ const SettingsModal: React.FC = () => {
                     </div>
 
                     <div className="px-4 py-3 border-t border-default text-caption text-3 flex flex-col gap-0.5">
-                        <div className="truncate font-medium text-2" title={APP_NAME}>{APP_NAME}</div>
-                        <div className="flex items-center justify-between gap-2 tabular-nums">
-                            <span className="font-mono">v{version}</span>
-                            <span>© {new Date().getFullYear()} 计皓琛</span>
+                        <Tooltip placement="right" mouseEnterDelay={0.5} title={APP_TAGLINE}>
+                            <div className="truncate font-medium text-2">{APP_NAME}</div>
+                        </Tooltip>
+                        <div className="font-mono tabular-nums truncate" title={formatAppVersion(version)}>
+                            {formatAppVersion(version)}
                         </div>
+                        <div className="tabular-nums">© {new Date().getFullYear()} 计皓琛</div>
                     </div>
                 </aside>
 

@@ -1,4 +1,7 @@
 import { parseTireDetails } from './parseParams';
+import { calculateTurningGeometry } from '../../utils/turningGeometry';
+import { cloneSensorKit, PRESET_ZYT_CLIXPILOT } from './sensorKit/presets';
+import { validateSensorKitConfig } from './sensorKit/schema';
 import type {
   BodyType,
   CargoUnitId,
@@ -255,7 +258,10 @@ export const DEFAULT_BASE_PARAMS: VehicleParams = {
   breakoverAngle: 0,
 };
 
-export const INITIAL_PARAMS: VehicleParams = deriveParams(DEFAULT_BASE_PARAMS);
+export const INITIAL_PARAMS: VehicleParams = deriveParams({
+  ...DEFAULT_BASE_PARAMS,
+  sensorKit: cloneSensorKit(PRESET_ZYT_CLIXPILOT),
+});
 
 /** 将历史存档 / 残缺对象安全补全并重新派生 */
 export const normalizeParams = (partial?: Partial<VehicleParams> | null): VehicleParams => {
@@ -263,6 +269,17 @@ export const normalizeParams = (partial?: Partial<VehicleParams> | null): Vehicl
     ...DEFAULT_BASE_PARAMS,
     ...(partial ?? {}),
   };
+  if (partial && 'sensorKit' in partial && partial.sensorKit !== undefined) {
+    const check = validateSensorKitConfig(partial.sensorKit);
+    if (check.ok) {
+      merged.sensorKit = cloneSensorKit(check.data);
+    } else {
+      console.warn('[VehicleDesigner] sensorKit 校验失败，已降级为兼容模式:', check.error);
+      merged.sensorKit = undefined;
+    }
+  } else {
+    merged.sensorKit = undefined;
+  }
   const tireDetails = parseTireDetails(merged.tireSpec || '');
   if (tireDetails && (!partial?.wheelRadius || partial.wheelRadius <= 0)) {
     merged.wheelRadius = tireDetails.radius;
@@ -346,18 +363,41 @@ export const deriveAllMetrics = (raw: VehicleParams): DerivedMetrics => {
   const energyPer100Km = parseFloat(((totalPowerKw / Math.max(1, p.cruiseSpeedKmh)) * 100).toFixed(1));
   const autonomousEnergySharePct = Math.round(((p.autonomousPowerW / 1000) / Math.max(0.05, totalPowerKw)) * 100);
 
-  // 4. 机动性与动力性
-  const deltaRad = toRad(clamp(p.maxSteerAngleDeg, 10, 55));
+  // 4. 机动性与动力性（统一接入高精度运动学引擎 turningGeometry.ts，4WS 默认对称反相）
+  const steerDeg = clamp(p.maxSteerAngleDeg, 10, 55);
   const wbM = Math.max(0.8, p.wheelbase / 1000);
-  const wM = p.overallWidth / 1000;
-  const ohFM = p.chassisOverhangFront / 1000;
-  const effectiveWbM = p.isFourWheelSteer ? wbM / 2 : wbM;
-  const turningRadiusCenterM = parseFloat((effectiveWbM / Math.tan(deltaRad)).toFixed(2));
-  const turningRadiusOuterM = parseFloat(
-    Math.hypot(turningRadiusCenterM + wM / 2, effectiveWbM + ohFM).toFixed(2),
-  );
-  const turningRadiusInnerM = parseFloat(Math.max(0.25, turningRadiusCenterM - wM / 2).toFixed(2));
-  const uTurnCorridorM = parseFloat((turningRadiusOuterM - turningRadiusInnerM + 0.4).toFixed(2));
+  const trackM = Math.max(0.5, p.trackWidth / 1000);
+  const wM = Math.max(0.8, p.overallWidth / 1000);
+  const ohFM = Math.max(0, p.chassisOverhangFront / 1000);
+  const ohRM = Math.max(0, effectiveRearOverhang / 1000);
+  const turnGeo = calculateTurningGeometry({
+    name: 'designer',
+    presetId: 'unmanned_campus',
+    wheelbaseM: wbM,
+    frontTrackM: trackM,
+    rearTrackM: trackM,
+    frontOverhangM: ohFM,
+    rearOverhangM: ohRM,
+    bodyWidthM: wM,
+    tireWidthM: tireWidth / 1000,
+    sideProtrusionM: 0,
+    safetyMarginM: 0.15,
+    regVehicleClass: 'truck',
+    inputMode: 'pm_estimate',
+    steeringArch: p.isFourWheelSteer ? '4ws_opposite' : '2ws',
+    frontSteerDeg: steerDeg,
+    rearSteerDeg: p.isFourWheelSteer ? -steerDeg : 0,
+    frontInnerDeg: 0,
+    frontOuterDeg: 0,
+    rearInnerDeg: 0,
+    rearOuterDeg: 0,
+  });
+  const turningRadiusCenterM = parseFloat((turnGeo.centerRadiusM ?? 0).toFixed(2));
+  const turningRadiusWheelOuterM = parseFloat((turnGeo.wheelOuterRadiusM ?? 0).toFixed(2));
+  const turningRadiusBodyOuterM = parseFloat((turnGeo.regulationEnvelope?.outerRadiusM ?? 0).toFixed(2));
+  const turningRadiusOuterM = turningRadiusBodyOuterM;
+  const turningRadiusInnerM = parseFloat((turnGeo.regulationEnvelope?.innerRadiusM ?? 0).toFixed(2));
+  const uTurnCorridorM = parseFloat((turnGeo.regulationEnvelope?.corridorWidthM ?? 0).toFixed(2));
 
   const wheelRadiusM = Math.max(0.15, p.wheelRadius / 1000);
   const wheelForceN = (p.motorPeakTorqueNm * p.gearRatio * p.drivetrainEfficiency) / wheelRadiusM;
@@ -445,6 +485,8 @@ export const deriveAllMetrics = (raw: VehicleParams): DerivedMetrics => {
     autonomousEnergySharePct,
 
     turningRadiusCenterM,
+    turningRadiusWheelOuterM,
+    turningRadiusBodyOuterM,
     turningRadiusOuterM,
     turningRadiusInnerM,
     uTurnCorridorM,

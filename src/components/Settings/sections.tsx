@@ -1,4 +1,4 @@
-import { ApiOutlined, FolderOutlined, BarChartOutlined, MobileOutlined, BgColorsOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ApiOutlined, FileSearchOutlined, FolderOutlined, BarChartOutlined, MobileOutlined, BgColorsOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { SettingsSection } from '../../store/settingsStore';
 
 /**
@@ -25,6 +25,12 @@ export const SETTINGS_SECTIONS: SectionMeta[] = [
         label: '路径与位置',
         subtitle: '资产库与法规标准库的本地存放目录',
         icon: <FolderOutlined />,
+    },
+    {
+        key: 'regulationOcr',
+        label: '法规正文解析',
+        subtitle: '百度文档解析凭据、自动队列与本月免费额度',
+        icon: <FileSearchOutlined />,
     },
     {
         key: 'shortcuts',

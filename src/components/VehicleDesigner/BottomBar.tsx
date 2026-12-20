@@ -11,7 +11,7 @@ import {
 import type { SavedConfig } from './types';
 
 /** 与 Canvas/cadTheme.ts SLOT_COLORS 保持一致 */
-const SLOT_DOT_COLORS = ['#2F44D8', '#E5484D', '#0C9A68', '#E8930C'];
+const SLOT_DOT_COLORS = ['var(--brand)', 'var(--danger)', 'var(--success)', 'var(--warning)'];
 
 interface BottomBarProps {
   savedConfigs: SavedConfig[];

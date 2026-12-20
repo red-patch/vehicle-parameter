@@ -1,5 +1,19 @@
+import { execSync } from 'node:child_process'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+
+function resolveGitShortCommit(): string {
+  const envSha = (process.env.GITHUB_SHA || process.env.VPW_GIT_COMMIT || '').trim()
+  if (envSha) return envSha.slice(0, 7)
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim()
+      .slice(0, 7)
+  } catch {
+    return ''
+  }
+}
 
 /**
  * `npm run dev:mock`（`vite --mode mock`）：在 <head> 最前注入 Tauri 模拟层，
@@ -15,6 +29,9 @@ const tauriMock = (): Plugin => ({
 })
 
 export default defineConfig({
+  define: {
+    __APP_COMMIT__: JSON.stringify(resolveGitShortCommit()),
+  },
   plugins: [react(), tauriMock()],
   build: {
     chunkSizeWarningLimit: 1200,

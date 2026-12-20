@@ -73,7 +73,7 @@ export const PARAM_LABELS: Record<string, ParamLabelMeta> = {
   curbWeightKg: { label: '整备质量', unit: 'kg' },
   gvwKg: { label: '满载总重', unit: 'kg' },
   estimatedRangeKm: { label: '预估满载续航', unit: 'km' },
-  turningRadiusOuterM: { label: '最小外轮转弯半径', unit: 'm' },
+  turningRadiusOuterM: { label: '最小外廓转弯半径', unit: 'm' },
   maxGradePct: { label: '最大爬坡度', unit: '%' },
   frontBlindSpotM: { label: '车头近场盲区', unit: 'm' },
   packingTotal: { label: '标准载具装入数', unit: '件' },

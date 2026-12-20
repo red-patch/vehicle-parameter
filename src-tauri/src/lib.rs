@@ -5,6 +5,8 @@ mod excel;
 mod mobile;
 mod mobile_relay;
 mod pdf_sniff;
+mod regulation_fts;
+mod regulation_ocr;
 mod regulation_verify;
 mod regulations;
 
@@ -170,7 +172,20 @@ pub fn run() {
       regulations::inspect_external_regulation_files,
       regulations::archive_regulation_files,
       regulations::migrate_regulation_library,
-      regulation_verify::verify_gb_standard
+      regulation_verify::verify_gb_standard,
+      regulation_ocr::get_regulation_ocr_config,
+      regulation_ocr::save_regulation_ocr_config,
+      regulation_ocr::test_regulation_ocr_connection,
+      regulation_ocr::estimate_regulation_parse,
+      regulation_ocr::enqueue_regulation_parse,
+      regulation_ocr::pause_regulation_parse,
+      regulation_ocr::resume_regulation_parse,
+      regulation_ocr::get_regulation_parse_status,
+      regulation_fts::list_regulation_parse_states,
+      regulation_fts::sync_regulation_fts_index,
+      regulation_fts::cleanup_unreferenced_parsed_cache,
+      regulation_fts::search_regulation_fulltext,
+      regulation_fts::read_regulation_parsed_pages
     ])
     .setup(|app| {
       mobile::register_app_handle(app.handle().clone());

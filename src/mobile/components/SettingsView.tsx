@@ -167,7 +167,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                             <button
                                                 type="button"
                                                 className="m-asset-name"
-                                                style={{ fontSize: 13.5 }}
+                                                style={{ fontSize: "var(--fs-title)" }}
                                                 onClick={() => onOpenSnapshot(snap)}
                                             >
                                                 <div>{snap.productName}</div>

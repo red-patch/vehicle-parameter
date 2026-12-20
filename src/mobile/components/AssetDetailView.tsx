@@ -11,6 +11,7 @@ import {
     type ResolvedMobileAsset,
     type SnapshotDiffRow,
 } from '../assetHelpers';
+import { copyMobileText } from '../clipboard';
 import {
     formatParamValue,
     generateSingleVehicleCardHtml,
@@ -263,12 +264,8 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
 
     const copyValue = async (name: string, value: string) => {
         if (!value) return;
-        try {
-            await navigator.clipboard.writeText(value);
-            onNotify(`已复制「${name}」`);
-        } catch {
-            onNotify('复制失败，请长按文本复制');
-        }
+        const ok = await copyMobileText(value);
+        onNotify(ok ? `已复制「${name}」` : '复制失败，请长按文本复制');
     };
 
     const handleToggleSnapshotDiff = async (entry: MobileHistoryEntry) => {
@@ -337,7 +334,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                     </div>
                 </div>
 
-                <h1 className="m-title" style={{ whiteSpace: 'normal', fontSize: 15.5, lineHeight: 1.38 }}>
+                <h1 className="m-title" style={{ whiteSpace: 'normal', fontSize: "var(--fs-section)", lineHeight: 1.38 }}>
                     {displayName}
                 </h1>
                 {resolved?.isAliased && (
@@ -492,7 +489,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                                                     <span className="m-tag-mini m-tag-mini-brand">
                                                         {formatHistorySourceLabel(entry.source)}
                                                     </span>
-                                                    <span style={{ fontSize: 13, fontWeight: 600 }}>
+                                                    <span style={{ fontSize: "var(--fs-body)", fontWeight: 600 }}>
                                                         {entry.capturedAt.replace('T', ' ').slice(0, 16)}
                                                     </span>
                                                 </div>

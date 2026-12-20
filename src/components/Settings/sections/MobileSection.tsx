@@ -312,6 +312,8 @@ const MobileSection: React.FC = () => {
     const pairingExpired = Boolean(pairing && remainingSec <= 0);
     const devices = status?.devices ?? [];
     const accessInfo = resolveMobileAccessInfo(status);
+    const activeRelayUrl = (status?.relay.enabled ? status.relay.url : relayDraft)?.trim() ?? '';
+    const isHttpRelay = /^http:\/\//i.test(activeRelayUrl);
 
     return (
         <div className="space-y-5">
@@ -401,7 +403,7 @@ const MobileSection: React.FC = () => {
                 </Text>
                 <Space.Compact style={{ width: '100%' }}>
                     <Input
-                        placeholder="https://relay.example.com"
+                        placeholder="https://relay.example.com 或 http://IP:端口"
                         value={relayDraft}
                         disabled={status?.relay.enabled}
                         onChange={(e) => setRelayDraft(e.target.value)}
@@ -433,6 +435,12 @@ const MobileSection: React.FC = () => {
                     <Text type="secondary" className="block text-caption">
                         已启用注册密钥鉴权（断开换域名时自动沿用，无需重复粘贴）
                     </Text>
+                )}
+
+                {isHttpRelay && (
+                    <div className="text-caption text-warning-text">
+                        当前使用 HTTP 明文连接：配对码、设备令牌与车型参数未加密传输，且移动端离线缓存（PWA）不可用；仅建议个人自用或内网环境。
+                    </div>
                 )}
 
                 {status?.relay.enabled && status.relay.message && (

@@ -60,7 +60,7 @@ const METRICS: MetricSpec[] = [
   { group: '三电续航', metric: '百公里电耗', unit: 'kWh', lowerIsBetter: true, extract: (_, d) => ({ raw: d.energyPer100Km, numeric: d.energyPer100Km }) },
   { group: '三电续航', metric: '智驾功耗占比', unit: '%', lowerIsBetter: true, extract: (_, d) => ({ raw: d.autonomousEnergySharePct, numeric: d.autonomousEnergySharePct }) },
 
-  { group: '机动感知', metric: '最小转弯半径', unit: 'm', lowerIsBetter: true, extract: (_, d) => ({ raw: d.turningRadiusOuterM, numeric: d.turningRadiusOuterM }) },
+  { group: '机动感知', metric: '最小外廓转弯半径', unit: 'm', lowerIsBetter: true, extract: (_, d) => ({ raw: d.turningRadiusBodyOuterM, numeric: d.turningRadiusBodyOuterM }) },
   { group: '机动感知', metric: '最大爬坡度', unit: '%', higherIsBetter: true, extract: (_, d) => ({ raw: d.maxGradePct, numeric: d.maxGradePct }) },
   { group: '机动感知', metric: '抗侧翻 SSF', unit: '-', higherIsBetter: true, extract: (_, d) => ({ raw: d.staticStabilityFactor, numeric: d.staticStabilityFactor }) },
   { group: '机动感知', metric: '车头近场盲区', unit: 'm', lowerIsBetter: true, extract: (_, d) => ({ raw: d.frontBlindSpotM, numeric: d.frontBlindSpotM }) },

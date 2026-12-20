@@ -6,7 +6,9 @@ import {
     ASSET_LEVEL_FACET_DIMS,
     FACET_DIM_LABELS,
     buildFieldEditPlan,
+    collectExistingFieldValueCounts,
     isWritableTarget,
+    readFieldValue,
     type FieldEditRow,
     type FieldEditSourceRow,
     type FieldEditVerdict,
@@ -35,6 +37,14 @@ interface AssetBatchFieldEditorProps {
     vocab: FacetVocab;
     /** 取某参数字段的受控取值（词表），用于值输入建议 */
     getParamEnumValues: (fieldName: string) => string[];
+    /** 预选字段目标（如从参数对比行直达时锁定该字段） */
+    initialTarget?: FieldTarget | null;
+    /** 锁定字段选择器（只允许改值） */
+    lockTarget?: boolean;
+    /** 仅展示参数字段（隐藏受控属性选项组） */
+    paramOnly?: boolean;
+    /** 隐藏「仅最新版」范围筛选（对比场景已显式选车） */
+    hideLatestFilter?: boolean;
     onClose: () => void;
     /** 确认写入：仅 checkout 出的行（verdict 非 same/null） */
     onSave: (payload: { target: FieldTarget; value: string | number; rows: FieldEditRow[] }) => void | Promise<void>;
@@ -52,25 +62,58 @@ const VERDICT_META: Record<FieldEditVerdict, { label: string; color?: string; cl
 const isActionable = (r: FieldEditRow): boolean => r.verdict !== null && r.verdict !== 'same';
 
 const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
-    open, title, rows, paramFields, vocab, getParamEnumValues, onClose, onSave,
+    open,
+    title,
+    rows,
+    paramFields,
+    vocab,
+    getParamEnumValues,
+    initialTarget = null,
+    lockTarget = false,
+    paramOnly = false,
+    hideLatestFilter = false,
+    onClose,
+    onSave,
 }) => {
-    const [target, setTarget] = useState<FieldTarget | null>(null);
+    const [modal, modalContextHolder] = Modal.useModal();
+    const [target, setTarget] = useState<FieldTarget | null>(initialTarget);
     const [value, setValue] = useState<string | number | null>(null);
     const [checked, setChecked] = useState<Set<string>>(new Set());
     const [saving, setSaving] = useState(false);
     const [onlyLatest, setOnlyLatest] = useState(false);
     const [onlyEmpty, setOnlyEmpty] = useState(false);
+    const initialTargetRef = React.useRef<FieldTarget | null>(initialTarget);
+    initialTargetRef.current = initialTarget;
+    const initialTargetKey = initialTarget
+        ? (initialTarget.layer === 'facet'
+            ? `facet:${initialTarget.dim}`
+            : `param:${initialTarget.name}\u0000${initialTarget.group ?? ''}\u0000${initialTarget.matchGroup ? '1' : '0'}`)
+        : '';
 
-    const fieldOptions = useMemo(() => [
-        {
-            label: '受控属性',
-            options: ASSET_LEVEL_FACET_DIMS.map(dim => ({ value: `facet:${dim}`, label: FACET_DIM_LABELS[dim] })),
-        },
-        {
+    const fieldOptions = useMemo(() => {
+        const paramOpts = paramFields.map(f => ({
+            value: `param:${f.name}`,
+            label: f.group ? `${f.group}·${f.name}` : f.name,
+        }));
+        if (target?.layer === 'param' && !paramOpts.some(o => o.value === `param:${target.name}`)) {
+            paramOpts.unshift({
+                value: `param:${target.name}`,
+                label: target.group ? `${target.group}·${target.name}` : target.name,
+            });
+        }
+        const groups: Array<{ label: string; options: Array<{ value: string; label: string }> }> = [];
+        if (!paramOnly) {
+            groups.push({
+                label: '受控属性',
+                options: ASSET_LEVEL_FACET_DIMS.map(dim => ({ value: `facet:${dim}`, label: FACET_DIM_LABELS[dim] })),
+            });
+        }
+        groups.push({
             label: '参数',
-            options: paramFields.map(f => ({ value: `param:${f.name}`, label: f.group ? `${f.group}·${f.name}` : f.name })),
-        },
-    ], [paramFields]);
+            options: paramOpts,
+        });
+        return groups;
+    }, [paramFields, paramOnly, target]);
 
     // 范围收窄：仅最新版 / 仅此字段当前为空（在计划生成前先过滤候选行）
     const scopedRows = useMemo(() => {
@@ -78,9 +121,7 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
         return rows.filter(r => {
             if (onlyLatest && !r.isLatest) return false;
             if (onlyEmpty) {
-                const { value: cur } = target.layer === 'facet'
-                    ? { value: (r.facets?.[target.dim] as string | number | null | undefined) ?? null }
-                    : { value: r.params.find(p => p.name === (target as { name: string }).name)?.value ?? null };
+                const { value: cur } = readFieldValue(r, target);
                 if (cur !== null && String(cur).trim() !== '') return false;
             }
             return true;
@@ -94,6 +135,11 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
         [scopedRows, target, value],
     );
 
+    const existingValues = useMemo(
+        () => (target ? collectExistingFieldValueCounts(rows, target) : []),
+        [rows, target],
+    );
+
     // 勾选：行一旦变得「可动作」（补全/覆盖/新增行）就默认勾上；
     // 用户手动取消过的行不再自动复活（touchedRef 记录用户的取舍）。
     // 换字段/范围时先清 touchedRef，再按默认重勾（同一个 effect 内顺序执行，避免两个 effect 互相覆盖）。
@@ -101,6 +147,25 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
     const scopeKey = `${encodeTarget(target ?? { layer: 'param', name: '' })}\u0000${onlyLatest}\u0000${onlyEmpty}`;
     const planSig = `${scopeKey}\u0000${plan.map(r => `${r.fileName}:${r.verdict ?? ''}`).join(',')}`;
     const scopeRef = React.useRef(scopeKey);
+
+    React.useEffect(() => {
+        const seed = initialTargetRef.current;
+        if (open) {
+            if (seed) setTarget(seed);
+            setValue(null);
+            setOnlyLatest(false);
+            setOnlyEmpty(false);
+            touchedRef.current = new Set();
+            setChecked(new Set());
+        } else {
+            setTarget(seed ?? null);
+            setValue(null);
+            setOnlyLatest(false);
+            setOnlyEmpty(false);
+            touchedRef.current = new Set();
+            setChecked(new Set());
+        }
+    }, [open, initialTargetKey]);
 
     React.useEffect(() => {
         if (scopeRef.current !== scopeKey) {
@@ -144,7 +209,7 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
         if (!canSave || !target || value === null || saving) return;
         const overwriteCount = actionableChecked.filter(r => r.verdict === 'overwrite').length;
         if (overwriteCount > 0) {
-            Modal.confirm({
+            modal.confirm({
                 title: `确认覆盖 ${overwriteCount} 份资产的已有值？`,
                 content: `本次将更新共 ${actionableChecked.length} 份资产，其中 ${overwriteCount} 份的原有值会被新值替换。`,
                 okText: '确认写入',
@@ -210,6 +275,7 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
     const allChecked = actionablePlan.length > 0 && actionablePlan.every(r => checked.has(r.fileName));
 
     return (
+        <>
         <Drawer
             open={open}
             title={title || '批量字段维护'}
@@ -232,6 +298,7 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
                         size="small" style={{ width: 280 }} placeholder="选择受控属性或参数字段"
                         value={target ? encodeTarget(target) : undefined}
                         showSearch optionFilterProp="label"
+                        disabled={lockTarget}
                         onChange={v => {
                             const next = v.startsWith('facet:')
                                 ? ({ layer: 'facet', dim: v.slice(6) } as FieldTarget)
@@ -245,6 +312,39 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
                     <span className="text-[12px] text-2 w-10 shrink-0">新值</span>
                     {renderValueInput()}
                 </div>
+                {target?.layer === 'facet' && (
+                    <div className="text-caption text-3 pl-12">
+                        提示：受控属性仅影响「车型资产」筛选与分组，不改动资产文件内的参数行。
+                    </div>
+                )}
+                {target && existingValues.length > 0 && (
+                    <div className="flex items-start gap-2">
+                        <span className="text-[12px] text-3 w-10 shrink-0 leading-6">已有值</span>
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                            {existingValues.slice(0, 8).map(item => {
+                                const active = value !== null && String(value).trim() === item.value;
+                                return (
+                                    <Button
+                                        key={item.value}
+                                        size="small"
+                                        className={`!max-w-[260px] truncate tabular-nums ${active ? 'border-brand text-brand' : ''}`}
+                                        title={`填入「${item.value}」（当前 ${item.count} 份资产使用此值）`}
+                                        onClick={() => {
+                                            if (target.layer === 'facet' && target.dim === 'capacityKwh') {
+                                                const parsed = Number(item.value);
+                                                applyBatchValue(Number.isFinite(parsed) ? parsed : item.value);
+                                            } else {
+                                                applyBatchValue(item.value);
+                                            }
+                                        }}
+                                    >
+                                        {item.value} ({item.count})
+                                    </Button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
                 <div className="flex items-center gap-3 flex-wrap text-[12px] text-2">
                     <Checkbox checked={allChecked} disabled={actionablePlan.length === 0}
                         onChange={e => {
@@ -255,7 +355,9 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
                     </Checkbox>
                     <span className="w-px h-4 bg-[color:var(--border-default)]" />
                     <span className="text-3">范围</span>
-                    <Checkbox checked={onlyLatest} onChange={e => setOnlyLatest(e.target.checked)}>仅最新版</Checkbox>
+                    {!hideLatestFilter && (
+                        <Checkbox checked={onlyLatest} onChange={e => setOnlyLatest(e.target.checked)}>仅最新版</Checkbox>
+                    )}
                     <Checkbox checked={onlyEmpty} onChange={e => setOnlyEmpty(e.target.checked)}>仅此字段为空</Checkbox>
                     <Button size="small" type="link" className="!px-1" onClick={() => setPreset('all')}>重置勾选</Button>
                 </div>
@@ -326,6 +428,8 @@ const AssetBatchFieldEditor: React.FC<AssetBatchFieldEditorProps> = ({
                 scroll={{ y: 460 }}
             />
         </Drawer>
+        {modalContextHolder}
+        </>
     );
 };
 

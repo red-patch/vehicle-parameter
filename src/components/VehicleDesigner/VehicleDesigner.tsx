@@ -17,6 +17,8 @@ import BottomBar from './BottomBar';
 import { FrontView, SideView, TopView } from './Canvas';
 import { buildAssetParametersFromDesign } from './engine/assetBridge';
 import { exportDesignHtmlReport, exportDesignMarkdownReport } from './engine/designReport';
+import { evaluateHealth } from './engine/healthChecks';
+import { mapDesignerToDynamics, resolveDesignerTransferPatch } from '../DynamicsSelection/engine/designerBridge';
 import { BODY_TYPE_META } from './engine/presets';
 import CompareDrawer from './modals/CompareDrawer';
 import ImportAssetModal from './modals/ImportAssetModal';
@@ -24,6 +26,7 @@ import ImportText from './modals/ImportText';
 import SaveConfigModal from './modals/SaveConfigModal';
 import ParameterPanel from './ParameterPanel';
 import ResultPanel from './ResultPanel';
+import { useSensorBlindSpot } from './sensorKit/useSensorBlindSpot';
 import TopBar from './TopBar';
 import type { CanvasOverlays, DesignerView, SavedConfig, VehicleParams } from './types';
 import { useDesignerHotkeys } from './useDesignerHotkeys';
@@ -54,21 +57,24 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
     params,
     setParams,
     derived,
-    healthIssues,
     recentDeltas,
     highlightedKeys,
     activeDomain,
     setActiveDomain,
     focusedParamKey,
     locateParam,
+    isDragging,
     previewChange,
     commitSlider,
     commitChange,
+    previewSensorKit,
+    commitSensorKit,
     handleTireChange,
     applyPreset,
     solveTargetVolume,
     applyQuickFix,
     applyAssetPatch,
+    applyDynamicsTransferPatch,
     parseAndApplyConfig,
     validateImportLines,
     copyToClipboard,
@@ -97,11 +103,27 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
     getSlotIndex,
   } = useSavedConfigs(params);
 
-  const { assetLibraryPath, bumpAssetVersion, addActiveAsset } = useVehicleStore(
+  const {
+    assetLibraryPath,
+    bumpAssetVersion,
+    addActiveAsset,
+    pendingDesignerTransfer,
+    setPendingDesignerTransfer,
+    setPendingDynamicsTransfer,
+    setLatestDesignerSnapshot,
+    setPendingTurningTransfer,
+    setLatestTurningSnapshot,
+  } = useVehicleStore(
     useShallow(s => ({
       assetLibraryPath: s.assetLibraryPath,
       bumpAssetVersion: s.bumpAssetVersion,
       addActiveAsset: s.addActiveAsset,
+      pendingDesignerTransfer: s.pendingDesignerTransfer,
+      setPendingDesignerTransfer: s.setPendingDesignerTransfer,
+      setPendingDynamicsTransfer: s.setPendingDynamicsTransfer,
+      setLatestDesignerSnapshot: s.setLatestDesignerSnapshot,
+      setPendingTurningTransfer: s.setPendingTurningTransfer,
+      setLatestTurningSnapshot: s.setLatestTurningSnapshot,
     })),
   );
 
@@ -122,6 +144,47 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
   const [importText, setImportText] = useState('');
   const [parseErrors, setParseErrors] = useState<Set<number>>(new Set());
 
+  // 双层解耦多传感器盲区仿真引擎
+  const {
+    activeKit,
+    hudState,
+    updateHud,
+    focusedCompareId,
+    setFocusedCompareId,
+    canonicalSummary,
+    canonicalFrontBlindSpotM,
+    hudGrid,
+    hudSummary,
+    sideSliceGrid,
+    compareGrids,
+  } = useSensorBlindSpot({
+    params,
+    selectedSlots,
+    isDragging,
+    needSideSlice: activeView === 'side' && overlays.perception,
+  });
+
+  const effectiveDerived = useMemo(
+    () => ({
+      ...derived,
+      frontBlindSpotM: canonicalFrontBlindSpotM,
+    }),
+    [derived, canonicalFrontBlindSpotM],
+  );
+
+  const effectiveHealthIssues = useMemo(
+    () => evaluateHealth(params, effectiveDerived, canonicalSummary.occlusionDiagnostics),
+    [params, effectiveDerived, canonicalSummary.occlusionDiagnostics],
+  );
+
+  const handleSelectSensorFromView = useCallback(
+    (sensorId: string | null) => {
+      updateHud({ selectedSensorId: sensorId });
+      if (sensorId) setActiveDomain('perception');
+    },
+    [updateHud, setActiveDomain],
+  );
+
   // 3D 场景 100ms 节流
   const [params3D, setParams3D] = useState<VehicleParams>(params);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -131,6 +194,61 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, [params]);
+
+  useEffect(() => {
+    setLatestDesignerSnapshot(
+      mapDesignerToDynamics(params, effectiveDerived, `整车设计·${BODY_TYPE_META[params.bodyType].label}`),
+    );
+    setLatestTurningSnapshot({
+      name: `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
+      wheelbaseM: parseFloat((params.wheelbase / 1000).toFixed(3)),
+      trackWidthM: parseFloat((params.trackWidth / 1000).toFixed(3)),
+      frontOverhangM: parseFloat((params.chassisOverhangFront / 1000).toFixed(3)),
+      rearOverhangM: parseFloat((effectiveDerived.effectiveRearOverhang / 1000).toFixed(3)),
+      bodyWidthM: parseFloat((params.overallWidth / 1000).toFixed(3)),
+      tireWidthM: parseFloat((effectiveDerived.tireWidth / 1000).toFixed(3)),
+      maxSteerAngleDeg: params.maxSteerAngleDeg,
+      isFourWheelSteer: params.isFourWheelSteer,
+    });
+  }, [params, effectiveDerived, setLatestDesignerSnapshot, setLatestTurningSnapshot]);
+
+  useEffect(() => {
+    if (!pendingDesignerTransfer) return;
+    const isPatchMode = pendingDesignerTransfer.mode === 'patch';
+    const resolved = resolveDesignerTransferPatch(params, effectiveDerived, pendingDesignerTransfer);
+    applyDynamicsTransferPatch(resolved.finalPatch, pendingDesignerTransfer.sourceLabel);
+    const sourceName = pendingDesignerTransfer.sourceLabel || (isPatchMode ? '转弯半径研究' : '动力制动选型');
+    message.success(
+      `已从${sourceName}${isPatchMode ? '局部回写' : '同步'} ${resolved.appliedFieldLabels.length} 项参数${resolved.tireSpecCleared ? '（已清除不匹配的轮胎规格文本）' : ''}`,
+    );
+    if (pendingDesignerTransfer.ignoredNotes && pendingDesignerTransfer.ignoredNotes.length > 0) {
+      message.info(`未同步的扩展字段已保留原值：${pendingDesignerTransfer.ignoredNotes.join('、')}`, 5);
+    }
+    if (resolved.curbWeightWarning) {
+      message.warning(resolved.curbWeightWarning, 5);
+    }
+    setPendingDesignerTransfer(null);
+  }, [pendingDesignerTransfer, params, effectiveDerived, applyDynamicsTransferPatch, setPendingDesignerTransfer]);
+
+  const handleSendToDynamics = useCallback(() => {
+    setPendingDynamicsTransfer(
+      mapDesignerToDynamics(params, effectiveDerived, `整车设计·${BODY_TYPE_META[params.bodyType].label}`),
+    );
+  }, [params, effectiveDerived, setPendingDynamicsTransfer]);
+
+  const handleSendToTurning = useCallback(() => {
+    setPendingTurningTransfer({
+      name: `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
+      wheelbaseM: parseFloat((params.wheelbase / 1000).toFixed(3)),
+      trackWidthM: parseFloat((params.trackWidth / 1000).toFixed(3)),
+      frontOverhangM: parseFloat((params.chassisOverhangFront / 1000).toFixed(3)),
+      rearOverhangM: parseFloat((derived.effectiveRearOverhang / 1000).toFixed(3)),
+      bodyWidthM: parseFloat((params.overallWidth / 1000).toFixed(3)),
+      tireWidthM: parseFloat((derived.tireWidth / 1000).toFixed(3)),
+      maxSteerAngleDeg: params.maxSteerAngleDeg,
+      isFourWheelSteer: params.isFourWheelSteer,
+    });
+  }, [params, derived, setPendingTurningTransfer]);
 
   const groundY = Math.min(viewDimensions.height * 0.78, viewDimensions.height - 112);
 
@@ -180,8 +298,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
     const svgMarkup = activeView !== '3d' && svgEl ? svgEl.outerHTML : undefined;
     exportDesignHtmlReport(
       params,
-      derived,
-      healthIssues,
+      effectiveDerived,
+      effectiveHealthIssues,
       BODY_TYPE_META[params.bodyType].label,
       svgMarkup,
     );
@@ -190,8 +308,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
   const handleExportMarkdown = () => {
     exportDesignMarkdownReport(
       params,
-      derived,
-      healthIssues,
+      effectiveDerived,
+      effectiveHealthIssues,
       BODY_TYPE_META[params.bodyType].label,
     );
   };
@@ -206,16 +324,16 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
 
   const assetDraftName = `L4概念_${BODY_TYPE_META[params.bodyType].label}`;
   const assetDraftParams = useMemo(
-    () => buildAssetParametersFromDesign(params, derived, assetDraftName),
-    [assetDraftName, derived, params],
+    () => buildAssetParametersFromDesign(params, effectiveDerived, assetDraftName),
+    [assetDraftName, effectiveDerived, params],
   );
 
-  const overlayChips: Array<{ key: keyof CanvasOverlays; label: string; icon: React.ReactNode }> = [
-    { key: 'dimensions', label: '尺寸标注', icon: <ColumnWidthOutlined /> },
-    { key: 'perception', label: '感知盲区', icon: <AimOutlined /> },
-    { key: 'turning', label: '转弯轨迹', icon: <CarOutlined /> },
-    { key: 'packing', label: '装载排布', icon: <AppstoreOutlined /> },
-    { key: 'battery', label: '电池剖视', icon: <ThunderboltOutlined /> },
+  const overlayChips: Array<{ key: keyof CanvasOverlays; label: string; tip: string; icon: React.ReactNode }> = [
+    { key: 'dimensions', label: '尺寸标注', tip: '在画布中显示整车长宽高、轴距与离地间隙标注', icon: <ColumnWidthOutlined /> },
+    { key: 'perception', label: '感知盲区', tip: '显示激光雷达与传感器的近场感知盲区', icon: <AimOutlined /> },
+    { key: 'turning', label: '转弯轨迹', tip: '叠加显示当前转向角下的最小转弯圆弧', icon: <CarOutlined /> },
+    { key: 'packing', label: '装载排布', tip: '显示货箱内标准托盘或包裹的排布示意', icon: <AppstoreOutlined /> },
+    { key: 'battery', label: '电池剖视', tip: '透视底盘电池包布置位置与离地间隙', icon: <ThunderboltOutlined /> },
   ];
 
   return (
@@ -238,6 +356,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
         onExportHtmlReport={handleExportHtml}
         onExportMarkdownReport={handleExportMarkdown}
         onSaveAsAsset={handleTriggerSaveAsset}
+        onSendToDynamics={handleSendToDynamics}
+        onSendToTurning={handleSendToTurning}
         onUndo={undo}
         onRedo={redo}
         canUndo={canUndo}
@@ -247,18 +367,22 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <ParameterPanel
           params={params}
-          derived={derived}
+          derived={effectiveDerived}
           activeDomain={activeDomain}
           onDomainChange={setActiveDomain}
           focusedParamKey={focusedParamKey}
           recentDeltas={recentDeltas}
           highlightedKeys={highlightedKeys}
-          healthIssues={healthIssues}
+          healthIssues={effectiveHealthIssues}
           onPreview={previewChange}
           onCommitSlider={commitSlider}
           onCommitChange={commitChange}
           onTireChange={handleTireChange}
           onSolveTargetVolume={solveTargetVolume}
+          selectedSensorId={hudState.selectedSensorId}
+          onSelectSensor={id => updateHud({ selectedSensorId: id })}
+          onPreviewSensorKit={previewSensorKit}
+          onCommitSensorKit={commitSensorKit}
         />
 
         {/* 中栏工程画布 */}
@@ -280,7 +404,7 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
               {overlayChips.map(chip => {
                 const activeFlag = overlays[chip.key];
                 return (
-                  <Tooltip key={chip.key} title={`切换画布${chip.label}叠层`}>
+                  <Tooltip key={chip.key} mouseEnterDelay={0.5} title={chip.tip}>
                     <Button
                       size="small"
                       type={activeFlag ? 'primary' : 'text'}
@@ -298,28 +422,37 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
             <div style={{ display: activeView === 'side' ? 'block' : 'none', width: '100%', height: '100%' }}>
               <SideView
                 params={params}
-                derived={derived}
+                derived={effectiveDerived}
                 overlays={overlays}
                 viewDimensions={viewDimensions}
                 groundY={groundY}
                 selectedSlots={selectedSlots}
+                sideSliceGrid={sideSliceGrid}
+                activeKit={activeKit}
+                evalHeightM={hudState.evalHeightM}
+                selectedSensorId={hudState.selectedSensorId}
+                onSelectSensor={handleSelectSensorFromView}
               />
             </div>
 
             <div style={{ display: activeView === 'top' ? 'block' : 'none', width: '100%', height: '100%' }}>
               <TopView
                 params={params}
-                derived={derived}
+                derived={effectiveDerived}
                 overlays={overlays}
                 viewDimensions={viewDimensions}
                 selectedSlots={selectedSlots}
+                blindSpotGrid={hudGrid}
+                activeKit={activeKit}
+                selectedSensorId={hudState.selectedSensorId}
+                onSelectSensor={handleSelectSensorFromView}
               />
             </div>
 
             <div style={{ display: activeView === 'front' ? 'block' : 'none', width: '100%', height: '100%' }}>
               <FrontView
                 params={params}
-                derived={derived}
+                derived={effectiveDerived}
                 overlays={overlays}
                 viewDimensions={viewDimensions}
                 groundY={groundY}
@@ -336,7 +469,16 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
                     </div>
                   }
                 >
-                  <Vehicle3D params={params3D} overlays={overlays} selectedSlots={selectedSlots} />
+                  <Vehicle3D
+                    params={params3D}
+                    overlays={overlays}
+                    selectedSlots={selectedSlots}
+                    hudState={hudState}
+                    onUpdateHud={updateHud}
+                    compareGrids={compareGrids}
+                    focusedCompareId={focusedCompareId}
+                    onChangeFocusedCompareId={setFocusedCompareId}
+                  />
                 </Suspense>
               )}
             </div>
@@ -345,12 +487,16 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
 
         <ResultPanel
           params={params}
-          derived={derived}
-          healthIssues={healthIssues}
+          derived={effectiveDerived}
+          healthIssues={effectiveHealthIssues}
           recentDeltas={recentDeltas}
           highlightedKeys={highlightedKeys}
           onLocateParam={locateParam}
           onApplyQuickFix={applyQuickFix}
+          hudSummary={hudSummary}
+          canonicalSummary={canonicalSummary}
+          evalHeightM={hudState.evalHeightM}
+          onSelectSensor={handleSelectSensorFromView}
         />
       </div>
 

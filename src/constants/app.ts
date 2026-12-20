@@ -12,3 +12,18 @@
  * 改名时须一并更新。完整落点清单见 AGENTS.md「产品名落点」。
  */
 export const APP_NAME = '整车产品工作台 VPW';
+
+/** 产品精简定位（用于关于区悬浮说明与文档单一事实源） */
+export const APP_TAGLINE = '本地优先的整车产品工作台——覆盖车型参数治理、公告法规管理与正向设计仿真。';
+
+declare const __APP_COMMIT__: string | undefined;
+
+/** 构建时由 Vite define 注入的 7 位短 commit 号；未注入环境（如单测）为空串 */
+export const APP_COMMIT: string =
+    typeof __APP_COMMIT__ === 'string' ? __APP_COMMIT__.trim() : '';
+
+/** 统一格式化展示版本号：带 commit 时为 `v4.16.0 (329a5ba)`，否则 `v4.16.0` */
+export function formatAppVersion(version: string, commit: string = APP_COMMIT): string {
+    const cleanCommit = commit.trim();
+    return cleanCommit ? `v${version} (${cleanCommit})` : `v${version}`;
+}

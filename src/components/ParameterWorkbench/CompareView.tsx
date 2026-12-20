@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { Button, Checkbox, Drawer, Empty, Segmented, message, Select, Spin, Tooltip } from 'antd';
-import { ProfileOutlined } from '@ant-design/icons';
+import { EditOutlined, ProfileOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import SelectVehiclesHint from '../common/SelectVehiclesHint';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -33,6 +33,7 @@ import { summarizeCompareFiles, type CompareFileSummary as FileSummaryItem } fro
 import { useAssetActions } from './useAssetActions';
 import { loadAssetMeta, type AssetMetaMap } from '../../utils/assetManager';
 import { formatErrorMessage } from '../../utils/errorMessage';
+import { useCompareBatchFieldEdit } from './useCompareBatchFieldEdit';
 
 interface CompareViewProps {
     onGoRepair?: () => void;
@@ -41,7 +42,7 @@ interface CompareViewProps {
 }
 
 const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
-    const { uploadedFiles, assetFiles, activeAssets, selectedProductNames, localSelection, setLocalSelection, setPurifyProduct, setRepairContext, fieldGroupsVersion, assetLibraryPath, assetVersion } = useVehicleStore(useShallow(state => ({
+    const { uploadedFiles, assetFiles, activeAssets, selectedProductNames, localSelection, setLocalSelection, setPurifyProduct, setRepairContext, fieldGroupsVersion, assetLibraryPath, assetVersion, bumpAssetVersion } = useVehicleStore(useShallow(state => ({
         uploadedFiles: state.uploadedFiles,
         assetFiles: state.assetFiles,
         activeAssets: state.activeAssets,
@@ -53,6 +54,7 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         fieldGroupsVersion: state.fieldGroupsVersion,
         assetLibraryPath: state.assetLibraryPath,
         assetVersion: state.assetVersion,
+        bumpAssetVersion: state.bumpAssetVersion,
     })));
     // 过滤状态
     const [diffFilter, setDiffFilter] = useState<'all' | 'diff' | 'same' | 'required'>('all');
@@ -252,6 +254,21 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         onGoRepair?.();
     }, [assetSourceByProduct, setRepairContext, setPurifyProduct, onGoRepair]);
 
+    const {
+        canBatchEdit,
+        assetTargetCount,
+        openRowBatchEdit,
+        batchFieldEditorDrawer,
+    } = useCompareBatchFieldEdit({
+        assetLibraryPath,
+        localSelection,
+        assetFiles,
+        assetSourceByProduct,
+        comparisonData,
+        mergeByFieldName,
+        bumpAssetVersion,
+    });
+
     // 混合视图（全部/必填）下才区分差异行与一致行；纯差异视图全行都是差异，保持干净白底免去满屏橙噪
     const isMixedDiffView = diffFilter === 'all' || diffFilter === 'required';
 
@@ -291,8 +308,25 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                 width: nameColWidth,
                 fixed: 'left',
                 ellipsis: { showTitle: false },
-                render: (text: string) => (
-                    <span className="block truncate text-body font-medium text-1" title={text}>{text}</span>
+                render: (text: string, record: CompareRow) => (
+                    <div className="group/param-name flex items-center justify-between gap-1 min-w-0">
+                        <span className="block truncate text-body font-medium text-1" title={text}>{text}</span>
+                        {canBatchEdit && (
+                            <Tooltip title={`批量修复此字段（${assetTargetCount} 台资产）`}>
+                                <Button
+                                    size="small"
+                                    type="text"
+                                    aria-label={`批量修复 ${text}`}
+                                    icon={<EditOutlined className="text-[12px]" />}
+                                    className="!w-5 !h-5 !min-w-0 !p-0 shrink-0 opacity-0 group-hover/param-name:opacity-100 focus:opacity-100 text-3 hover:text-brand"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        openRowBatchEdit(record);
+                                    }}
+                                />
+                            </Tooltip>
+                        )}
+                    </div>
                 ),
             },
         ];
@@ -400,6 +434,9 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
         nameColWidth,
         assetSourceByProduct,
         triggerRepair,
+        canBatchEdit,
+        assetTargetCount,
+        openRowBatchEdit,
     ]);
 
     const { diffCount, sameCount, requiredCount } = useMemo(() => {
@@ -701,6 +738,7 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                     />
                 )}
             </Drawer>
+            {batchFieldEditorDrawer}
         </div>
     );
 };

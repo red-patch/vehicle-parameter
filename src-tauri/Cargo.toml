@@ -58,3 +58,6 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 http-body-util = "0.1"
 bytes = "1"
+# 法规标准库全文检索（v4）：本机 SQLite FTS5 + 任务/分片断点持久化 + NFKC 归一化
+rusqlite = { version = "0.32", features = ["bundled"] }
+unicode-normalization = "0.1"

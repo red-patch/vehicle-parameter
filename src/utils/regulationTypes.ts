@@ -64,6 +64,10 @@ export interface RegulationRecord {
     /** 知识卡相对文件名（P2 自动填充） */
     knowledgeCards: string[];
     unparsedReason?: string;
+    /** PDF 文件内容 64 位小写 SHA-256（打通 _parsed/<hash16>.json 与 MCP） */
+    contentSha256?: string | null;
+    /** 显式跳过云端全文解析 */
+    skipOcr?: boolean;
     note: string;
     updatedAt: string;
 }
@@ -512,7 +516,271 @@ export const emptyRecord = (over: Partial<RegulationRecord> = {}): RegulationRec
     notDownloaded: false,
     textLayer: 'unknown',
     knowledgeCards: [],
+    contentSha256: null,
+    skipOcr: false,
     note: '',
     updatedAt: new Date().toISOString(),
     ...over,
 });
+
+// ==================== 全文解析与 FTS5 检索类型（v4 设计 §4.3 & §4.4） ====================
+
+export type SearchScope = 'all' | 'metadata' | 'fulltext';
+
+export interface OcrConfigPublic {
+    provider: string;
+    hasApiKey: boolean;
+    apiKeyMasked: string;
+    hasSecretKey: boolean;
+    secretKeyMasked: string;
+    autoQueueEnabled: boolean;
+    batchConfirmPageThreshold: number;
+    monthlyUsedPages: number;
+    monthlyQuota: number;
+}
+
+export interface SaveOcrConfigInput {
+    apiKey?: string | null;
+    secretKey?: string | null;
+    clearCredentials?: boolean;
+    autoQueueEnabled?: boolean;
+    batchConfirmPageThreshold?: number;
+}
+
+export interface TestOcrConnectionResult {
+    ok: boolean;
+    message: string;
+}
+
+export interface ParseTargetInput {
+    sha256: string;
+    fileName: string;
+    fileSize: number;
+}
+
+export interface EstimateParseResult {
+    actionableCount: number;
+    skippedCount: number;
+    estimatedPages: number;
+    estimatedFallbackCount: number;
+    monthlyUsedPages: number;
+    monthlyQuota: number;
+    requiresConfirmation: boolean;
+}
+
+export interface EnqueueParseResult {
+    queuedCount: number;
+    skippedCount: number;
+    estimatedPages: number;
+}
+
+export interface FailedItemPayload {
+    sha256: string;
+    fileName: string;
+    error: string;
+}
+
+export interface ParseQueueStatus {
+    state: 'idle' | 'running' | 'paused';
+    pausedReason: 'user' | 'quota_exceeded' | 'network_error' | null;
+    pendingCount: number;
+    doneCount: number;
+    failedCount: number;
+    currentSha256: string | null;
+    currentFile: string | null;
+    currentChunk: number;
+    totalChunks: number;
+    monthlyUsedPages: number;
+    justCompletedSha256?: string;
+    failedItem?: FailedItemPayload;
+}
+
+export type ParseStatusKind =
+    | 'parsed'
+    | 'pending'
+    | 'running'
+    | 'failed'
+    | 'dataless'
+    | 'corrupt'
+    | 'unparsed';
+
+export interface ParseStateItem {
+    status: ParseStatusKind;
+    pageCount: number | null;
+    errorMessage: string | null;
+}
+
+export interface SyncFtsResult {
+    indexedDocs: number;
+    totalPages: number;
+    datalessParsedFiles: number;
+    corruptFiles: string[];
+}
+
+export interface CleanupCacheResult {
+    removedFiles: number;
+    freedBytes: number;
+    removedIndexDocs: number;
+}
+
+export interface HighlightSpan {
+    /** UTF-16 码元起始偏移（含） */
+    start: number;
+    /** UTF-16 码元结束偏移（不含） */
+    end: number;
+}
+
+export interface SnippetItem {
+    pageNum: number;
+    headings: string[];
+    text: string;
+    highlights: HighlightSpan[];
+}
+
+export interface MatchedPageHit {
+    pageNum: number;
+    hitCount: number;
+}
+
+export interface SearchDocHit {
+    sha256: string;
+    totalHits: number;
+    samePageAllHit: boolean;
+    matchedPages: MatchedPageHit[];
+    snippets: SnippetItem[];
+}
+
+export interface SearchFulltextResult {
+    queryTokens: string[];
+    docs: SearchDocHit[];
+}
+
+export interface ParsedPage {
+    pageNum: number;
+    headings: string[];
+    markdown: string;
+}
+
+export interface ReadParsedPagesResult {
+    sha256: string;
+    pageCount: number;
+    pages: ParsedPage[];
+}
+
+/** 全文排序状态位次（v4 §4.3：现行(0) < 即将实施(1) < 草案(2) < 未知(3) < 已被替代(4) < 废止(5)） */
+export const SEARCH_STATUS_RANK: Record<string, number> = {
+    现行: 0,
+    即将实施: 1,
+    草案: 2,
+    未知: 3,
+    已被替代: 4,
+    废止: 5,
+};
+
+/**
+ * 与 Rust 侧完全同构的查询词法切分（v4 §4.3 & §6）：
+ * - 全角双引号 “” 规范为 "
+ * - 成对双引号内提取精确短语（未闭合引号按普通词处理）
+ * - NFKC 全角转半角 + ASCII 小写 + 去重保序
+ */
+export const tokenizeRegulationQuery = (query: string): string[] => {
+    const nfkc = query.replace(/[“”]/g, '"').normalize('NFKC');
+    const raw: string[] = [];
+    let i = 0;
+    while (i < nfkc.length) {
+        if (/\s/.test(nfkc[i])) {
+            i++;
+            continue;
+        }
+        if (nfkc[i] === '"') {
+            const closeIdx = nfkc.indexOf('"', i + 1);
+            if (closeIdx !== -1) {
+                const phrase = nfkc.slice(i + 1, closeIdx).trim().replace(/\s+/g, ' ');
+                if (phrase) raw.push(phrase);
+                i = closeIdx + 1;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        const start = i;
+        while (i < nfkc.length && !/\s/.test(nfkc[i]) && nfkc[i] !== '"') {
+            i++;
+        }
+        const word = nfkc.slice(start, i);
+        if (word) raw.push(word);
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const tok of raw) {
+        const lower = tok.replace(/[A-Z]/g, ch => ch.toLowerCase());
+        if (lower && !seen.has(lower)) {
+            seen.add(lower);
+            out.push(lower);
+        }
+    }
+    return out;
+};
+
+/** 与 Rust `markdown_to_plain_text` 同构的纯文本清洗（保留原始大小写 + NFKC） */
+export const markdownToPlainText = (md: string): string => {
+    const stripped = md
+        .replace(/<\/?(?:tr|td|th|br|p|div|li|table|thead|tbody|h[1-6])[^>]*>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/gm, ' ')
+        .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/\*\*|__|`/g, '')
+        .replace(/\|/g, ' ');
+    return stripped.normalize('NFKC').replace(/\s+/g, ' ').trim();
+};
+
+/** 仅将 ASCII A-Z 转小写（确保与原文 UTF-16/UTF-8 长度 1:1 对齐） */
+export const toAsciiLower = (s: string): string => s.replace(/[A-Z]/g, ch => ch.toLowerCase());
+
+/** 判断标准号或标题是否同时包含所有查询词（v4 §4.3 五级排序第一维） */
+export const matchesTitleOrNoAllTokens = (
+    rec: Pick<RegulationRecord, 'standardNo' | 'year' | 'title'>,
+    tokens: string[],
+): boolean => {
+    if (tokens.length === 0) return false;
+    const hay = toAsciiLower(
+        `${rec.standardNo ?? ''} ${rec.year ?? ''} ${rec.title ?? ''}`.normalize('NFKC'),
+    );
+    return tokens.every(t => hay.includes(t));
+};
+
+/**
+ * 确定性五级排序比较器（v4 §4.3）：
+ * (titleOrNoExactMatch DESC, samePageAllHit DESC, totalHits DESC, statusRank ASC, standardNo ASC)
+ */
+export const compareRegulationSearchRank = (
+    a: { record: RegulationRecord; hit?: SearchDocHit },
+    b: { record: RegulationRecord; hit?: SearchDocHit },
+    tokens: string[],
+    today?: string,
+): number => {
+    const aTitle = matchesTitleOrNoAllTokens(a.record, tokens) ? 1 : 0;
+    const bTitle = matchesTitleOrNoAllTokens(b.record, tokens) ? 1 : 0;
+    if (aTitle !== bTitle) return bTitle - aTitle;
+
+    const aSame = a.hit?.samePageAllHit ? 1 : 0;
+    const bSame = b.hit?.samePageAllHit ? 1 : 0;
+    if (aSame !== bSame) return bSame - aSame;
+
+    const aHits = a.hit?.totalHits ?? 0;
+    const bHits = b.hit?.totalHits ?? 0;
+    if (aHits !== bHits) return bHits - aHits;
+
+    const aRank = SEARCH_STATUS_RANK[deriveStatus(a.record, today)] ?? 3;
+    const bRank = SEARCH_STATUS_RANK[deriveStatus(b.record, today)] ?? 3;
+    if (aRank !== bRank) return aRank - bRank;
+
+    return (a.record.standardNo || '').localeCompare(b.record.standardNo || '', 'zh-CN', {
+        numeric: true,
+    });
+};

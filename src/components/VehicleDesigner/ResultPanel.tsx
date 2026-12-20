@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons';
 import StatusDot from '../common/StatusDot';
 import { BODY_TYPE_META, CARGO_UNIT_SPECS } from './engine/presets';
+import type { BlindSpotSummary } from './sensorKit/types';
 import type {
   DerivedMetrics,
   DesignerDomain,
@@ -24,6 +25,10 @@ interface ResultPanelProps {
   highlightedKeys: Set<string>;
   onLocateParam: (key: keyof VehicleParams, domain: DesignerDomain) => void;
   onApplyQuickFix: (patch: Partial<VehicleParams>, label: string) => void;
+  hudSummary?: BlindSpotSummary;
+  canonicalSummary?: BlindSpotSummary;
+  evalHeightM?: number;
+  onSelectSensor?: (sensorId: string) => void;
 }
 
 interface KpiCardProps {
@@ -95,12 +100,20 @@ const ResultPanel = ({
   highlightedKeys,
   onLocateParam,
   onApplyQuickFix,
+  hudSummary,
+  canonicalSummary,
+  evalHeightM = 0,
+  onSelectSensor,
 }: ResultPanelProps) => {
   const deltaByKey = new Map(recentDeltas.map(d => [d.key, d]));
   const bodyMeta = BODY_TYPE_META[params.bodyType] ?? BODY_TYPE_META.logistics;
   const unitSpec = CARGO_UNIT_SPECS[params.cargoUnitType] ?? CARGO_UNIT_SPECS.cage;
   const errorCount = healthIssues.filter(i => i.severity === 'error').length;
   const warningCount = healthIssues.filter(i => i.severity === 'warning').length;
+  const occlusionWarnings = (canonicalSummary?.occlusionDiagnostics ?? [])
+    .filter(d => !d.skippedLowSample && d.occludedRatio >= 0.1)
+    .sort((a, b) => b.occludedRatio - a.occludedRatio)
+    .slice(0, 3);
 
   const specRows: Array<{ label: string; value: string }> = [
     {
@@ -194,6 +207,83 @@ const ResultPanel = ({
           highlighted={highlightedKeys.has('turningRadiusOuterM')}
         />
       </div>
+
+      {/* 多传感器盲区与冗余评估卡 */}
+      {hudSummary && (
+        <div
+          className="rounded-lg border border-default px-2.5 py-2 flex flex-col gap-1.5"
+          style={{ background: 'var(--surface-2)' }}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-1 font-semibold" style={{ fontSize: 'var(--fs-aux)' }}>
+              感知盲区评估
+            </span>
+            <span
+              className="text-3 font-mono tabular-nums"
+              style={{ fontSize: 'var(--fs-caption)' }}
+            >
+              切片 {evalHeightM}m
+            </span>
+          </div>
+
+          <div
+            className="grid grid-cols-2 gap-x-2 gap-y-1 tabular-nums"
+            style={{ fontSize: 'var(--fs-caption)', fontFamily: 'var(--font-mono)' }}
+          >
+            <span className="text-2">前 {hudSummary.frontMaxBlindM}m · 后 {hudSummary.rearMaxBlindM}m</span>
+            <span className="text-2 text-right">左 {hudSummary.leftMaxBlindM}m · 右 {hudSummary.rightMaxBlindM}m</span>
+            <span className="text-3 col-span-2">四角最大径向盲区 {hudSummary.cornerMaxBlindM}m</span>
+          </div>
+
+          <div
+            className="flex items-center justify-between gap-1 pt-1 border-t border-default"
+            style={{ fontSize: 'var(--fs-caption)' }}
+          >
+            <span className="text-3">0–3m 近场盲区</span>
+            <span className="text-1 font-mono tabular-nums">
+              {hudSummary.nearBlindAreaM2}m² · 覆盖 {hudSummary.nearCoveragePct}%
+            </span>
+          </div>
+
+          <div
+            className="flex items-center justify-between gap-1"
+            style={{ fontSize: 'var(--fs-caption)' }}
+          >
+            <span className="text-3">0–5m 冗余 / 异构</span>
+            <span className="text-1 font-mono tabular-nums">
+              {hudSummary.redundancy5mPct}% / {hudSummary.heteroRedundancy5mPct}%
+            </span>
+          </div>
+
+          {occlusionWarnings.length > 0 && (
+            <div className="flex flex-col gap-1 pt-1 border-t border-default">
+              <span className="text-3" style={{ fontSize: 'var(--fs-caption)' }}>
+                自遮挡提示（点击定位）
+              </span>
+              {occlusionWarnings.map(diag => (
+                <button
+                  key={diag.sensorId}
+                  type="button"
+                  className="flex items-center justify-between gap-1 text-left rounded px-1.5 py-0.5 border border-default cursor-pointer"
+                  style={{
+                    background: 'var(--surface-3)',
+                    fontSize: 'var(--fs-caption)',
+                    color: 'var(--warning-text)',
+                  }}
+                  onClick={() => onSelectSensor?.(diag.sensorId)}
+                >
+                  <span className="truncate">
+                    {diag.code} {diag.name}
+                  </span>
+                  <span className="font-mono tabular-nums shrink-0">
+                    {Math.round(diag.occludedRatio * 100)}%
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 紧凑规格明细 */}
       <div

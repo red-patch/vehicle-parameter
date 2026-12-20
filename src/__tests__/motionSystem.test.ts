@@ -20,8 +20,11 @@ describe('Apple 级统一动效系统护栏', () => {
         expect(html).not.toMatch(/transition-duration:[^;]*!important/);
     });
 
-    it('src/index.css 完整定义统一动效 Token、原语与减动效媒体查询', async () => {
-        const css = await readRepoFile('src/index.css');
+    it('src/styles/tokens.generated.css + src/index.css 完整定义统一动效 Token、原语与减动效媒体查询', async () => {
+        const css =
+            (await readRepoFile('src/styles/tokens.generated.css')) +
+            '\n' +
+            (await readRepoFile('src/index.css'));
         const requiredTokens = [
             '--ease-ui',
             '--ease-exit',

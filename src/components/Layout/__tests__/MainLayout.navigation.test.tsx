@@ -74,13 +74,16 @@ describe('MainLayout navigation', () => {
     );
 
     expect(screen.getByRole('menuitem', { name: /车型资产/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /版本对比/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /参数对比/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /智能填报/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /数据体检与修复/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /数据体检/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /公告中心/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /法规标准/ })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /字段与词表/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /字段与规则/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /整车设计/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /动力制动/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /电池续航/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /转弯半径/ })).toBeInTheDocument();
     expect(screen.queryByText('参数工作台')).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /多车型管理/ })).not.toBeInTheDocument();
     expect(screen.getByTestId('active-module-title')).toHaveTextContent('车型资产');
@@ -115,8 +118,8 @@ describe('MainLayout navigation', () => {
 
     const sidebar = screen.getByTestId('app-sidebar');
     expect(sidebar.getAttribute('data-collapsed')).toBe('true');
-    // 图标轨下所有 8 个导航项仍可无障碍点击
-    expect(screen.getByRole('menuitem', { name: /字段与词表/ })).toBeInTheDocument();
+    // 图标轨下所有导航项仍可无障碍点击
+    expect(screen.getByRole('menuitem', { name: /字段与规则/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /整车设计/ })).toBeInTheDocument();
   });
 

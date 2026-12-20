@@ -22,14 +22,17 @@
     "tauri": "tauri",
     "release": "./scripts/release.sh",
     "ship:local": "./scripts/ship-local.sh",
+    "tokens:build": "node scripts/build-tokens.mjs",
+    "tokens:check": "node scripts/build-tokens.mjs --check",
+    "tokens:hygiene": "node scripts/check-token-hygiene.mjs",
     "test": "vitest run",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run build"
+    "check": "npm run tokens:check && npm run tokens:hygiene && npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
     "@ant-design/icons": "^6.1.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "@tauri-apps/api": "^2.9.1",
+    "@tauri-apps/api": "2.12",
     "@tauri-apps/plugin-dialog": "^2.4.2",
     "@tauri-apps/plugin-fs": "^2.4.4",
     "@tauri-apps/plugin-opener": "^2.5.2",
@@ -40,6 +43,7 @@
     "three": "^0.187.0",
     "troika-three-text": "^0.54.0",
     "xlsx": "^0.18.5",
+    "zod": "^4.6.7",
     "zustand": "^5.0.9"
   },
   "devDependencies": {
@@ -66,7 +70,6 @@
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4",
-    "vitest": "^2.1.9",
-    "zod": "^4.6.7"
+    "vitest": "^2.1.9"
   }
 }

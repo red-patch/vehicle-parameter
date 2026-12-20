@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { SheetData, DiffResult, MatchItem, VehicleParameter, CompareMode, RepairContext, AssetUpgradeDraft } from '../types';
+import type { BatteryTransferPayload, DesignerTransferPayload, DynamicsTransferPayload, ProcessGuideTransferPayload, TurningTransferPayload } from '../types/moduleBridge';
 import { calculateProductConfidence } from '../utils/productConfidence';
 import { DEFAULT_POOL_SIDEBAR_WIDTH, DEFAULT_POOL_WORKSPACE_HEIGHT } from '../utils/poolLayout';
 import { buildVehicleInstanceKey, getVehicleInstanceMetaFromParam, parseVehicleInstanceKey } from '../utils/vehicleInstance';
 import { remapAssetSelectionKeys } from '../utils/assetKeyHeal';
+
+export type { TurningTransferPayload };
 
 /** 清空工作集前的快照：撤销时原样回填，保证「清空」可逆 */
 export interface ActiveWorkspaceSnapshot {
@@ -84,6 +87,27 @@ export interface VehicleStore {
     /** 全局搜索面板（⌘K）的一次性跳转信号：目标页 + 预填关键字，消费后清空（不持久化） */
     pendingGlobalSearch: { tab: string; keyword: string } | null;
     setPendingGlobalSearch: (signal: { tab: string; keyword: string } | null) => void;
+
+    /** 整车设计 <-> 动力制动选型双向跨页传输信号（一次性，消费后清空，不持久化） */
+    pendingDynamicsTransfer: DynamicsTransferPayload | null;
+    setPendingDynamicsTransfer: (payload: DynamicsTransferPayload | null) => void;
+    pendingDesignerTransfer: DesignerTransferPayload | null;
+    setPendingDesignerTransfer: (payload: DesignerTransferPayload | null) => void;
+    /** 整车设计当前实时参数镜像（不持久化，供动力制动选型「从整车设计导入」即刻读取） */
+    latestDesignerSnapshot: DynamicsTransferPayload | null;
+    setLatestDesignerSnapshot: (payload: DynamicsTransferPayload | null) => void;
+    /** 整车设计 -> 转弯半径研究一次性传输信号（消费后清空，不持久化） */
+    pendingTurningTransfer: TurningTransferPayload | null;
+    setPendingTurningTransfer: (payload: TurningTransferPayload | null) => void;
+    /** 转弯半径研究当前实时参数镜像（不持久化） */
+    latestTurningSnapshot: TurningTransferPayload | null;
+    setLatestTurningSnapshot: (payload: TurningTransferPayload | null) => void;
+    /** 整车 BOM -> 电池续航（低压功耗与质量/电量）一次性传输信号（消费后清空，不持久化） */
+    pendingBatteryTransfer: BatteryTransferPayload | null;
+    setPendingBatteryTransfer: (payload: BatteryTransferPayload | null) => void;
+    /** 整车 BOM -> 结构工艺（Phase 2 预留）一次性传输信号（消费后清空，不持久化） */
+    pendingProcessGuideTransfer: ProcessGuideTransferPayload | null;
+    setPendingProcessGuideTransfer: (payload: ProcessGuideTransferPayload | null) => void;
 
     // V6.2 Global Module Selections (Synchronization)
     activeAssets: string[];
@@ -497,6 +521,20 @@ export const useVehicleStore = create<VehicleStore>()(
     setPendingAnnounceNoFilter: (nos) => set({ pendingAnnounceNoFilter: nos }),
     pendingGlobalSearch: null,
     setPendingGlobalSearch: (signal) => set({ pendingGlobalSearch: signal }),
+    pendingDynamicsTransfer: null,
+    setPendingDynamicsTransfer: (payload) => set({ pendingDynamicsTransfer: payload }),
+    pendingDesignerTransfer: null,
+    setPendingDesignerTransfer: (payload) => set({ pendingDesignerTransfer: payload }),
+    latestDesignerSnapshot: null,
+    setLatestDesignerSnapshot: (payload) => set({ latestDesignerSnapshot: payload }),
+    pendingTurningTransfer: null,
+    setPendingTurningTransfer: (payload) => set({ pendingTurningTransfer: payload }),
+    latestTurningSnapshot: null,
+    setLatestTurningSnapshot: (payload) => set({ latestTurningSnapshot: payload }),
+    pendingBatteryTransfer: null,
+    setPendingBatteryTransfer: (payload) => set({ pendingBatteryTransfer: payload }),
+    pendingProcessGuideTransfer: null,
+    setPendingProcessGuideTransfer: (payload) => set({ pendingProcessGuideTransfer: payload }),
 
     reset: () => set({
         baseFile: null,

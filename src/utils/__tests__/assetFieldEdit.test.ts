@@ -6,6 +6,8 @@ import {
     ASSET_LEVEL_FACET_DIMS,
     buildFacetBatchPatch,
     buildFieldEditPlan,
+    collectExistingFieldValueCounts,
+    collectParamFieldOptions,
     isEmptyFieldValue,
     isSameFieldValue,
     isWritableTarget,
@@ -173,5 +175,57 @@ describe('buildFacetBatchPatch / isWritableTarget', () => {
         expect(isWritableTarget({ layer: 'facet', dim: 'manufacturer' })).toBe(true);
         expect(isWritableTarget({ layer: 'facet', dim: 'vehicleFamily' })).toBe(true);
         expect(isWritableTarget(null)).toBe(false);
+    });
+});
+
+describe('matchGroup 精确分组匹配', () => {
+    const dupParams: VehicleParameter[] = [
+        p('型号', 'CAM-A', '红绿灯相机'),
+        p('型号', 'USS-A', '超声波雷达'),
+    ];
+
+    it('matchGroup 为 true 时只读写指定分组下的同名参数', () => {
+        const target: FieldTarget = { layer: 'param', name: '型号', group: '红绿灯相机', matchGroup: true };
+        expect(readFieldValue(row({ fileName: 'a.json', params: dupParams }), target)).toEqual({ value: 'CAM-A', hitCount: 1 });
+        const next = applyParamFieldEdit(dupParams, target, 'CAM-B', NOW);
+        expect(next.find(x => x.group === '红绿灯相机')?.value).toBe('CAM-B');
+        expect(next.find(x => x.group === '超声波雷达')?.value).toBe('USS-A');
+    });
+
+    it('matchGroup 未开启时保持既有行为（命中所有同名行）', () => {
+        const next = applyParamFieldEdit(dupParams, { layer: 'param', name: '型号', group: '红绿灯相机' }, '统一型号', NOW);
+        expect(next.map(x => x.value)).toEqual(['统一型号', '统一型号']);
+    });
+});
+
+describe('collectParamFieldOptions', () => {
+    it('合并候选资产实际参数字段与受控词表字段，保留首个非空分组且去重', () => {
+        const sourceRows: FieldEditSourceRow[] = [
+            row({ fileName: 'a.json', params: [p('车型族群', '轻卡', ''), p('轴距', '3300', '底盘')] }),
+            row({ fileName: 'b.json', params: [p('车型族群', '冷藏轻卡', '基础信息'), p('整备质量', '2100', '质量')] }),
+        ];
+        const options = collectParamFieldOptions(sourceRows, ['轴距', '电机型号', '  ']);
+        expect(options).toEqual([
+            { name: '轴距', group: '底盘' },
+            { name: '车型族群', group: '基础信息' },
+            { name: '整备质量', group: '质量' },
+            { name: '电机型号', group: undefined },
+        ]);
+    });
+});
+
+describe('collectExistingFieldValueCounts', () => {
+    it('按非空去重值频次降序统计，忽略空白与缺失行', () => {
+        const sourceRows: FieldEditSourceRow[] = [
+            row({ fileName: '1.json', params: [p('车型族群', '轻卡', '基础信息')] }),
+            row({ fileName: '2.json', params: [p('车型族群', ' 轻卡 ', '基础信息')] }),
+            row({ fileName: '3.json', params: [p('车型族群', '冷藏轻卡', '基础信息')] }),
+            row({ fileName: '4.json', params: [p('车型族群', '   ', '基础信息')] }),
+            row({ fileName: '5.json', params: [] }),
+        ];
+        expect(collectExistingFieldValueCounts(sourceRows, { layer: 'param', name: '车型族群' })).toEqual([
+            { value: '轻卡', count: 2 },
+            { value: '冷藏轻卡', count: 1 },
+        ]);
     });
 });

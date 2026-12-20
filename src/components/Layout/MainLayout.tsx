@@ -10,14 +10,22 @@ import {
     SunOutlined,
     MoonOutlined,
     SettingOutlined,
+    ControlOutlined,
     CarOutlined,
+    LineChartOutlined,
+    ThunderboltOutlined,
+    CompassOutlined,
     SearchOutlined,
     MenuFoldOutlined,
     MenuUnfoldOutlined,
     FolderOpenOutlined,
     ShoppingOutlined,
     CloseOutlined,
+    AccountBookOutlined,
+    ToolOutlined,
+    NodeIndexOutlined,
 } from '@ant-design/icons';
+import { ENABLE_PROCESS_GUIDE } from '../../constants/featureFlags';
 import { useThemeStore } from '../../store/themeStore';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -45,6 +53,7 @@ interface MainLayoutProps {
 interface NavItem {
     key: string;
     label: string;
+    description: string;
     icon: ReactNode;
 }
 
@@ -57,36 +66,59 @@ interface NavGroup {
 const NAV_GROUPS: NavGroup[] = [
     {
         id: 'workflow',
-        label: '工作流',
+        label: '参数与资产',
         items: [
-            { key: 'pool', icon: <DatabaseOutlined />, label: '车型资产' },
-            { key: 'compare', icon: <DiffOutlined />, label: '版本对比' },
-            { key: 'fill', icon: <FormOutlined />, label: '智能填报' },
-            { key: 'purify', icon: <SafetyCertificateOutlined />, label: '数据体检与修复' },
+            { key: 'pool', icon: <DatabaseOutlined />, label: '车型资产', description: '管理本地车型库，支持筛选、分组与加入对比' },
+            { key: 'compare', icon: <DiffOutlined />, label: '参数对比', description: '多款车型横向对比，或核查同车版本差异' },
+            { key: 'fill', icon: <FormOutlined />, label: '智能填报', description: '按招标或模板表自动匹配车型参数并导出' },
+            { key: 'purify', icon: <SafetyCertificateOutlined />, label: '数据体检', description: '检查参数缺失与枚举规范，支持人工精校' },
         ],
     },
     {
         id: 'library',
-        label: '资料库',
+        label: '合规资料',
         items: [
-            { key: 'announcement', icon: <GlobalOutlined />, label: '公告中心' },
-            { key: 'regulation', icon: <BookOutlined />, label: '法规标准' },
+            { key: 'announcement', icon: <GlobalOutlined />, label: '公告中心', description: '查询与归档工信部公告，并与车型参数比对' },
+            { key: 'regulation', icon: <BookOutlined />, label: '法规标准', description: '管理国标、行标与政策，支持官网核验与摘录' },
         ],
     },
     {
-        id: 'system',
-        label: '配置与设计',
+        id: 'design',
+        label: '设计与仿真',
         items: [
-            { key: 'dict', icon: <SettingOutlined />, label: '字段与词表' },
-            { key: 'designer', icon: <CarOutlined />, label: '整车设计' },
+            { key: 'designer', icon: <CarOutlined />, label: '整车设计', description: '2D/3D 概念设计，推演尺寸、盲区与装载' },
+            { key: 'dynamics', icon: <LineChartOutlined />, label: '动力制动', description: '分析驱动爬坡、制动距离、可行域与反向选型' },
+            { key: 'battery', icon: <ThunderboltOutlined />, label: '电池续航', description: '多工况续航估算、低压功耗与反向电量选型' },
+            { key: 'turning', icon: <CompassOutlined />, label: '转弯半径', description: '转向运动学画板、掉头转弯场景与法规校核' },
+            { key: 'adas-scenario', icon: <NodeIndexOutlined />, label: '智驾场景', description: '参数化智驾场景图谱、多变体对比与方案导出' },
+        ],
+    },
+    {
+        id: 'engineering',
+        label: '工程与成本',
+        items: [
+            { key: 'bom', icon: <AccountBookOutlined />, label: '整车 BOM', description: '单车成本桥、多轮报价对比与降本沙盘' },
+            ...(ENABLE_PROCESS_GUIDE
+                ? [{ key: 'process', icon: <ToolOutlined />, label: '结构工艺', description: '安装结构图谱、开模成本测算与标准件库' }]
+                : []),
         ],
     },
 ];
+
+const CONFIG_NAV_ITEM: NavItem = {
+    key: 'dict',
+    icon: <ControlOutlined />,
+    label: '字段与规则',
+    description: '维护枚举、核心字段、标签分组与导出格式',
+};
 
 const NARROW_BREAKPOINT = 1120;
 const EMPTY_SELECTED: string[] = [];
 
 const findNavMeta = (tabKey: string): { groupLabel: string; itemLabel: string } => {
+    if (tabKey === CONFIG_NAV_ITEM.key) {
+        return { groupLabel: '配置', itemLabel: CONFIG_NAV_ITEM.label };
+    }
     for (const group of NAV_GROUPS) {
         const hit = group.items.find((i) => i.key === tabKey);
         if (hit) return { groupLabel: group.label, itemLabel: hit.label };
@@ -366,17 +398,19 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
 
                     <MobileStatusPill assetLibraryPath={assetLibraryPath} />
 
-                    <button
-                        type="button"
-                        data-testid="open-global-search"
-                        aria-label="全局搜索"
-                        onClick={() => useGlobalSearchStore.getState().open()}
-                        className="vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-2 border border-default surface-layout hover:border-line-hover text-aux text-3 hover:text-2 transition-colors"
-                    >
-                        <SearchOutlined className="text-3" />
-                        <span className="hidden sm:inline">搜索资产、公告、法规…</span>
-                        <kbd className="vp-kbd">{formatShortcut('mod+k')}</kbd>
-                    </button>
+                    <Tooltip placement="bottom" mouseEnterDelay={0.5} title="全局搜索车型资产、公告记录与法规标准">
+                        <button
+                            type="button"
+                            data-testid="open-global-search"
+                            aria-label="全局搜索"
+                            onClick={() => useGlobalSearchStore.getState().open()}
+                            className="vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-2 border border-default surface-layout hover:border-line-hover text-aux text-3 hover:text-2 transition-colors"
+                        >
+                            <SearchOutlined className="text-3" />
+                            <span className="hidden sm:inline">搜索…</span>
+                            <kbd className="vp-kbd">{formatShortcut('mod+k')}</kbd>
+                        </button>
+                    </Tooltip>
 
                     <Popover
                         trigger="click"
@@ -385,27 +419,34 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                         onOpenChange={setWorkspacePopoverOpen}
                         content={workspacePopoverContent}
                     >
-                        <button
-                            type="button"
-                            data-testid="workspace-status-pill"
-                            aria-label={`当前工作集 ${workspaceCount} 款车型`}
-                            className={`vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-1.5 border text-aux transition-colors ${
-                                workspaceCount > 0
-                                    ? 'border-default surface-layout text-1 hover:border-line-hover'
-                                    : 'border-default surface-layout text-3 hover:text-2 hover:border-line-hover'
-                            }`}
+                        <Tooltip
+                            placement="bottomRight"
+                            mouseEnterDelay={0.5}
+                            open={workspacePopoverOpen ? false : undefined}
+                            title={workspaceCount > 0 ? '当前勾选的车型，可直接去对比或填报' : '勾选车型加入工作集，便于跨页对比或填报'}
                         >
-                            <ShoppingOutlined className={workspaceCount > 0 ? 'text-brand' : 'text-3'} />
-                            <span>工作集</span>
-                            <span
-                                key={workspaceCountBump}
-                                className={`font-mono tabular-nums font-medium ${
-                                    workspaceCount > 0 ? 'text-brand' : 'text-3'
-                                } ${workspaceCountBump > 0 ? 'inline-block vp-count-bump' : ''}`}
+                            <button
+                                type="button"
+                                data-testid="workspace-status-pill"
+                                aria-label={`当前工作集 ${workspaceCount} 款车型`}
+                                className={`vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-1.5 border text-aux transition-colors ${
+                                    workspaceCount > 0
+                                        ? 'border-default surface-layout text-1 hover:border-line-hover'
+                                        : 'border-default surface-layout text-3 hover:text-2 hover:border-line-hover'
+                                }`}
                             >
-                                {workspaceCount}
-                            </span>
-                        </button>
+                                <ShoppingOutlined className={workspaceCount > 0 ? 'text-brand' : 'text-3'} />
+                                <span>工作集</span>
+                                <span
+                                    key={workspaceCountBump}
+                                    className={`font-mono tabular-nums font-medium ${
+                                        workspaceCount > 0 ? 'text-brand' : 'text-3'
+                                    } ${workspaceCountBump > 0 ? 'inline-block vp-count-bump' : ''}`}
+                                >
+                                    {workspaceCount}
+                                </span>
+                            </button>
+                        </Tooltip>
                     </Popover>
                 </div>
             </header>
@@ -470,23 +511,73 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                         </button>
                                     );
 
-                                    return effectiveCollapsed ? (
-                                        <Tooltip key={item.key} placement="right" title={item.label}>
+                                    const tooltipTitle = effectiveCollapsed ? (
+                                        <div className="max-w-[220px]">
+                                            <div className="font-medium">{item.label}</div>
+                                            <div className="text-[11px] opacity-85">{item.description}</div>
+                                        </div>
+                                    ) : (
+                                        item.description
+                                    );
+
+                                    return (
+                                        <Tooltip
+                                            key={item.key}
+                                            placement="right"
+                                            mouseEnterDelay={effectiveCollapsed ? 0.1 : 0.5}
+                                            title={tooltipTitle}
+                                        >
                                             {buttonNode}
                                         </Tooltip>
-                                    ) : (
-                                        buttonNode
                                     );
                                 })}
                             </div>
                         ))}
                     </nav>
 
-                    {/* 侧栏底部固定操作区（主题 + 设置） */}
+                    {/* 侧栏底部固定操作区（字段与规则 + 主题 + 设置） */}
                     <div className="shrink-0 border-t border-default p-2 flex flex-col gap-1">
+                        <Tooltip
+                            placement="right"
+                            mouseEnterDelay={effectiveCollapsed ? 0.1 : 0.5}
+                            title={effectiveCollapsed ? (
+                                <div className="max-w-[220px]">
+                                    <div className="font-medium">{CONFIG_NAV_ITEM.label}</div>
+                                    <div className="text-[11px] opacity-85">{CONFIG_NAV_ITEM.description}</div>
+                                </div>
+                            ) : CONFIG_NAV_ITEM.description}
+                        >
+                            <button
+                                type="button"
+                                role="menuitem"
+                                aria-label={CONFIG_NAV_ITEM.label}
+                                aria-current={activeTab === CONFIG_NAV_ITEM.key ? 'page' : undefined}
+                                onClick={() => onTabChange?.(CONFIG_NAV_ITEM.key)}
+                                className={`vp-nav-item w-full flex items-center rounded-md text-body ${
+                                    effectiveCollapsed
+                                        ? 'justify-center h-8 px-0'
+                                        : 'gap-2.5 h-8 px-2.5 text-left'
+                                } ${
+                                    activeTab === CONFIG_NAV_ITEM.key
+                                        ? 'bg-brand-weak text-1 font-medium'
+                                        : 'text-2 hover:bg-surface-hover hover:text-1'
+                                }`}
+                            >
+                                <span
+                                    className={`inline-flex items-center justify-center text-[15px] shrink-0 ${
+                                        activeTab === CONFIG_NAV_ITEM.key ? 'text-brand' : 'text-3'
+                                    }`}
+                                >
+                                    {CONFIG_NAV_ITEM.icon}
+                                </span>
+                                {!effectiveCollapsed && (
+                                    <span className="truncate whitespace-nowrap">{CONFIG_NAV_ITEM.label}</span>
+                                )}
+                            </button>
+                        </Tooltip>
                         {effectiveCollapsed ? (
                             <>
-                                <Tooltip placement="right" title={isDarkMode ? '切换亮色模式' : '切换暗色模式'}>
+                                <Tooltip placement="right" mouseEnterDelay={0.1} title={isDarkMode ? '切换亮色模式' : '切换暗色模式'}>
                                     <button
                                         type="button"
                                         aria-label={isDarkMode ? '亮色模式' : '暗色模式'}
@@ -498,7 +589,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                         </span>
                                     </button>
                                 </Tooltip>
-                                <Tooltip placement="right" title={`设置（${formatShortcut('mod+,')}）`}>
+                                <Tooltip placement="right" mouseEnterDelay={0.1} title={`设置（${formatShortcut('mod+,')}）`}>
                                     <button
                                         type="button"
                                         data-testid="open-settings"

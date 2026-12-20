@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { GovernanceEngine } from './governance/engine';
 import type { VpwDataProvider } from './provider/types';
 import { registerResources } from './resources/index';
+import { registerAdasScenarioTools } from './tools/adasScenarios';
 import { registerAnnouncementTools } from './tools/announcements';
 import { registerCompareTools } from './tools/compare';
 import { registerGovernanceTools } from './tools/governance';
@@ -34,6 +35,7 @@ export function createVpwMcpServer(
     registerAnnouncementTools(server, provider);
     registerRegulationTools(server, provider);
     registerGovernanceTools(server, provider, governance);
+    registerAdasScenarioTools(server, provider);
     registerResources(server, provider, governance);
 
     return server;

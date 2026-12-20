@@ -7,6 +7,7 @@ import {
     SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { isTauriEnv, useMobileStatus } from '../../../hooks/useMobileStatus';
+import { useAdasScenarioStore } from '../../../store/adasScenarioStore';
 import { useSettingsStore } from '../../../store/settingsStore';
 import { useVehicleStore } from '../../../store/vehicleStore';
 import { formatErrorMessage } from '../../../utils/errorMessage';
@@ -39,6 +40,10 @@ const AgentSection: React.FC = () => {
     const assetLibraryPath = useVehicleStore((s) => s.assetLibraryPath);
     const mcpRepoPath = useSettingsStore((s) => s.mcpRepoPath);
     const setMcpRepoPath = useSettingsStore((s) => s.setMcpRepoPath);
+    const textModel = useAdasScenarioStore((s) => s.textModel);
+    const imageModel = useAdasScenarioStore((s) => s.imageModel);
+    const setTextModel = useAdasScenarioStore((s) => s.setTextModel);
+    const setImageModel = useAdasScenarioStore((s) => s.setImageModel);
     const { status } = useMobileStatus(assetLibraryPath);
 
     const [accessMode, setAccessMode] = useState<McpAccessMode>('local');
@@ -272,6 +277,73 @@ const AgentSection: React.FC = () => {
                                     <pre className="m-0 rounded border border-default surface-inset p-2.5 text-caption font-mono overflow-x-auto select-all">
                                         {bundle.installCommand}
                                     </pre>
+                                </div>
+                            </div>
+                        ),
+                    },
+                    {
+                        key: 'adas-ai-models',
+                        label: '智驾场景 AI 模型配置（可选 · OpenAI 兼容协议）',
+                        children: (
+                            <div className="space-y-4">
+                                <Text type="secondary" className="block text-caption">
+                                    仅用于「智驾场景」模块应用内生成 DSL 与工程图美化。API Key 仅保存在本机配置（浏览器预览模式仅存内存），严禁写入场景文件或导出包。
+                                </Text>
+
+                                <div className="space-y-2">
+                                    <div className="text-caption font-semibold text-1">文本模型（DSL 生成）</div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                        <Input
+                                            size="small"
+                                            addonBefore="Base URL"
+                                            value={textModel.baseUrl}
+                                            onChange={(e) => setTextModel({ baseUrl: e.target.value })}
+                                            placeholder="https://api.openai.com/v1"
+                                        />
+                                        <Input
+                                            size="small"
+                                            addonBefore="Model"
+                                            value={textModel.model}
+                                            onChange={(e) => setTextModel({ model: e.target.value })}
+                                            placeholder="gpt-4o-mini"
+                                        />
+                                    </div>
+                                    <Input.Password
+                                        size="small"
+                                        addonBefore="API Key"
+                                        value={textModel.apiKey}
+                                        onChange={(e) => setTextModel({ apiKey: e.target.value })}
+                                        placeholder="sk-..."
+                                        autoComplete="off"
+                                    />
+                                </div>
+
+                                <div className="space-y-2 pt-2 border-t border-default">
+                                    <div className="text-caption font-semibold text-1">生图模型（SVG 底图美化 / 文生图）</div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                        <Input
+                                            size="small"
+                                            addonBefore="Base URL"
+                                            value={imageModel.baseUrl}
+                                            onChange={(e) => setImageModel({ baseUrl: e.target.value })}
+                                            placeholder="https://api.openai.com/v1"
+                                        />
+                                        <Input
+                                            size="small"
+                                            addonBefore="Model"
+                                            value={imageModel.model}
+                                            onChange={(e) => setImageModel({ model: e.target.value })}
+                                            placeholder="gpt-image-1"
+                                        />
+                                    </div>
+                                    <Input.Password
+                                        size="small"
+                                        addonBefore="API Key"
+                                        value={imageModel.apiKey}
+                                        onChange={(e) => setImageModel({ apiKey: e.target.value })}
+                                        placeholder="sk-..."
+                                        autoComplete="off"
+                                    />
                                 </div>
                             </div>
                         ),

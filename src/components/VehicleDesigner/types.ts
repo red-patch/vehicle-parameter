@@ -1,12 +1,14 @@
 // 整车设计器 2.0 参数：L4 无人车全栈概念设计参数与五大耦合派生指标类型。
 // 保留既有几何字段名，确保老存档与既有解析器 100% 兼容。
 
+import type { SensorKitConfig } from './sensorKit/types';
+
 export type BodyType = 'logistics' | 'cold_chain' | 'sweeper' | 'retail' | 'patrol';
 export type RegulationProfileId = 'non_motor' | 'urban_road' | 'gb1589' | 'custom';
 export type CargoUnitId = 'cage' | 'tote' | 'eu_pallet' | 'cn_pallet' | 'cold_box';
 export type ChassisLockMode = 'lockLength' | 'lockOverhangs';
 export type VolumeSolveAxis = 'length' | 'height' | 'width';
-export type DesignerDomain = 'geometry' | 'powertrain' | 'dynamics' | 'cargo';
+export type DesignerDomain = 'geometry' | 'powertrain' | 'dynamics' | 'perception' | 'cargo';
 export type DesignerView = 'side' | 'top' | 'front' | '3d';
 
 export interface VehicleParams {
@@ -75,6 +77,8 @@ export interface VehicleParams {
   lidarSetbackMm: number;
   lidarVfovDownDeg: number;
   hasFrontBlindLidar: boolean;
+  /** 厂商无关通用多传感器套件（存在时为唯一事实来源 SSOT） */
+  sensorKit?: SensorKitConfig;
 
   // === 6. 派生字段（由 deriveParams 计算） ===
   cargoHeight: number;
@@ -128,6 +132,11 @@ export interface DerivedMetrics {
 
   // 机动与动力
   turningRadiusCenterM: number;
+  /** 外前轮中心最小转弯半径 R_fo (Curb-to-Curb) */
+  turningRadiusWheelOuterM: number;
+  /** 车身外廓最大扫掠半径 R_body,out (Wall-to-Wall) */
+  turningRadiusBodyOuterM: number;
+  /** @deprecated 请优先使用 turningRadiusBodyOuterM（外廓）或 turningRadiusWheelOuterM（轮心） */
   turningRadiusOuterM: number;
   turningRadiusInnerM: number;
   uTurnCorridorM: number;

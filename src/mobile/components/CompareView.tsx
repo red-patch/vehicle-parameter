@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchAssetDetail, MobileApiError } from '../api';
 import { buildMobileDisambiguatedLabels, type ResolvedMobileAsset } from '../assetHelpers';
+import { copyMobileText } from '../clipboard';
 import {
     buildCompareMatrix,
     generateCompareTextSummary,
@@ -209,12 +210,8 @@ const CompareView: React.FC<CompareViewProps> = ({
     const handleCopySummary = async () => {
         if (entries.length < 2) return;
         const text = generateCompareTextSummary(entries, allRows);
-        try {
-            await navigator.clipboard.writeText(text);
-            onNotify('已复制差异摘要，可直接粘贴发送');
-        } catch {
-            onNotify('复制失败，请检查剪贴板权限');
-        }
+        const ok = await copyMobileText(text);
+        onNotify(ok ? '已复制差异摘要，可直接粘贴发送' : '复制失败，请检查剪贴板权限');
     };
 
     const isTableFillMode =
@@ -226,7 +223,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                 {/* 极简第一行：标题计数 + 搜索/管理开关 + 分享 + 清空 */}
                 <div className="m-header-row">
                     <div style={{ minWidth: 0 }}>
-                        <h1 className="m-title" style={{ fontSize: 16 }}>
+                        <h1 className="m-title" style={{ fontSize: "var(--fs-section)" }}>
                             横向对比
                             <span className="m-subtitle" style={{ fontWeight: 400, marginLeft: 6 }}>
                                 {compareList.length} 台
@@ -257,7 +254,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                             <button
                                 type="button"
                                 className="m-btn m-btn-sm m-btn-danger"
-                                style={{ height: 30, padding: '0 9px', fontSize: 12 }}
+                                style={{ height: 30, padding: '0 9px', fontSize: "var(--fs-aux)" }}
                                 onClick={onClearCompare}
                             >
                                 清空
@@ -293,7 +290,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                             <button
                                 type="button"
                                 className={`m-chip ${effectiveOnlyDiff ? 'm-chip-active' : ''}`}
-                                style={{ height: 30, fontSize: 12 }}
+                                style={{ height: 30, fontSize: "var(--fs-aux)" }}
                                 disabled={diffCount === 0}
                                 onClick={() => setOnlyDiff((v) => !v)}
                             >
@@ -303,7 +300,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                             <button
                                 type="button"
                                 className={`m-chip ${hideEmpty ? 'm-chip-active' : ''}`}
-                                style={{ height: 30, fontSize: 12 }}
+                                style={{ height: 30, fontSize: "var(--fs-aux)" }}
                                 onClick={() => setHideEmpty((v) => !v)}
                             >
                                 {hideEmpty && <IconCheck size={12} />}
@@ -314,7 +311,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                                     key={g.id}
                                     type="button"
                                     className={`m-chip ${selectedGroupId === g.id ? 'm-chip-active' : ''}`}
-                                    style={{ height: 30, fontSize: 12 }}
+                                    style={{ height: 30, fontSize: "var(--fs-aux)" }}
                                     onClick={() => setSelectedGroupId((prev) => (prev === g.id ? '' : g.id))}
                                 >
                                     <span>{g.name}</span>
@@ -341,7 +338,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                                             key={fileName}
                                             type="button"
                                             className="m-chip m-chip-active"
-                                            style={{ height: 28, fontSize: 12 }}
+                                            style={{ height: 28, fontSize: "var(--fs-aux)" }}
                                             title={fullLabel}
                                             onClick={() => onRemoveFromCompare(fileName)}
                                         >
@@ -383,7 +380,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                                     <button
                                         type="button"
                                         className="m-btn m-btn-soft"
-                                        style={{ height: 32, fontSize: 12.5 }}
+                                        style={{ height: 32, fontSize: "var(--fs-body)" }}
                                         onClick={() => void handleShareHtml()}
                                     >
                                         <IconShare size={14} />
@@ -392,7 +389,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                                     <button
                                         type="button"
                                         className="m-btn"
-                                        style={{ height: 32, fontSize: 12.5 }}
+                                        style={{ height: 32, fontSize: "var(--fs-body)" }}
                                         onClick={() => void handleCopySummary()}
                                     >
                                         <IconCopy size={13} />

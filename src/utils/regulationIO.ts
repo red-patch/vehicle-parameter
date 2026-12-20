@@ -9,12 +9,24 @@
 
 import type {
     ArchiveRegulationResult,
+    CleanupCacheResult,
+    EnqueueParseResult,
+    EstimateParseResult,
     ExternalRegulationCandidate,
     FirstPageHints,
     GbVerifyResult,
+    OcrConfigPublic,
+    ParseQueueStatus,
+    ParseStateItem,
+    ParseTargetInput,
+    ReadParsedPagesResult,
     RegulationMigrationResult,
     RegulationScanResult,
     RegulationSidecar,
+    SaveOcrConfigInput,
+    SearchFulltextResult,
+    SyncFtsResult,
+    TestOcrConnectionResult,
 } from './regulationTypes';
 
 export class NotDesktopError extends Error {
@@ -26,7 +38,7 @@ export class NotDesktopError extends Error {
 
 const isTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const invokeCore = async <T>(cmd: string, args: Record<string, unknown>): Promise<T> => {
+const invokeCore = async <T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> => {
     if (!isTauri()) throw new NotDesktopError();
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<T>(cmd, args);
@@ -89,3 +101,107 @@ export const verifyGbStandard = (
         standardNo,
         year: year ?? null,
     });
+
+// ==================== 全文解析与 FTS5 索引 IPC（v4 §4.4） ====================
+
+export const getRegulationOcrConfig = (): Promise<OcrConfigPublic> =>
+    invokeCore<OcrConfigPublic>('get_regulation_ocr_config');
+
+export const saveRegulationOcrConfig = (input: SaveOcrConfigInput): Promise<OcrConfigPublic> =>
+    invokeCore<OcrConfigPublic>('save_regulation_ocr_config', { input });
+
+export const testRegulationOcrConnection = (
+    apiKey?: string | null,
+    secretKey?: string | null,
+): Promise<TestOcrConnectionResult> =>
+    invokeCore<TestOcrConnectionResult>('test_regulation_ocr_connection', {
+        apiKey: apiKey ?? null,
+        secretKey: secretKey ?? null,
+    });
+
+export const estimateRegulationParse = (
+    root: string,
+    targets: ParseTargetInput[],
+    options?: { forceReparse?: boolean; retryFailed?: boolean },
+): Promise<EstimateParseResult> =>
+    invokeCore<EstimateParseResult>('estimate_regulation_parse', {
+        root,
+        targets,
+        forceReparse: options?.forceReparse ?? false,
+        retryFailed: options?.retryFailed ?? false,
+    });
+
+export const enqueueRegulationParse = (
+    root: string,
+    targets: ParseTargetInput[],
+    options?: { forceReparse?: boolean; retryFailed?: boolean },
+): Promise<EnqueueParseResult> =>
+    invokeCore<EnqueueParseResult>('enqueue_regulation_parse', {
+        root,
+        targets,
+        forceReparse: options?.forceReparse ?? false,
+        retryFailed: options?.retryFailed ?? false,
+    });
+
+export const pauseRegulationParse = (root: string): Promise<ParseQueueStatus> =>
+    invokeCore<ParseQueueStatus>('pause_regulation_parse', { root });
+
+export const resumeRegulationParse = (root: string): Promise<ParseQueueStatus> =>
+    invokeCore<ParseQueueStatus>('resume_regulation_parse', { root });
+
+export const getRegulationParseStatus = (root: string): Promise<ParseQueueStatus> =>
+    invokeCore<ParseQueueStatus>('get_regulation_parse_status', { root });
+
+export const listRegulationParseStates = (
+    root: string,
+    sha256s: string[],
+): Promise<Record<string, ParseStateItem>> =>
+    invokeCore<Record<string, ParseStateItem>>('list_regulation_parse_states', { root, sha256s });
+
+export const syncRegulationFtsIndex = (root: string): Promise<SyncFtsResult> =>
+    invokeCore<SyncFtsResult>('sync_regulation_fts_index', { root });
+
+export const cleanupUnreferencedParsedCache = (
+    root: string,
+    activeSha256s: string[],
+): Promise<CleanupCacheResult> =>
+    invokeCore<CleanupCacheResult>('cleanup_unreferenced_parsed_cache', { root, activeSha256s });
+
+export const searchRegulationFulltext = (params: {
+    root: string;
+    query: string;
+    allowedSha256s: string[];
+    maxSnippetsPerDoc?: number;
+    focusSha256?: string;
+}): Promise<SearchFulltextResult> =>
+    invokeCore<SearchFulltextResult>('search_regulation_fulltext', {
+        root: params.root,
+        query: params.query,
+        allowedSha256s: params.allowedSha256s,
+        maxSnippetsPerDoc: params.maxSnippetsPerDoc ?? 3,
+        focusSha256: params.focusSha256 ?? null,
+    });
+
+export const readRegulationParsedPages = (
+    root: string,
+    sha256: string,
+    startPage: number,
+    endPage: number,
+): Promise<ReadParsedPagesResult> =>
+    invokeCore<ReadParsedPagesResult>('read_regulation_parsed_pages', {
+        root,
+        sha256,
+        startPage,
+        endPage,
+    });
+
+export const listenRegulationParseProgress = async (
+    handler: (status: ParseQueueStatus) => void,
+): Promise<() => void> => {
+    if (!isTauri()) return () => {};
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen<ParseQueueStatus>('regulation-parse-progress', e => {
+        handler(e.payload);
+    });
+    return unlisten;
+};

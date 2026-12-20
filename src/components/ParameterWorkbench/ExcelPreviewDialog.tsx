@@ -579,7 +579,7 @@ const ExcelPreviewDialog: React.FC<Props> = ({ open, previews, fileName, onConfi
                                                 padding: '3px 6px', border: '1px solid var(--border-default)',
                                                 background: isHeader ? 'var(--brand)' : 'var(--surface-3)',
                                                 color: isHeader ? 'var(--surface-2)' : 'var(--text-3)',
-                                                fontSize: 11, textAlign: 'center', fontWeight: 500
+                                                fontSize: "var(--fs-caption)", textAlign: 'center', fontWeight: 500
                                             }}>
                                                 {ri + 1}
                                                 {isHeader && <span style={{ fontSize: 'var(--fs-caption)', display: 'block' }}>表头</span>}
