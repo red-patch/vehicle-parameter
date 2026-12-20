@@ -97,8 +97,10 @@ describe('ADAS Scenario Visualizer — Ticket 06 E2E Integration & Theme Audit',
     const nodeFs = createNodeFsDriver();
 
     try {
-      const refPngPath = path.join(REPO_ROOT, 'docs/智驾场景化/11-倒车区规划围栏.png');
-      const refPngBytes = new Uint8Array(await fs.readFile(refPngPath));
+      // Use a self-contained PNG fixture (>100 bytes) so CI does not depend on local reference docs
+      const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const refPngBytes = new Uint8Array(128);
+      refPngBytes.set(pngHeader, 0);
       expect(refPngBytes.byteLength).toBeGreaterThan(100);
 
       const customScene: AdasSceneDocument = {
