@@ -14,6 +14,7 @@ import {
     LinkOutlined,
     PlusOutlined,
     SafetyCertificateOutlined,
+    SyncOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -25,7 +26,10 @@ import {
     recordIssue,
     regulationRecordKey,
     STATUS_ORDER,
+    type HighlightSpan,
+    type ParseStateItem,
     type RegulationRecord,
+    type SearchDocHit,
 } from '../../utils/regulationTypes';
 import { PLATFORM_COPY } from '../../constants/copy';
 import StatusDot, { type StatusTone } from '../common/StatusDot';
@@ -46,6 +50,18 @@ interface Props {
     onVerify?: (record: RegulationRecord) => void;
     onOpenAuthority?: (record: RegulationRecord) => void;
     onDelete?: (record: RegulationRecord) => void;
+    /** 全文解析状态（按 contentSha256 索引） */
+    parseStates?: Record<string, ParseStateItem>;
+    /** 全文检索命中结果（按 contentSha256 索引） */
+    fulltextHitsBySha?: Record<string, SearchDocHit>;
+    /** 正在展开全部命中的文档 sha256 */
+    expandingHitSha?: string | null;
+    /** 点击单条命中摘要跳转正文阅读器指定页 */
+    onOpenHitSnippet?: (record: RegulationRecord, pageNum: number) => void;
+    /** 展开某文档的其余全部命中（调用 focusSha256） */
+    onExpandDocHits?: (record: RegulationRecord) => void;
+    /** 触发单条法规正文解析或重解析 */
+    onParseRecord?: (record: RegulationRecord, forceReparse: boolean) => void;
     /** 空库引导快捷入口 */
     onImportFiles?: () => void;
     onCreateManual?: () => void;
@@ -93,10 +109,124 @@ const IssueIcon: React.FC<{ record: RegulationRecord }> = ({ record }) => {
     );
 };
 
+/** 用 UTF-16 偏移 `[start, end)` 安全渲染 `<mark>` 摘要片段（零 dangerouslySetInnerHTML） */
+function renderHighlightedSnippet(text: string, highlights: HighlightSpan[]): React.ReactNode {
+    if (!highlights || highlights.length === 0) return text;
+    const parts: React.ReactNode[] = [];
+    let cursor = 0;
+    highlights.forEach((span, idx) => {
+        const s = Math.max(cursor, Math.min(text.length, span.start));
+        const e = Math.max(s, Math.min(text.length, span.end));
+        if (s > cursor) {
+            parts.push(text.slice(cursor, s));
+        }
+        if (e > s) {
+            parts.push(
+                <mark
+                    key={idx}
+                    className="rounded-sm px-0.5 bg-brand-weak text-brand font-medium"
+                >
+                    {text.slice(s, e)}
+                </mark>,
+            );
+        }
+        cursor = e;
+    });
+    if (cursor < text.length) {
+        parts.push(text.slice(cursor));
+    }
+    return parts;
+}
+
+const ParseStatusBadge: React.FC<{
+    record: RegulationRecord;
+    state?: ParseStateItem;
+    onRetry?: () => void;
+}> = ({ record, state, onRetry }) => {
+    if (!record.fileName || record.fileMissing) {
+        return <span className="text-3">—</span>;
+    }
+    if (record.notDownloaded || state?.status === 'dataless') {
+        return (
+            <Tooltip title="云端文件或解析缓存尚未下载到本机，下载后即可使用">
+                <span>
+                    <StatusDot tone="warning">未下载</StatusDot>
+                </span>
+            </Tooltip>
+        );
+    }
+    if (record.skipOcr && state?.status !== 'parsed') {
+        return (
+            <Tooltip title="已标记跳过自动正文解析，可在详情中关闭或手动解析">
+                <span>
+                    <StatusDot tone="neutral">已跳过</StatusDot>
+                </span>
+            </Tooltip>
+        );
+    }
+    const status = state?.status ?? 'unparsed';
+    switch (status) {
+        case 'parsed':
+            return (
+                <Tooltip title={`已完成正文解析（共 ${state?.pageCount ?? 0} 页），支持全文检索`}>
+                    <span>
+                        <StatusDot tone="success">已解析</StatusDot>
+                    </span>
+                </Tooltip>
+            );
+        case 'running':
+            return (
+                <Tooltip title="正在后台调用百度文档解析…">
+                    <span>
+                        <StatusDot tone="info">解析中</StatusDot>
+                    </span>
+                </Tooltip>
+            );
+        case 'pending':
+            return (
+                <Tooltip title="已加入后台解析队列，等待处理">
+                    <span>
+                        <StatusDot tone="info">排队中</StatusDot>
+                    </span>
+                </Tooltip>
+            );
+        case 'failed':
+            return (
+                <Tooltip
+                    title={
+                        state?.errorMessage
+                            ? `解析失败：${state.errorMessage}（点击重试）`
+                            : '解析失败（点击重试）'
+                    }
+                >
+                    <button
+                        type="button"
+                        className="inline-flex items-center bg-transparent border-0 p-0 cursor-pointer"
+                        onClick={e => {
+                            e.stopPropagation();
+                            onRetry?.();
+                        }}
+                    >
+                        <StatusDot tone="danger">失败</StatusDot>
+                    </button>
+                </Tooltip>
+            );
+        default:
+            return (
+                <Tooltip title="尚未解析正文，点击右侧操作或打开详情可立即解析">
+                    <span>
+                        <StatusDot tone="neutral">待解析</StatusDot>
+                    </span>
+                </Tooltip>
+            );
+    }
+};
+
 /**
- * 法规列表（设计 Q13：单层表格，不造树；设计 2026-11-22 §2.3：补齐排序、行内快捷操作与多选）。
+ * 法规列表（设计 Q13：单层表格，不造树；设计 2026-11-22 §2.3 + v4 全文检索集成）。
  *
- * 同身份多版本时主行显示最新版，并在标准号后标注「共 N 版」——版本链细节在详情抽屉里。
+ * 同身份多版本时主行显示最新版，并在标准号后标注「共 N 版」——版本链细节在详情抽屉里；
+ * 全文检索命中时在对应行下方直接展开聚合命中文段（页码 + 章节面包屑 + `<mark>` 高亮）。
  */
 const RegulationTable: React.FC<Props> = ({
     records,
@@ -108,6 +238,12 @@ const RegulationTable: React.FC<Props> = ({
     onVerify,
     onOpenAuthority,
     onDelete,
+    parseStates,
+    fulltextHitsBySha,
+    expandingHitSha,
+    onOpenHitSnippet,
+    onExpandDocHits,
+    onParseRecord,
     onImportFiles,
     onCreateManual,
     selectedKeys,
@@ -125,6 +261,17 @@ const RegulationTable: React.FC<Props> = ({
         }
         return map;
     }, [records]);
+
+    const expandedHitRowKeys = React.useMemo(() => {
+        if (!fulltextHitsBySha) return [];
+        const keys: string[] = [];
+        for (const rec of records) {
+            if (rec.contentSha256 && fulltextHitsBySha[rec.contentSha256]?.snippets?.length) {
+                keys.push(regulationRecordKey(rec));
+            }
+        }
+        return keys;
+    }, [records, fulltextHitsBySha]);
 
     const columns: ColumnsType<RegulationRecord> = React.useMemo(() => {
         const cols: ColumnsType<RegulationRecord> = [
@@ -159,7 +306,7 @@ const RegulationTable: React.FC<Props> = ({
             {
                 title: '层级',
                 dataIndex: 'level',
-                width: 92,
+                width: 88,
                 responsive: ['lg'],
                 sorter: (a, b) => (a.level || '').localeCompare(b.level || '', 'zh-CN'),
                 render: (l: string) =>
@@ -168,7 +315,7 @@ const RegulationTable: React.FC<Props> = ({
             {
                 title: '主题域',
                 dataIndex: 'domains',
-                width: 210,
+                width: 190,
                 responsive: ['xl'],
                 render: (domains: string[]) =>
                     domains?.length
@@ -182,7 +329,7 @@ const RegulationTable: React.FC<Props> = ({
             {
                 title: '状态',
                 key: 'status',
-                width: 100,
+                width: 96,
                 sorter: (a, b) => {
                     const sa = statusByKey.get(regulationRecordKey(a)) ?? deriveStatus(a);
                     const sb = statusByKey.get(regulationRecordKey(b)) ?? deriveStatus(b);
@@ -194,9 +341,29 @@ const RegulationTable: React.FC<Props> = ({
                 },
             },
             {
+                title: '正文',
+                key: 'parseStatus',
+                width: 86,
+                responsive: ['lg'],
+                render: (_, rec) => {
+                    const st = rec.contentSha256 ? parseStates?.[rec.contentSha256] : undefined;
+                    return (
+                        <ParseStatusBadge
+                            record={rec}
+                            state={st}
+                            onRetry={
+                                onParseRecord
+                                    ? () => onParseRecord(rec, true)
+                                    : undefined
+                            }
+                        />
+                    );
+                },
+            },
+            {
                 title: '实施日期',
                 dataIndex: 'effectiveAt',
-                width: 112,
+                width: 108,
                 responsive: ['xl'],
                 sorter: (a, b) => {
                     const da = a.effectiveAt || a.publishedAt || '';
@@ -218,8 +385,8 @@ const RegulationTable: React.FC<Props> = ({
             {
                 title: '文件',
                 key: 'file',
-                width: 96,
-                responsive: ['lg'],
+                width: 90,
+                responsive: ['xl'],
                 ...NUMERIC_COLUMN,
                 sorter: (a, b) => (a.fileSize ?? -1) - (b.fileSize ?? -1),
                 render: (_, rec) => {
@@ -237,7 +404,7 @@ const RegulationTable: React.FC<Props> = ({
         ];
 
         const hasRowHandlers = Boolean(
-            onOpenFile || onCopyFile || onRevealFile || onVerify || onOpenAuthority || onDelete,
+            onOpenFile || onCopyFile || onRevealFile || onVerify || onOpenAuthority || onDelete || onParseRecord,
         );
         if (hasRowHandlers) {
             cols.push({
@@ -255,6 +422,7 @@ const RegulationTable: React.FC<Props> = ({
                                 ? '文件尚未下载到本机'
                                 : undefined;
                     const canVerify = isGbStandardNo(rec.standardNo);
+                    const st = rec.contentSha256 ? parseStates?.[rec.contentSha256] : undefined;
 
                     const actions: RowAction[] = [];
                     if (onOpenFile) {
@@ -275,6 +443,19 @@ const RegulationTable: React.FC<Props> = ({
                             disabled: !hasAccessibleFile,
                             disabledReason: fileDisabledReason,
                             onClick: () => onCopyFile(rec),
+                        });
+                    }
+                    if (onParseRecord) {
+                        actions.push({
+                            key: 'parse',
+                            label: st?.status === 'parsed' ? '重新解析正文' : '解析正文',
+                            icon: <SyncOutlined />,
+                            disabled: !hasAccessibleFile || st?.status === 'running',
+                            disabledReason:
+                                st?.status === 'running'
+                                    ? '正在解析中'
+                                    : fileDisabledReason,
+                            onClick: () => onParseRecord(rec, st?.status === 'parsed' || st?.status === 'failed'),
                         });
                     }
                     if (onVerify) {
@@ -323,12 +504,14 @@ const RegulationTable: React.FC<Props> = ({
     }, [
         chains,
         statusByKey,
+        parseStates,
         onOpenFile,
         onCopyFile,
         onRevealFile,
         onVerify,
         onOpenAuthority,
         onDelete,
+        onParseRecord,
     ]);
 
     return (
@@ -339,6 +522,67 @@ const RegulationTable: React.FC<Props> = ({
             columns={columns}
             dataSource={records}
             resetPageKey={resetPageKey}
+            expandable={
+                expandedHitRowKeys.length > 0
+                    ? {
+                          expandedRowKeys: expandedHitRowKeys,
+                          showExpandColumn: false,
+                          expandedRowRender: rec => {
+                              const hit = rec.contentSha256
+                                  ? fulltextHitsBySha?.[rec.contentSha256]
+                                  : undefined;
+                              if (!hit || hit.snippets.length === 0) return null;
+                              const remaining = Math.max(0, hit.totalHits - hit.snippets.length);
+                              const isExpanding = expandingHitSha === rec.contentSha256;
+                              return (
+                                  <div className="pl-2 pr-2 py-1 space-y-1.5">
+                                      {hit.snippets.map((snip, idx) => (
+                                          <button
+                                              key={`${snip.pageNum}-${idx}`}
+                                              type="button"
+                                              onClick={e => {
+                                                  e.stopPropagation();
+                                                  onOpenHitSnippet?.(rec, snip.pageNum);
+                                              }}
+                                              className="w-full text-left rounded-md border border-default surface-inset hover:bg-surface-hover px-2.5 py-1.5 transition-colors cursor-pointer block"
+                                          >
+                                              <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                                                  <span className="px-1.5 py-0.2 rounded surface-container border border-default font-mono text-caption text-2 tabular-nums">
+                                                      P.{snip.pageNum}
+                                                  </span>
+                                                  {snip.headings.length > 0 && (
+                                                      <span className="text-caption text-3 truncate max-w-[460px]">
+                                                          {snip.headings.join(' › ')}
+                                                      </span>
+                                                  )}
+                                              </div>
+                                              <div className="text-aux text-2 leading-relaxed break-words">
+                                                  {renderHighlightedSnippet(snip.text, snip.highlights)}
+                                              </div>
+                                          </button>
+                                      ))}
+                                      {remaining > 0 && onExpandDocHits && (
+                                          <div>
+                                              <Button
+                                                  size="small"
+                                                  type="link"
+                                                  className="px-0 h-auto text-aux"
+                                                  loading={isExpanding}
+                                                  onClick={e => {
+                                                      e.stopPropagation();
+                                                      onExpandDocHits(rec);
+                                                  }}
+                                              >
+                                                  展开其余 {remaining} 处命中（共 {hit.matchedPages.length} 页）
+                                              </Button>
+                                          </div>
+                                      )}
+                                  </div>
+                              );
+                          },
+                      }
+                    : undefined
+            }
             rowSelection={
                 onSelectChange
                     ? {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AssetBatchFieldEditor from '../AssetBatchFieldEditor';
 import { DEFAULT_FACET_VOCAB } from '../../../utils/assetFacets';
@@ -108,5 +108,60 @@ describe('AssetBatchFieldEditor', () => {
         // 切到 facet 目标后值输入器仍在（AutoComplete），占位文案随目标变化
         expect(valueInput()).toBeTruthy();
         expect(screen.getByText('选择或输入（可新增）')).toBeTruthy();
+        expect(screen.getByText('提示：受控属性仅影响「车型资产」筛选与分组，不改动资产文件内的参数行。')).toBeTruthy();
+    });
+
+    it('支持锁定预选参数字段、隐藏仅最新版，并点击「已有值」一键填入自动跳过一致行', async () => {
+        const onSave = vi.fn();
+        const familyRows: FieldEditSourceRow[] = [
+            {
+                fileName: 'a.json',
+                productName: '智云S300 冷藏版',
+                isLatest: true,
+                params: [{ id: '基础信息::车型族群', group: '基础信息', name: '车型族群', value: '冷藏轻卡' }],
+            },
+            {
+                fileName: 'b.json',
+                productName: '智云S300 标准版1',
+                isLatest: true,
+                params: [{ id: '基础信息::车型族群', group: '基础信息', name: '车型族群', value: '轻卡' }],
+            },
+            {
+                fileName: 'c.json',
+                productName: '智云S300 标准版2',
+                isLatest: true,
+                params: [{ id: '基础信息::车型族群', group: '基础信息', name: '车型族群', value: '轻卡' }],
+            },
+        ];
+
+        renderEditor({
+            rows: familyRows,
+            paramFields: [],
+            initialTarget: { layer: 'param', name: '车型族群', group: '基础信息', matchGroup: true },
+            lockTarget: true,
+            paramOnly: true,
+            hideLatestFilter: true,
+            onSave,
+        });
+
+        expect(document.querySelectorAll('.ant-select')[0].querySelector('input')).toBeDisabled();
+        expect(screen.queryByLabelText('仅最新版')).toBeNull();
+        expect(screen.getByRole('button', { name: '轻卡 (2)' })).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: '冷藏轻卡 (1)' }));
+
+        const saveBtn = screen.getByRole('button', { name: /预览并保存（2）/ }).closest('button')!;
+        expect(saveBtn).toBeEnabled();
+        fireEvent.click(saveBtn);
+
+        // 涉及覆盖已有值 → 先弹出二次确认，确认后才提交
+        const confirmTitles = await screen.findAllByText('确认覆盖 2 份资产的已有值？');
+        expect(confirmTitles.length).toBeGreaterThan(0);
+        fireEvent.click(screen.getByRole('button', { name: /确认写入/ }));
+
+        await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+        const payload = onSave.mock.calls[0][0];
+        expect(payload.target).toEqual({ layer: 'param', name: '车型族群', group: '基础信息', matchGroup: true });
+        expect(payload.value).toBe('冷藏轻卡');
+        expect(payload.rows.map((r: { fileName: string }) => r.fileName)).toEqual(['b.json', 'c.json']);
     });
 });

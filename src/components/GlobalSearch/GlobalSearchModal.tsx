@@ -2,12 +2,15 @@ import React from 'react';
 import { Button, Input, Modal, Spin } from 'antd';
 import type { InputRef } from 'antd';
 import {
+    AccountBookOutlined,
     ArrowRightOutlined,
     BookOutlined,
     DatabaseOutlined,
     GlobalOutlined,
     SearchOutlined,
+    ToolOutlined,
 } from '@ant-design/icons';
+import { ENABLE_PROCESS_GUIDE } from '../../constants/featureFlags';
 import { useGlobalSearchStore } from '../../store/globalSearchStore';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useAnnouncementStore } from '../../store/announcementStore';
@@ -475,6 +478,41 @@ const GlobalSearchContent: React.FC = () => {
                                         </button>
                                     );
                                 })}
+                            </div>
+
+                            <div className={`grid gap-2 ${ENABLE_PROCESS_GUIDE ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setPendingGlobalSearch({ tab: 'bom', keyword: '' });
+                                        close();
+                                    }}
+                                    className="vp-pressable w-full flex items-center justify-between gap-2 rounded-lg border border-default surface-inset hover:bg-surface-hover hover:border-[var(--border-hover)] px-3 py-2 text-left"
+                                >
+                                    <span className="inline-flex items-center gap-2 min-w-0 text-aux text-2">
+                                        <AccountBookOutlined className="text-brand shrink-0" />
+                                        <span className="font-medium text-1 shrink-0">整车 BOM</span>
+                                        <span className="text-caption text-3 truncate">成本桥 · 报价对比 · 降本沙盘</span>
+                                    </span>
+                                    <ArrowRightOutlined className="text-[11px] text-3 shrink-0" />
+                                </button>
+                                {ENABLE_PROCESS_GUIDE && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPendingGlobalSearch({ tab: 'process', keyword: '' });
+                                            close();
+                                        }}
+                                        className="vp-pressable w-full flex items-center justify-between gap-2 rounded-lg border border-default surface-inset hover:bg-surface-hover hover:border-[var(--border-hover)] px-3 py-2 text-left"
+                                    >
+                                        <span className="inline-flex items-center gap-2 min-w-0 text-aux text-2">
+                                            <ToolOutlined className="text-brand shrink-0" />
+                                            <span className="font-medium text-1 shrink-0">结构工艺</span>
+                                            <span className="text-caption text-3 truncate">安装图谱 · 开模 ROI · 防错库</span>
+                                        </span>
+                                        <ArrowRightOutlined className="text-[11px] text-3 shrink-0" />
+                                    </button>
+                                )}
                             </div>
 
                             <div className="text-caption text-3 text-center pt-1">

@@ -314,7 +314,7 @@ export const SLIDER_PARAM_LIST: SliderParamMeta[] = [
   },
   {
     key: 'lidarSetbackMm',
-    domain: 'dynamics',
+    domain: 'perception',
     label: '主雷达前缘退缩',
     unit: 'mm',
     min: 0,
@@ -324,7 +324,7 @@ export const SLIDER_PARAM_LIST: SliderParamMeta[] = [
   },
   {
     key: 'lidarVfovDownDeg',
-    domain: 'dynamics',
+    domain: 'perception',
     label: '主雷达下视半角',
     unit: '°',
     min: 8,

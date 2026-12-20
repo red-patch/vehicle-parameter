@@ -15,10 +15,10 @@ export type AssetFacetDim = 'manufacturer' | 'vehicleFamily' | 'batteryBrand' | 
  * 只做「读当前值 → 判定 → 生成写计划/写结果」，读写盘由调用方负责。
  */
 
-/** 字段目标：受控属性维度，或参数层的某个受控字段名 */
+/** 字段目标：受控属性维度，或参数层的某个受控字段名（matchGroup 为 true 时按分组+字段名精确匹配） */
 export type FieldTarget =
     | { layer: 'facet'; dim: AssetFacetDim }
-    | { layer: 'param'; name: string; group?: string };
+    | { layer: 'param'; name: string; group?: string; matchGroup?: boolean };
 
 /** 单行的写入判定 */
 export type FieldEditVerdict = 'fill' | 'overwrite' | 'same' | 'addRow';
@@ -54,6 +54,17 @@ export const isSameFieldValue = (a: unknown, b: unknown): boolean =>
 
 export const isFacetTarget = (t: FieldTarget): t is { layer: 'facet'; dim: AssetFacetDim } => t.layer === 'facet';
 
+const matchesParamTarget = (
+    p: VehicleParameter,
+    target: { name: string; group?: string; matchGroup?: boolean },
+): boolean => {
+    if (p.name !== target.name) return false;
+    if (target.matchGroup && target.group) {
+        return (p.group || '').trim() === target.group.trim();
+    }
+    return true;
+};
+
 /** 读取某行在给定字段目标下的当前值 */
 export const readFieldValue = (
     row: FieldEditSourceRow,
@@ -63,7 +74,7 @@ export const readFieldValue = (
         const raw = row.facets ? (row.facets[target.dim] as string | number | null | undefined) : null;
         return { value: raw ?? null, hitCount: 1 };
     }
-    const hits = row.params.filter(p => p.name === target.name);
+    const hits = row.params.filter(p => matchesParamTarget(p, target));
     return { value: hits.length > 0 ? hits[0].value : null, hitCount: hits.length };
 };
 
@@ -106,7 +117,7 @@ export const buildFieldEditPlan = (
  */
 export const applyParamFieldEdit = (
     params: VehicleParameter[],
-    target: { layer: 'param'; name: string; group?: string },
+    target: { layer: 'param'; name: string; group?: string; matchGroup?: boolean },
     value: string | number,
     nowIso: string,
 ): VehicleParameter[] => {
@@ -115,7 +126,7 @@ export const applyParamFieldEdit = (
     let changed = 0;
 
     const next = params.map(p => {
-        if (p.name !== name) return p;
+        if (!matchesParamTarget(p, target)) return p;
         matched += 1;
         if (isSameFieldValue(p.value, value)) return p;
         changed += 1;
@@ -151,3 +162,61 @@ export const FACET_DIM_LABELS: Record<AssetFacetDim, string> = {
 
 /** 资产级可批量维护的 5 个受控属性维度 */
 export const ASSET_LEVEL_FACET_DIMS: AssetFacetDim[] = ['vehicleFamily', 'manufacturer', 'batteryBrand', 'capacityKwh', 'admissionLevel'];
+
+/**
+ * 汇总批量维护抽屉的参数字段候选项：
+ * 先取候选资产实际存在的参数字段（附首个非空分组名，按分组/名称排序），
+ * 再补入不在上述集合中的受控枚举词表字段名。
+ */
+export const collectParamFieldOptions = (
+    rows: FieldEditSourceRow[],
+    enumNames: string[],
+): Array<{ name: string; group?: string }> => {
+    const present = new Map<string, string | undefined>();
+    for (const row of rows) {
+        for (const param of row.params) {
+            const name = (param.name ?? '').trim();
+            if (!name) continue;
+            const group = (param.group ?? '').trim() || undefined;
+            if (!present.has(name)) {
+                present.set(name, group);
+            } else if (!present.get(name) && group) {
+                present.set(name, group);
+            }
+        }
+    }
+
+    const fromRows = Array.from(present.entries())
+        .map(([name, group]) => ({ name, group }))
+        .sort((a, b) => {
+            const gCmp = (a.group || '').localeCompare(b.group || '', 'zh-CN');
+            if (gCmp !== 0) return gCmp;
+            return a.name.localeCompare(b.name, 'zh-CN');
+        });
+
+    const extraEnum = Array.from(new Set(enumNames.map(n => n.trim()).filter(n => n && !present.has(n))))
+        .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+        .map(name => ({ name, group: undefined }));
+
+    return [...fromRows, ...extraEnum];
+};
+
+/** 统计候选行在指定字段下已有的非空去重取值及出现次数（频次降序，同频按中文序） */
+export const collectExistingFieldValueCounts = (
+    rows: FieldEditSourceRow[],
+    target: FieldTarget,
+): Array<{ value: string; count: number }> => {
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+        const { value } = readFieldValue(row, target);
+        if (isEmptyFieldValue(value)) continue;
+        const text = String(value).trim();
+        counts.set(text, (counts.get(text) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => {
+            if (b.count !== a.count) return b.count - a.count;
+            return a.value.localeCompare(b.value, 'zh-CN');
+        });
+};

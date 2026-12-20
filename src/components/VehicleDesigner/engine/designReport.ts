@@ -1,3 +1,4 @@
+import { SEMANTIC_LIGHT } from '../../../design-tokens';
 import {
   buildMarkdownTable,
   buildReportFileBase,
@@ -58,7 +59,7 @@ function buildSpecGroups(p: VehicleParams, d: DerivedMetrics) {
       group: '机动、动力与 L4 感知',
       rows: [
         ['转向形式 / 前轮最大转角', `${p.isFourWheelSteer ? '四轮转向 (4WS)' : '前轮转向 (2WS)'} / ${p.maxSteerAngleDeg}°`, '-'],
-        ['最小转弯半径 / U 形通道宽', `${d.turningRadiusOuterM} m / ${d.uTurnCorridorM} m`, 'm'],
+        ['最小外廓转弯半径 / 通道宽 (轮心 R_fo)', `${d.turningRadiusBodyOuterM} m / ${d.uTurnCorridorM} m (${d.turningRadiusWheelOuterM} m)`, 'm'],
         ['电机峰值功率 / 扭矩', `${p.motorPeakPowerKw} kW / ${p.motorPeakTorqueNm} N·m`, '-'],
         ['最大爬坡度 / 抗侧翻 SSF', `${d.maxGradePct}% / ${d.staticStabilityFactor}`, '-'],
         ['主雷达安装高度 / 前向补盲', `${Math.round(d.lidarHeightMm)} mm / ${p.hasFrontBlindLidar ? '已配置' : '未配置'}`, '-'],
@@ -124,7 +125,7 @@ export function exportDesignHtmlReport(
     ? buildReportSection(
         '工程视图快照',
         1,
-        `<div style="margin-top:12px;border:1px solid #E4E7EC;border-radius:8px;overflow:hidden;background:#FAFBFD;">${svgMarkup}</div>`,
+        `<div style="margin-top:12px;border:1px solid ${SEMANTIC_LIGHT['--border-default']};border-radius:8px;overflow:hidden;background:${SEMANTIC_LIGHT['--surface-1']};">${svgMarkup}</div>`,
         'info',
       )
     : '';
@@ -141,7 +142,7 @@ export function exportDesignHtmlReport(
       { label: '有效内空容积 (m³)', value: params.innerCargoVolume, tone: 'brand' },
       { label: '预估满载续航 (km)', value: derived.estimatedRangeKm, tone: 'success' },
       { label: '额定载重 (kg)', value: params.payloadKg, tone: 'asset' },
-      { label: '最小转弯半径 (m)', value: derived.turningRadiusOuterM, tone: 'neutral' },
+      { label: '最小外廓转弯半径 (m)', value: derived.turningRadiusBodyOuterM, tone: 'neutral' },
       { label: '体检阻塞项', value: errorCount, tone: errorCount > 0 ? 'danger' : 'success' },
     ],
     content: `${svgSection}${healthSection}${specSections}`,

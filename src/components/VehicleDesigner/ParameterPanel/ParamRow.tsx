@@ -89,7 +89,7 @@ const ParamRow = memo(
             {formulaHint && (
               <Tooltip title={formulaHint}>
                 <LinkOutlined
-                  style={{ fontSize: 11, color: 'var(--brand)', flexShrink: 0 }}
+                  style={{ fontSize: "var(--fs-caption)", color: 'var(--brand)', flexShrink: 0 }}
                 />
               </Tooltip>
             )}

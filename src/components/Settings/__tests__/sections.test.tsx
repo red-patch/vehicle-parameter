@@ -77,9 +77,9 @@ describe('设置各分类', () => {
         expect(themeCalls.setDarkMode).toHaveBeenCalledWith(true);
     });
 
-    it('外观：切字号写 settingsStore', () => {
+    it('外观：切字号与密度写 settingsStore', () => {
         render(<AppearanceSection />);
-        fireEvent.click(screen.getByRole('radio', { name: '大' }));
+        fireEvent.click(screen.getByRole('radio', { name: '舒展' }));
         expect(useSettingsStore.getState().fontSize).toBe('large');
     });
 

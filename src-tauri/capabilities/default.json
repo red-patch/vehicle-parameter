@@ -30,17 +30,26 @@
     "fs:default",
     "fs:allow-read-text-file",
     "fs:allow-write-text-file",
+    "fs:allow-read-file",
+    "fs:allow-write-file",
     "fs:allow-exists",
     "fs:allow-read-dir",
     "fs:allow-rename",
     "fs:allow-mkdir",
     "fs:allow-remove",
     "fs:allow-copy-file",
+    "fs:allow-stat",
     {
       "identifier": "fs:scope",
       "allow": [
         {
           "path": "**"
+        },
+        {
+          "path": "$APPDATA/adas-scenarios"
+        },
+        {
+          "path": "$APPDATA/adas-scenarios/**"
         }
       ]
     }

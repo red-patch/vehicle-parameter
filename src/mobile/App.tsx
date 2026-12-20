@@ -383,7 +383,7 @@ const App: React.FC = () => {
                 </header>
                 <main className="m-content" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <section className="m-card" style={{ textAlign: 'center', padding: '26px 16px' }}>
-                        <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>
+                        <div style={{ fontSize: "var(--fs-section)", fontWeight: 600, marginBottom: 6 }}>
                             {phase === 'paused' ? '手机访问已暂停' : '电脑端暂未在线'}
                         </div>
                         <p className="m-subtitle" style={{ margin: '0 0 16px' }}>

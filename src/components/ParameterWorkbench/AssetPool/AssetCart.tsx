@@ -1,6 +1,6 @@
 import React, { useMemo, useCallback } from 'react';
-import { Button } from 'antd';
-import { ArrowRightOutlined, InboxOutlined, CloseOutlined } from '@ant-design/icons';
+import { Button, Tooltip } from 'antd';
+import { ArrowRightOutlined, EditOutlined, InboxOutlined, CloseOutlined } from '@ant-design/icons';
 import { useShallow } from 'zustand/react/shallow';
 import { useVehicleStore } from '../../../store/vehicleStore';
 import { useAssetLibrarySnapshot } from '../../../hooks/useAssetLibrarySnapshot';
@@ -23,11 +23,13 @@ export interface AssetCartProps {
     onLocateAsset?: (fileName: string) => void;
     onGoCompare?: () => void;
     onGoFill?: () => void;
+    /** 对工作集中的资产车批量修改字段 */
+    onOpenFieldEditor?: (fileNames: string[]) => void;
     /** 收起浮层（浮动购物车模式） */
     onClose?: () => void;
 }
 
-const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoCompare, onGoFill, onClose }) => {
+const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoCompare, onGoFill, onOpenFieldEditor, onClose }) => {
     const {
         removeActiveAsset,
         setCompareProducts,
@@ -140,6 +142,11 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
     // 一次性清空 + toast 可撤销（逐个 removeActiveAsset 会触发 N 次磁盘同步）
     const handleClearAll = clearWorkspace;
 
+    const assetFileNames = useMemo(
+        () => activeVehicles.filter(v => v.source === 'asset').map(v => v.fileName),
+        [activeVehicles],
+    );
+
     return (
         <div className="h-full flex flex-col surface-container">
             {/* 头部 */}
@@ -192,6 +199,16 @@ const AssetCart: React.FC<AssetCartProps> = ({ onFocusFile, onLocateAsset, onGoC
             {/* 底部 CTA */}
             {activeVehicles.length > 0 && (
                 <div className="flex-none px-3 py-3 border-t border-default flex items-center gap-2">
+                    {onOpenFieldEditor && assetFileNames.length > 0 && (
+                        <Tooltip title="批量修改工作集中资产车的字段值">
+                            <Button
+                                icon={<EditOutlined />}
+                                onClick={() => onOpenFieldEditor(assetFileNames)}
+                            >
+                                改字段
+                            </Button>
+                        </Tooltip>
+                    )}
                     {onGoFill && (
                         <Button className="flex-1" onClick={onGoFill}>
                             去填报

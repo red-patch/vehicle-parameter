@@ -1,8 +1,13 @@
 import { REGULATION_PROFILES } from '../deriveParams';
+import type { SensorOcclusionDiagnostic } from '../sensorKit/types';
 import type { DerivedMetrics, HealthIssue, VehicleParams } from '../types';
 
 /** 工程物理约束与 L4 法规红线全量体检（纯函数） */
-export function evaluateHealth(params: VehicleParams, derived: DerivedMetrics): HealthIssue[] {
+export function evaluateHealth(
+  params: VehicleParams,
+  derived: DerivedMetrics,
+  sensorOcclusionDiagnostics?: SensorOcclusionDiagnostic[],
+): HealthIssue[] {
   const issues: HealthIssue[] = [];
 
   // 1. 轮包干涉校验
@@ -117,8 +122,9 @@ export function evaluateHealth(params: VehicleParams, derived: DerivedMetrics): 
     });
   }
 
-  // 9. L4 感知：后向视野被货厢遮挡
-  if (derived.rearLidarBlocked) {
+  // 9. L4 感知：后向视野被货厢遮挡（当未传入多传感器自遮挡诊断时走旧版单雷达启发式）
+  const hasMultiSensorDiagnostics = Array.isArray(sensorOcclusionDiagnostics);
+  if (!hasMultiSensorDiagnostics && derived.rearLidarBlocked) {
     const suggestedHeight = Math.round(params.overallHeight + 60);
     issues.push({
       id: 'rear-lidar-blocked',
@@ -127,7 +133,7 @@ export function evaluateHealth(params: VehicleParams, derived: DerivedMetrics): 
       title: '主雷达低于货厢顶面（存在后向遮挡）',
       detail: `当前货厢高出主雷达 ${Math.round(params.overallHeight - params.sensorTopHeight)}mm，后向形成约 ${derived.rearBlockedAngleDeg}° 盲区`,
       targetKey: 'sensorTopHeight',
-      domain: 'dynamics',
+      domain: 'perception',
       quickFix: {
         label: `抬高雷达至 ${suggestedHeight}mm`,
         patch: { sensorTopHeight: suggestedHeight },
@@ -136,20 +142,42 @@ export function evaluateHealth(params: VehicleParams, derived: DerivedMetrics): 
   }
 
   // 10. L4 感知：车头近场盲区过大
-  if (!params.hasFrontBlindLidar && derived.frontBlindSpotM > 4.5) {
+  if ((!params.sensorKit && !params.hasFrontBlindLidar && derived.frontBlindSpotM > 4.5) || (params.sensorKit && derived.frontBlindSpotM > 4.5)) {
     issues.push({
       id: 'front-blind-large',
       severity: 'warning',
       category: 'perception',
       title: `车头近场盲区偏大（${derived.frontBlindSpotM}m）`,
-      detail: '主雷达被前舱遮挡或下视角不足，建议增大下视 VFOV 或加装前向补盲雷达',
-      targetKey: 'hasFrontBlindLidar',
-      domain: 'dynamics',
-      quickFix: {
-        label: '加装前向补盲雷达',
-        patch: { hasFrontBlindLidar: true },
-      },
+      detail: params.sensorKit
+        ? '当前多传感器套件前向贴地盲区偏大，建议调整前补盲俯仰角或增加前保险杠补盲节点'
+        : '主雷达被前舱遮挡或下视角不足，建议增大下视 VFOV 或加装前向补盲雷达',
+      targetKey: params.sensorKit ? 'sensorKit' : 'hasFrontBlindLidar',
+      domain: 'perception',
+      ...(params.sensorKit
+        ? {}
+        : {
+            quickFix: {
+              label: '加装前向补盲雷达',
+              patch: { hasFrontBlindLidar: true },
+            },
+          }),
     });
+  }
+
+  // 10b. 多传感器自遮挡诊断（规范基准态下近场 0–5m 理论格数 >= 20 且遮挡率 >= 25% 触发）
+  if (sensorOcclusionDiagnostics) {
+    for (const diag of sensorOcclusionDiagnostics) {
+      if (diag.skippedLowSample || diag.occludedRatio < 0.25) continue;
+      issues.push({
+        id: `sensor-occluded-${diag.sensorId}`,
+        severity: 'warning',
+        category: 'perception',
+        title: `传感器 ${diag.code} 自遮挡偏高（${Math.round(diag.occludedRatio * 100)}%）`,
+        detail: `${diag.name} 近场 0–5m 理论视野有 ${diag.occludedCells}/${diag.theoreticalCells} 格被车身/支架遮挡，建议外移安装偏置或调整俯仰角`,
+        targetKey: 'sensorKit',
+        domain: 'perception',
+      });
+    }
   }
 
   // 11. 法规场景红线校验

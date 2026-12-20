@@ -46,6 +46,8 @@ vi.mock('../../../store/regulationStore', () => ({
 }));
 
 import SettingsModal from '../SettingsModal';
+import { formatAppVersion } from '../../../constants/app';
+import { version as pkgVersion } from '../../../../package.json';
 
 /** 每个用例前把 store 复位——SettingsModal 直接读它，不通过 props */
 function resetStore() {
@@ -132,5 +134,17 @@ describe('SettingsModal', () => {
 
         delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
         vi.doUnmock('@tauri-apps/api/event');
+    });
+
+    it('formatAppVersion 带 commit 时显示短哈希，空 commit 时回退为纯版本号', () => {
+        expect(formatAppVersion('4.16.0', '329a5ba')).toBe('v4.16.0 (329a5ba)');
+        expect(formatAppVersion('4.16.0', '  329a5ba  ')).toBe('v4.16.0 (329a5ba)');
+        expect(formatAppVersion('4.16.0', '')).toBe('v4.16.0');
+    });
+
+    it('侧栏底栏渲染格式化后的版本号', () => {
+        useSettingsStore.setState({ isOpen: true, activeSection: 'appearance' });
+        render(<SettingsModal />);
+        expect(screen.getByText(formatAppVersion(pkgVersion))).toBeInTheDocument();
     });
 });

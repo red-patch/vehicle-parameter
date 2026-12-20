@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -48,12 +49,16 @@ function parseTextJson(res: Awaited<ReturnType<Client['callTool']>>): Record<str
 }
 
 describe('VPW MCP end-to-end via InMemoryTransport', () => {
-    it('exposes strictly 13 read-only tools & 2 resources by default and serves all workflows', async () => {
+    it('exposes strictly 19 read-only + ADAS scenario tools & 2 resources by default and serves all workflows', async () => {
         const { client, close } = await connectClient(false);
         try {
             const toolsRes = await client.listTools();
             const names = toolsRes.tools.map(t => t.name).sort();
             expect(names).toEqual([
+                'get_adas_scenario',
+                'get_adas_scene_schema',
+                'list_adas_scenarios',
+                'save_adas_scenario',
                 'vpw_compare_vehicles',
                 'vpw_compare_with_announcement',
                 'vpw_get_announcement_detail',
@@ -63,7 +68,9 @@ describe('VPW MCP end-to-end via InMemoryTransport', () => {
                 'vpw_global_search',
                 'vpw_governance_audit',
                 'vpw_library_overview',
+                'vpw_read_regulation_pages',
                 'vpw_search_announcements',
+                'vpw_search_regulation_fulltext',
                 'vpw_search_regulations',
                 'vpw_search_vehicles',
                 'vpw_smart_extract',
@@ -224,6 +231,207 @@ describe('VPW MCP end-to-end via InMemoryTransport', () => {
                 arguments: { opId: app.opId },
             }));
             expect(rb.targetOpId).toBe(app.opId);
+        } finally {
+            await close();
+        }
+    });
+
+    it('supports regulation fulltext search, superseded filtering, coverage cap, and bounded page reading', async () => {
+        const { client, root, close } = await connectClient(false);
+        try {
+            const regDir = join(root, '法规标准');
+            const parsedDir = join(regDir, '_parsed');
+            mkdirSync(parsedDir, { recursive: true });
+
+            const shaCurrent = 'aaaaaaaaaaaaaaaa111111111111111111111111111111111111111111111111';
+            const shaOld = 'bbbbbbbbbbbbbbbb222222222222222222222222222222222222222222222222';
+            const shaMultiOld = 'cccccccccccccccc333333333333333333333333333333333333333333333333';
+
+            // 写入 12 页现行文档解析缓存（用于验证多词文档级 AND、纯文本片段无 <mark> 与 >10 页截断）
+            const currentPages = Array.from({ length: 12 }, (_, idx) => ({
+                pageNum: idx + 1,
+                headings: [`第${idx + 1}章 技术要求`],
+                markdown:
+                    idx === 0
+                        ? '# 第1章\n\n车辆在 **AEB** 触发后应保持横向稳定。'
+                        : idx === 2
+                            ? '## 试验方法\n\n热失控预警信号应在 5 min 内发出。'
+                            : `第 ${idx + 1} 页常规条款说明。`,
+                isBlank: false,
+            }));
+            writeFileSync(
+                join(parsedDir, `${shaCurrent.slice(0, 16)}.json`),
+                JSON.stringify({ schemaVersion: 1, sha256: shaCurrent, pageCount: 12, pages: currentPages }),
+            );
+
+            // 写入旧版已替代文档解析缓存（用于验证默认排除旧版 vs includeSuperseded=true）
+            writeFileSync(
+                join(parsedDir, `${shaOld.slice(0, 16)}.json`),
+                JSON.stringify({
+                    schemaVersion: 1,
+                    sha256: shaOld,
+                    pageCount: 2,
+                    pages: [
+                        { pageNum: 1, headings: ['旧版条款'], markdown: 'AEB 与 热失控 旧版条款。', isBlank: false },
+                    ],
+                }),
+            );
+
+            // 写入无现行版本的多版本废止标准（验证按版本降序回退）
+            writeFileSync(
+                join(parsedDir, `${shaMultiOld.slice(0, 16)}.json`),
+                JSON.stringify({
+                    schemaVersion: 1,
+                    sha256: shaMultiOld,
+                    pageCount: 2,
+                    pages: [{ pageNum: 1, headings: ['2020版'], markdown: '2020版废止内容。', isBlank: false }],
+                }),
+            );
+
+            // 更新 _regulations.json：绑定 sha256 并追加 25 条未解析记录以验证 unparsedSample 上限 20
+            const sidecarPath = join(regDir, '_regulations.json');
+            const sidecar = JSON.parse(readFileSync(sidecarPath, 'utf-8')) as {
+                records: Array<Record<string, unknown>>;
+            };
+            sidecar.records[0].contentSha256 = shaCurrent;
+            sidecar.records[1].fileName = 'GB_T 40857-2021.pdf';
+            sidecar.records[1].contentSha256 = shaOld;
+            sidecar.records.push(
+                {
+                    version: '1.0',
+                    standardNo: 'GB 99999',
+                    year: '2020',
+                    title: '仅存旧版标准',
+                    level: '国标',
+                    domains: ['信息安全'],
+                    publishedAt: '2020-01-01',
+                    effectiveAt: '2020-06-01',
+                    status: '废止',
+                    statusOverridden: true,
+                    replaces: [],
+                    fileName: 'GB 99999-2020.pdf',
+                    contentSha256: shaMultiOld,
+                    fileSize: 10,
+                    fileMissing: false,
+                    notDownloaded: false,
+                    textLayer: 'has',
+                    knowledgeCards: [],
+                    note: '',
+                    updatedAt: '2026-10-01T00:00:00.000Z',
+                },
+                {
+                    version: '1.0',
+                    standardNo: 'GB 99999',
+                    year: '2015',
+                    title: '仅存旧版标准（更早）',
+                    level: '国标',
+                    domains: ['信息安全'],
+                    publishedAt: '2015-01-01',
+                    effectiveAt: '2015-06-01',
+                    status: '废止',
+                    statusOverridden: true,
+                    replaces: [],
+                    fileName: 'GB 99999-2015.pdf',
+                    contentSha256: null,
+                    fileSize: 10,
+                    fileMissing: false,
+                    notDownloaded: false,
+                    textLayer: 'has',
+                    knowledgeCards: [],
+                    note: '',
+                    updatedAt: '2026-10-01T00:00:00.000Z',
+                },
+            );
+            for (let i = 0; i < 25; i += 1) {
+                sidecar.records.push({
+                    version: '1.0',
+                    standardNo: `QC/T ${1000 + i}`,
+                    year: '2024',
+                    title: `未解析示例标准 ${i}`,
+                    level: '行标',
+                    domains: ['智能驾驶'],
+                    publishedAt: '2024-01-01',
+                    effectiveAt: '2024-06-01',
+                    status: '现行',
+                    statusOverridden: false,
+                    replaces: [],
+                    fileName: `QCT_${1000 + i}.pdf`,
+                    contentSha256: null,
+                    fileSize: 10,
+                    fileMissing: false,
+                    notDownloaded: false,
+                    textLayer: 'has',
+                    knowledgeCards: [],
+                    note: '',
+                    updatedAt: '2026-10-01T00:00:00.000Z',
+                });
+            }
+            writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2));
+
+            // 1. 现有工具返回 parsed / pageCount / contentSha256
+            const det = parseTextJson(await client.callTool({
+                name: 'vpw_get_regulation_detail',
+                arguments: { standardNo: 'GB 44495' },
+            }));
+            expect(det.parsed).toBe(true);
+            expect(det.pageCount).toBe(12);
+            expect(det.contentSha256).toBe(shaCurrent);
+
+            // 2. 多词跨页文档级 AND + 默认排除旧版 + 纯文本片段无 <mark> + unparsedSample 封顶 20
+            const ftDefault = parseTextJson(await client.callTool({
+                name: 'vpw_search_regulation_fulltext',
+                arguments: { query: 'aeb 热失控' },
+            }));
+            expect(ftDefault.totalMatchedDocs).toBe(1);
+            const ftItems = ftDefault.items as Array<{ standardNo: string; snippets: Array<{ text: string }> }>;
+            expect(ftItems[0].standardNo).toBe('GB 44495');
+            expect(ftItems[0].snippets.every(s => !s.text.includes('<mark'))).toBe(true);
+            const cov = ftDefault.coverage as { unparsedSample: unknown[]; unparsedCount: number };
+            expect(cov.unparsedCount).toBe(25);
+            expect(cov.unparsedSample.length).toBe(20);
+
+            // 3. includeSuperseded=true 时可命中旧版
+            const ftWithOld = parseTextJson(await client.callTool({
+                name: 'vpw_search_regulation_fulltext',
+                arguments: { query: 'AEB 热失控', includeSuperseded: true },
+            }));
+            expect(ftWithOld.totalMatchedDocs).toBe(2);
+
+            // 4. 按页读取：省略 endPage 默认单页
+            const singlePage = parseTextJson(await client.callTool({
+                name: 'vpw_read_regulation_pages',
+                arguments: { standardNo: 'GB 44495', startPage: 3 },
+            }));
+            expect(singlePage.startPage).toBe(3);
+            expect(singlePage.endPage).toBe(3);
+            expect(singlePage.truncated).toBe(false);
+            expect((singlePage.pages as unknown[]).length).toBe(1);
+
+            // 5. 按页读取：超过 10 页自动截断并返回 nextStartPage
+            const trunc = parseTextJson(await client.callTool({
+                name: 'vpw_read_regulation_pages',
+                arguments: { standardNo: 'GB 44495', startPage: 1, endPage: 12 },
+            }));
+            expect(trunc.endPage).toBe(10);
+            expect(trunc.truncated).toBe(true);
+            expect(trunc.nextStartPage).toBe(11);
+            expect((trunc.pages as unknown[]).length).toBe(10);
+
+            // 6. 按页读取：startPage > pageCount 返回明确错误与总页数
+            const outOfRangeRes = await client.callTool({
+                name: 'vpw_read_regulation_pages',
+                arguments: { standardNo: 'GB 44495', startPage: 99 },
+            });
+            expect(outOfRangeRes.isError).toBe(true);
+            const outOfRange = parseTextJson(outOfRangeRes);
+            expect((outOfRange.details as { pageCount: number }).pageCount).toBe(12);
+
+            // 7. 无现行版本时按版本降序回退到 2020 版
+            const fallback = parseTextJson(await client.callTool({
+                name: 'vpw_read_regulation_pages',
+                arguments: { standardNo: 'GB 99999', startPage: 1 },
+            }));
+            expect(fallback.year).toBe('2020');
         } finally {
             await close();
         }

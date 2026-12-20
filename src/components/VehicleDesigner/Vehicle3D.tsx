@@ -14,11 +14,20 @@ import {
   PerspectiveCamera,
   Text,
 } from '@react-three/drei';
-import { Button, Checkbox, Popover } from 'antd';
+import { Button, Checkbox, Popover, Segmented, Switch, Tooltip } from 'antd';
 import { TagOutlined } from '@ant-design/icons';
 import { configureTextBuilder } from 'troika-three-text';
 import { useThemeStore } from '../../store/themeStore';
 import { deriveAllMetrics } from './deriveParams';
+import SensorKit3D from './sensorKit/SensorKit3D';
+import type {
+  BlindSpotGrid,
+  CompareSliceMode,
+  FrustumDisplayMode,
+  SensorHudState,
+  SensorModality,
+} from './sensorKit/types';
+import { DEFAULT_SENSOR_HUD_STATE } from './sensorKit/useSensorBlindSpot';
 import type { CanvasOverlays, SavedConfig, VehicleParams } from './types';
 
 // 本地拉丁字体：离线/弱网不挂起 3D 场景
@@ -210,12 +219,26 @@ const VehicleModel = ({
   isDark,
   overlays,
   annotationSettings = {},
+  sensorGrid,
+  showSlicePlane,
+  hudState,
+  onSelectSensor,
+  clipHalfWidthM,
+  vehicleIndex,
+  interactiveSensor,
 }: {
   params: VehicleParams;
   isGhost: boolean;
   isDark: boolean;
   overlays: CanvasOverlays;
   annotationSettings?: AnnotationSettings;
+  sensorGrid?: BlindSpotGrid | null;
+  showSlicePlane: boolean;
+  hudState: SensorHudState;
+  onSelectSensor?: (sensorId: string | null) => void;
+  clipHalfWidthM?: number;
+  vehicleIndex: number;
+  interactiveSensor: boolean;
 }) => {
   const derived = useMemo(() => deriveAllMetrics(params), [params]);
 
@@ -272,8 +295,6 @@ const VehicleModel = ({
   const cargoX = L / 2 - fmL - gap - cL / 2;
   const frontWheelX = L / 2 - ohF;
   const rearWheelX = frontWheelX - wb;
-  const lidarX = L / 2 - mm2m(params.lidarSetbackMm);
-  const lidarY = mm2m(params.sensorTopHeight);
 
   const groundZ = W / 2 + 0.9;
   const labelOutline = isDark ? '#0e131b' : '#ffffff';
@@ -290,8 +311,6 @@ const VehicleModel = ({
   const ghostProps = isGhost
     ? { opacity: 0.28, transparent: true, color: '#f97316' }
     : {};
-
-  const blindM = derived.frontBlindSpotM;
 
   return (
     <group>
@@ -352,22 +371,6 @@ const VehicleModel = ({
         <Edges color={isGhost ? '#f97316' : '#d97706'} threshold={15} lineWidth={1.2} />
       </mesh>
 
-      {/* 顶置激光雷达 + 前向补盲 */}
-      {!isGhost && (
-        <>
-          <mesh position={[lidarX, lidarY + 0.055, 0]} castShadow>
-            <cylinderGeometry args={[0.075, 0.085, 0.11, 24]} />
-            <meshPhysicalMaterial color="#0f172a" roughness={0.25} metalness={0.7} />
-          </mesh>
-          {params.hasFrontBlindLidar && (
-            <mesh position={[L / 2 + 0.02, pH + 0.12, 0]}>
-              <boxGeometry args={[0.05, 0.08, 0.18]} />
-              <meshPhysicalMaterial color="#0c9a68" roughness={0.3} metalness={0.5} />
-            </mesh>
-          )}
-        </>
-      )}
-
       {/* 四轮（真实轮径 + 胎宽） */}
       <group>
         <Wheel position={[frontWheelX, wr, tw / 2]} radius={wr} width={tireW} isGhost={isGhost} />
@@ -376,32 +379,21 @@ const VehicleModel = ({
         <Wheel position={[rearWheelX, wr, -tw / 2]} radius={wr} width={tireW} isGhost={isGhost} />
       </group>
 
-      {/* 3D 近场盲区地面示意 */}
-      {!isGhost && overlays.perception && blindM > 0.05 && (
-        <group>
-          <mesh position={[L / 2 + blindM / 2, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[blindM, CW * 0.9]} />
-            <meshBasicMaterial color="#e5484d" transparent opacity={0.26} side={THREE.DoubleSide} />
-          </mesh>
-          <Line
-            points={[
-              [lidarX, lidarY, 0],
-              [L / 2 + blindM, 0.02, 0],
-            ]}
-            color="#0c9a68"
-            lineWidth={1.5}
-          />
-          <Billboard position={[L / 2 + blindM / 2, 0.25, 0]} follow>
-            <Text
-              fontSize={0.18}
-              color="#e5484d"
-              outlineWidth={0.02}
-              outlineColor={labelOutline}
-            >
-              {`盲区 ${blindM}m`}
-            </Text>
-          </Billboard>
-        </group>
+      {/* 统一多传感器 3D 立体渲染通道（载体 + 传感器微实体 + 视锥 + 可升降热力切片） */}
+      {!isGhost && (
+        <SensorKit3D
+          params={params}
+          isDark={isDark}
+          showSlicePlane={showSlicePlane}
+          blindSpotGrid={sensorGrid}
+          frustumMode={hudState.frustumMode}
+          modalityFilter={hudState.modalityFilter}
+          selectedSensorId={hudState.selectedSensorId}
+          onSelectSensor={onSelectSensor}
+          clipHalfWidthM={clipHalfWidthM}
+          vehicleIndex={vehicleIndex}
+          interactive={interactiveSensor}
+        />
       )}
 
       {/* 3D 尺寸标注 */}
@@ -538,17 +530,26 @@ const VehicleScene = ({
   annotationSettings,
   overlays,
   isDark,
+  hudState,
+  compareGrids,
+  focusedCompareId,
+  onSelectSensor,
 }: {
   configs: DisplayConfig[];
   annotationSettings: AnnotationSettings;
   overlays: CanvasOverlays;
   isDark: boolean;
+  hudState: SensorHudState;
+  compareGrids: Record<string, BlindSpotGrid>;
+  focusedCompareId: string;
+  onSelectSensor?: (sensorId: string | null) => void;
 }) => {
   const spacing = 4.2;
   const totalWidth = (configs.length - 1) * spacing;
   const startZ = -totalWidth / 2;
   const maxL = Math.max(...configs.map(c => mm2m(c.params.actualOverallLength || c.params.overallLength)));
   const cameraDistance = Math.max(maxL * 1.75, 5.8) + (configs.length > 1 ? configs.length * 1.8 : 0);
+  const isMultiVehicle = configs.length > 1;
 
   return (
     <>
@@ -598,6 +599,16 @@ const VehicleScene = ({
       <Suspense fallback={null}>
         {configs.map((config, index) => {
           const zOffset = startZ + index * spacing;
+          const configKey = String(config.id);
+          const showSlicePlane =
+            overlays.perception &&
+            (!isMultiVehicle ||
+              hudState.compareSliceMode === 'clipped_side_by_side' ||
+              focusedCompareId === configKey);
+          const clipHalfWidthM =
+            isMultiVehicle && hudState.compareSliceMode === 'clipped_side_by_side'
+              ? (spacing * 0.88) / 2
+              : undefined;
           return (
             <group key={config.id || index} position={[0, 0, zOffset]}>
               <Html position={[0, mm2m(config.params.overallHeight) + 1.2, 0]} center>
@@ -620,6 +631,13 @@ const VehicleScene = ({
                 isDark={isDark}
                 overlays={overlays}
                 annotationSettings={annotationSettings}
+                sensorGrid={compareGrids[configKey] ?? null}
+                showSlicePlane={showSlicePlane}
+                hudState={hudState}
+                onSelectSensor={index === 0 ? onSelectSensor : undefined}
+                clipHalfWidthM={clipHalfWidthM}
+                vehicleIndex={index}
+                interactiveSensor={index === 0}
               />
             </group>
           );
@@ -633,10 +651,20 @@ const Vehicle3D = ({
   params,
   overlays,
   selectedSlots = [],
+  hudState = DEFAULT_SENSOR_HUD_STATE,
+  onUpdateHud,
+  compareGrids = {},
+  focusedCompareId = 'current',
+  onChangeFocusedCompareId,
 }: {
   params: VehicleParams;
   overlays: CanvasOverlays;
   selectedSlots?: SavedConfig[];
+  hudState?: SensorHudState;
+  onUpdateHud?: (patch: Partial<SensorHudState>) => void;
+  compareGrids?: Record<string, BlindSpotGrid>;
+  focusedCompareId?: string;
+  onChangeFocusedCompareId?: (id: string) => void;
 }) => {
   const isDark = useThemeStore(s => s.isDarkMode);
   const [annotationSettings, setAnnotationSettings] = useState<AnnotationSettings>(DEFAULT_ANNOTATIONS);
@@ -645,6 +673,7 @@ const Vehicle3D = ({
     { id: 'current', name: '当前设计', params },
     ...selectedSlots,
   ];
+  const isMultiVehicle = displayConfigs.length > 1;
 
   return (
     <div
@@ -659,15 +688,113 @@ const Vehicle3D = ({
           annotationSettings={annotationSettings}
           overlays={overlays}
           isDark={isDark}
+          hudState={hudState}
+          compareGrids={compareGrids}
+          focusedCompareId={focusedCompareId}
+          onSelectSensor={id => onUpdateHud?.({ selectedSensorId: id })}
         />
       </Canvas>
+
+      {/* 3D 视口感知切片 HUD：固定 bottom: 12, left: 12 避让右上角标注按钮 */}
+      {overlays.perception && onUpdateHud && (
+        <div
+          className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border popover-surface max-w-[calc(100%-240px)]"
+          style={{
+            position: 'absolute',
+            bottom: 12,
+            left: 12,
+            zIndex: 'var(--z-sticky)',
+          }}
+        >
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-2 whitespace-nowrap">切片</span>
+            <Segmented
+              size="small"
+              value={hudState.evalHeightM}
+              options={[
+                { label: '0m', value: 0 },
+                { label: '0.5m', value: 0.5 },
+                { label: '1.2m', value: 1.2 },
+              ]}
+              onChange={v => onUpdateHud({ evalHeightM: v as 0 | 0.5 | 1.2 })}
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-2 whitespace-nowrap">模态</span>
+            <Segmented
+              size="small"
+              value={hudState.modalityFilter}
+              options={[
+                { label: '全部', value: 'all' },
+                { label: '激光', value: 'lidar' },
+                { label: '视觉', value: 'camera' },
+                { label: '毫米波', value: 'radar' },
+              ]}
+              onChange={v => onUpdateHud({ modalityFilter: v as 'all' | SensorModality })}
+            />
+          </div>
+
+          {hudState.modalityFilter === 'all' && hudState.evalHeightM <= 0.5 && (
+            <Tooltip title="0m / 0.5m 地面低矮静态目标默认排除毫米波雷达，开启后可叠加毫米波覆盖">
+              <div className="flex items-center gap-1">
+                <Switch
+                  size="small"
+                  checked={hudState.includeRadarLowStatic}
+                  onChange={checked => onUpdateHud({ includeRadarLowStatic: checked })}
+                />
+                <span className="text-xs text-2 whitespace-nowrap">含毫米波</span>
+              </div>
+            </Tooltip>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-2 whitespace-nowrap">视锥</span>
+            <Segmented
+              size="small"
+              value={hudState.frustumMode}
+              options={[
+                { label: '选中', value: 'selected' },
+                { label: '模态', value: 'modality' },
+                { label: '关', value: 'off' },
+              ]}
+              onChange={v => onUpdateHud({ frustumMode: v as FrustumDisplayMode })}
+            />
+          </div>
+
+          {isMultiVehicle && (
+            <div className="flex items-center gap-1.5">
+              <Segmented
+                size="small"
+                value={hudState.compareSliceMode}
+                options={[
+                  { label: '单车切片', value: 'active_only' },
+                  { label: '并排裁剪', value: 'clipped_side_by_side' },
+                ]}
+                onChange={v => onUpdateHud({ compareSliceMode: v as CompareSliceMode })}
+              />
+              {hudState.compareSliceMode === 'active_only' && onChangeFocusedCompareId && (
+                <Segmented
+                  size="small"
+                  value={focusedCompareId}
+                  options={displayConfigs.map((cfg, idx) => ({
+                    label: idx === 0 ? '当前' : `#${idx}`,
+                    value: String(cfg.id),
+                  }))}
+                  onChange={v => onChangeFocusedCompareId(String(v))}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div
         className="px-2.5 py-1 rounded-md border pointer-events-none select-none"
         style={{
           position: 'absolute',
           bottom: 12,
-          left: 12,
+          right: 12,
           background: 'var(--surface-elevated)',
           borderColor: 'var(--border-popover)',
           color: 'var(--text-2)',

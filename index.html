@@ -2,47 +2,28 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        try {
+          var r = document.documentElement;
+          var t = JSON.parse(localStorage.getItem('theme-storage') || '{}').state || {};
+          var d = t.followSystem === false ? !!t.isDarkMode : (t.isDarkMode ?? matchMedia('(prefers-color-scheme:dark)').matches);
+          if (d) r.classList.add('dark');
+          r.style.backgroundColor = d ? '#0D1017' : '#F6F7FA';
+          var f = (JSON.parse(localStorage.getItem('settings-storage') || '{}').state || {}).fontSize;
+          if (f === 'small' || f === 'large') r.setAttribute('data-font-scale', f);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>整车产品工作台 VPW</title>
     <style>
-      /* 原生质感：系统字体栈 + 细滚动条 */
-      body {
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-        -webkit-font-smoothing: antialiased;
-        -moz-osx-font-smoothing: grayscale;
-      }
-
-      /* 细滚动条（macOS 风格） */
-      ::-webkit-scrollbar { width: 6px; height: 6px; }
-      ::-webkit-scrollbar-track { background: transparent; }
-      ::-webkit-scrollbar-thumb {
-        background: rgba(0, 0, 0, 0.15);
-        border-radius: 3px;
-      }
-      ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.25); }
-
-      /* 原生质感覆写 — 让 Web 感最重的样式向桌面看齐 */
-
-      /* ① 动效节奏统一由 src/index.css 与 src/theme/themeConfig.ts 单源驱动（不再覆写 !important） */
-
-      /* ② 卡片/面板圆角从 16px 减到 10px（更接近 macOS 原生） */
-      .rounded-xl, .rounded-2xl { border-radius: 10px !important; }
-
-      /* ③ 移除卡片悬浮上浮效果（原生桌面不下沉/上浮） */
+      /* 原生桌面防浮起：保持平铺克制，色彩/圆角/滚动条/选中态统一走 tokens.generated.css + src/index.css */
       [class*="hover:-translate"] { transform: none !important; }
-      [class*="hover:shadow-sm"] { box-shadow: 0 1px 3px rgba(0,0,0,0.06) !important; }
-
-      /* ④ 列表中文本选择为划过底色，更像 Finder 列表 */
-      ::selection { background: rgba(0, 122, 255, 0.15); color: inherit; }
-
-      /* ⑤ 表格/输入框字号不再在此写死——字号归主题 token 与「界面字号」设置管
-         （曾用 !important 压成 12.5/13/11.5px，后果：① 界面字号设置对控件失效；
-         ② 表头 #555 在暗色下仅 2:1。表头排版见 src/index.css 的 token 化规则）。 */
-
-      /* ⑥ 选中行底色走品牌 token（曾硬编码 iOS 蓝，与曜蓝不同源、暗色下不可见） */
-      .ant-table-row-selected td { background: var(--brand-weak) !important; }
-      .ant-table-row:hover td { background: var(--table-row-hover) !important; }
+      .ant-table-row-selected td { background: var(--surface-selected) !important; }
+      .ant-table-row-selected:hover td { background: var(--surface-selected-hover) !important; }
+      .ant-table-row:hover td { background: var(--surface-hover) !important; }
     </style>
   </head>
   <body>

@@ -18,6 +18,8 @@ export interface ExportActionButtonProps {
     loading?: boolean;
     /** 默认作为页面终点动作（primary）；少数次级场景可传 default */
     buttonType?: 'primary' | 'default';
+    /** 按钮尺寸（默认 middle；紧凑工具条可传 small 与相邻控件齐平） */
+    size?: 'small' | 'middle';
 }
 
 /**
@@ -32,6 +34,7 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
     disabled = false,
     loading = false,
     buttonType = 'primary',
+    size,
 }) => {
     const [running, setRunning] = useState(false);
     const [done, setDone] = useState(false);
@@ -71,6 +74,7 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
         const only = items[0];
         return (
             <Button
+                size={size}
                 type={buttonType}
                 icon={actionIcon(only.icon ?? <ExportOutlined />)}
                 loading={isBusy}
@@ -105,6 +109,7 @@ const ExportActionButton: React.FC<ExportActionButtonProps> = ({
             }}
         >
             <Button
+                size={size}
                 type={buttonType}
                 icon={actionIcon(<ExportOutlined />)}
                 loading={isBusy}

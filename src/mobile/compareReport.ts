@@ -1,3 +1,4 @@
+import { BRAND_SCALE, SEMANTIC_LIGHT } from '../design-tokens';
 import type { MobileAssetDetail, MobileFieldGroup } from './types';
 
 export interface CompareVehicleEntry {
@@ -109,20 +110,20 @@ export function generateStandaloneCompareHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>车型参数对比报告 · 整车产品工作台 VPW</title>
 <style>
-  body{margin:0;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;background:#f6f7f9;color:#111827}
-  .wrap{max-width:1120px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden}
-  .hd{padding:16px 20px;border-bottom:1px solid #e5e7eb;background:#f9fafb}
-  h1{margin:0 0 6px;font-size:18px;color:#111827}
-  .meta{font-size:12px;color:#6b7280}
+  body{margin:0;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;background:${SEMANTIC_LIGHT['--surface-1']};color:${SEMANTIC_LIGHT['--text-1']}}
+  .wrap{max-width:1120px;margin:0 auto;background:${SEMANTIC_LIGHT['--surface-2']};border:1px solid ${SEMANTIC_LIGHT['--border-default']};border-radius:12px;overflow:hidden}
+  .hd{padding:16px 20px;border-bottom:1px solid ${SEMANTIC_LIGHT['--border-default']};background:${SEMANTIC_LIGHT['--surface-1']}}
+  h1{margin:0 0 6px;font-size:18px;color:${SEMANTIC_LIGHT['--text-1']}}
+  .meta{font-size:12px;color:${SEMANTIC_LIGHT['--text-3']}}
   .tbl-wrap{overflow-x:auto}
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{padding:9px 12px;border-bottom:1px solid #eef0f3;text-align:left;vertical-align:top}
-  thead th{background:#f3f5f9;font-weight:600;color:#1f2937;white-space:nowrap}
-  tbody th{font-weight:500;color:#374151;background:#fcfcfd;position:sticky;left:0;min-width:128px;border-right:1px solid #eef0f3}
-  tr.grp td{background:#eef2ff;color:#2f54eb;font-weight:600;font-size:12px;padding:6px 12px}
-  tr.diff td{background:#fffbeb}
-  .empty{color:#9ca3af}
-  @media print{body{background:#fff;padding:0}.wrap{border:0}}
+  th,td{padding:9px 12px;border-bottom:1px solid ${SEMANTIC_LIGHT['--border-default']};text-align:left;vertical-align:top}
+  thead th{background:${SEMANTIC_LIGHT['--surface-3']};font-weight:600;color:${SEMANTIC_LIGHT['--text-1']};white-space:nowrap}
+  tbody th{font-weight:500;color:${SEMANTIC_LIGHT['--text-2']};background:${SEMANTIC_LIGHT['--table-stripe']};position:sticky;left:0;min-width:128px;border-right:1px solid ${SEMANTIC_LIGHT['--border-default']}}
+  tr.grp td{background:${BRAND_SCALE[50]};color:${SEMANTIC_LIGHT['--brand']};font-weight:600;font-size:12px;padding:6px 12px}
+  tr.diff td{background:${SEMANTIC_LIGHT['--surface-2']}beb}
+  .empty{color:${SEMANTIC_LIGHT['--text-4']}}
+  @media print{body{background:${SEMANTIC_LIGHT['--surface-2']};padding:0}.wrap{border:0}}
 </style>
 </head>
 <body>
@@ -245,18 +246,18 @@ export function generateSingleVehicleCardHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(productName)} · 车型参数名片</title>
 <style>
-  body{margin:0;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f4f6fa;color:#0f172a}
-  .card{max-width:560px;margin:0 auto;background:#fff;border:1px solid #e4e8f0;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px -10px rgba(15,23,42,.12)}
-  .hero{padding:20px;background:linear-gradient(135deg,#2f54eb,#1d39c4);color:#fff}
-  .badge{display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.18);font-size:11px;margin-bottom:8px}
+  body{margin:0;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:${SEMANTIC_LIGHT['--surface-1']};color:${SEMANTIC_LIGHT['--text-1']}}
+  .card{max-width:560px;margin:0 auto;background:${SEMANTIC_LIGHT['--surface-2']};border:1px solid ${SEMANTIC_LIGHT['--border-default']};border-radius:16px;overflow:hidden;box-shadow:${SEMANTIC_LIGHT['--elevation-2']}}
+  .hero{padding:20px;background:linear-gradient(135deg,${SEMANTIC_LIGHT['--brand']},${BRAND_SCALE[700]});color:${SEMANTIC_LIGHT['--surface-2']}}
+  .badge{display:inline-block;padding:2px 9px;border-radius:999px;background:${BRAND_SCALE[500]};font-size:11px;margin-bottom:8px}
   h1{margin:0 0 6px;font-size:18px;line-height:1.35}
   .sub{font-size:12px;opacity:.88}
   table{width:100%;border-collapse:collapse}
-  th,td{padding:11px 16px;border-bottom:1px solid #eef2f7;font-size:13.5px;vertical-align:top}
-  th{text-align:left;color:#64748b;font-weight:500;width:44%}
-  td{text-align:right;color:#0f172a;font-weight:600;word-break:break-word}
+  th,td{padding:11px 16px;border-bottom:1px solid ${SEMANTIC_LIGHT['--border-default']};font-size:13.5px;vertical-align:top}
+  th{text-align:left;color:${SEMANTIC_LIGHT['--text-3']};font-weight:500;width:44%}
+  td{text-align:right;color:${SEMANTIC_LIGHT['--text-1']};font-weight:600;word-break:break-word}
   tr:last-child th,tr:last-child td{border-bottom:0}
-  .ft{padding:12px 16px;background:#f8fafc;color:#64748b;font-size:11px;text-align:center}
+  .ft{padding:12px 16px;background:${SEMANTIC_LIGHT['--surface-1']};color:${SEMANTIC_LIGHT['--text-3']};font-size:11px;text-align:center}
 </style>
 </head>
 <body>

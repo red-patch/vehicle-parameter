@@ -33,7 +33,7 @@ const ImportText = ({
         }}
         placeholder={'整车=4600*1500*2200\n轴距:2200\n接近角:28'}
         spellCheck={false}
-        style={{ fontFamily: 'monospace', fontSize: 11 }}
+        style={{ fontFamily: 'monospace', fontSize: "var(--fs-caption)" }}
       />
 
       {sortedErrors.length > 0 && (

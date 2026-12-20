@@ -99,7 +99,7 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
         },
         {
             key: 'compare',
-            label: <span className="flex items-center gap-1.5"><DiffOutlined /> 版本对比</span>,
+            label: <span className="flex items-center gap-1.5"><DiffOutlined /> 参数对比</span>,
             children: <ComparePane onGoRepair={handleGoRepair} onGoPool={handleGoPool} />
         },
         {
@@ -109,7 +109,7 @@ const ParameterWorkbench: React.FC<ParameterWorkbenchProps> = ({
         },
         {
             key: 'purify',
-            label: <span className="flex items-center gap-1.5"><SafetyCertificateOutlined /> 数据体检与修复</span>,
+            label: <span className="flex items-center gap-1.5"><SafetyCertificateOutlined /> 数据体检</span>,
             children: <PurifyPane onReturnToSource={handleReturnToModule} onGoPool={handleGoPool} />
         }
         // 注意：只让 PoolPane 感知 isPoolActive（其余 pane memo 依赖保持稳定，不随切页重建）

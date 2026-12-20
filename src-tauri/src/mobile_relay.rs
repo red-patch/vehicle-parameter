@@ -103,25 +103,24 @@ fn set_state(state: &str, message: Option<String>) {
 // 纯工具（可测）
 // ============================================================
 
-/// 校验并归一化中继地址：去掉尾斜杠；非本机地址必须走 https
+/// 校验并归一化中继地址：去掉尾斜杠；允许 `https://` 与 `http://`（小写化协议前缀）
 fn normalize_url(raw: &str) -> Result<String, String> {
     let t = raw.trim().trim_end_matches('/');
     if t.is_empty() {
         return Err("请填写中继地址".to_string());
     }
     let lower = t.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err("中继地址需以 https:// 开头".to_string());
+    let (scheme, rest) = if lower.starts_with("https://") {
+        ("https://", &t[8..])
+    } else if lower.starts_with("http://") {
+        ("http://", &t[7..])
+    } else {
+        return Err("中继地址需以 http:// 或 https:// 开头".to_string());
+    };
+    if rest.trim().is_empty() {
+        return Err("请填写完整的中继主机地址".to_string());
     }
-    if lower.starts_with("http://") && !is_loopback(t) {
-        return Err("中继地址需使用 https://（本机地址可用 http://）".to_string());
-    }
-    Ok(t.to_string())
-}
-
-fn is_loopback(url: &str) -> bool {
-    let host = url.trim_start_matches("http://");
-    host.starts_with("127.0.0.1") || host.starts_with("localhost") || host.starts_with("[::1]")
+    Ok(format!("{scheme}{rest}"))
 }
 
 /// 手机访问的根地址（不含尾斜杠；配对链接再拼 `/?pair=`）
@@ -435,7 +434,15 @@ async fn run_once(
 ) -> Result<(), AgentError> {
     ensure_tls_provider();
     let hash = hex_sha256(token);
-    let url = format!("{}/agent?th={}", base.replacen("http", "ws", 1), hash);
+    let relay_is_https = base.to_ascii_lowercase().starts_with("https://");
+    let ws_base = if relay_is_https {
+        format!("wss://{}", &base[8..])
+    } else if base.to_ascii_lowercase().starts_with("http://") {
+        format!("ws://{}", &base[7..])
+    } else {
+        base.replacen("http", "ws", 1)
+    };
+    let url = format!("{ws_base}/agent?th={hash}");
     let (ws, _) = connect_async(&url)
         .await
         .map_err(|e| AgentError::retryable(format!("连接中继失败：{e}")))?;
@@ -492,7 +499,15 @@ async fn run_once(
                 )));
                 break;
             }
-            Some("hreq") => spawn_forward(frame, tx.clone(), client.clone(), port, token.to_string(), &cancels),
+            Some("hreq") => spawn_forward(
+                frame,
+                tx.clone(),
+                client.clone(),
+                port,
+                token.to_string(),
+                relay_is_https,
+                &cancels,
+            ),
             Some("hcancel") => {
                 if let Some(id) = frame["id"].as_str() {
                     let hit = cancels.lock().ok().and_then(|mut m| m.remove(id));
@@ -520,6 +535,7 @@ fn spawn_forward(
     client: HttpClient,
     port: u16,
     relay_token: String,
+    relay_is_https: bool,
     cancels: &Arc<Mutex<HashMap<String, AbortHandle>>>,
 ) {
     let Some(id) = frame["id"].as_str().map(str::to_string) else {
@@ -528,7 +544,7 @@ fn spawn_forward(
     let key = id.clone();
     let owned = Arc::clone(cancels);
     let handle = tokio::spawn(async move {
-        forward(frame, tx, client, port, &relay_token).await;
+        forward(frame, tx, client, port, &relay_token, relay_is_https).await;
         if let Ok(mut m) = owned.lock() {
             m.remove(&key);
         }
@@ -544,6 +560,7 @@ async fn forward(
     client: HttpClient,
     port: u16,
     relay_token: &str,
+    relay_is_https: bool,
 ) {
     let id = frame["id"].as_str().unwrap_or_default().to_string();
     let method = frame["method"].as_str().unwrap_or("GET");
@@ -559,7 +576,7 @@ async fn forward(
     if let Some(headers) = frame["headers"].as_object() {
         for (k, v) in headers {
             // 逐跳头与长度由本机请求重新生成；保留 accept-encoding 让本机服务返回 gzip 压缩流；
-            // 同时过滤外部伪造的内部前缀头，由下方本进程可信注入。
+            // 同时过滤外部伪造的内部前缀头与协议头，由下方本进程可信注入。
             if matches!(
                 k.to_ascii_lowercase().as_str(),
                 "host"
@@ -567,6 +584,7 @@ async fn forward(
                     | "content-length"
                     | "transfer-encoding"
                     | "x-vpw-relay-prefix"
+                    | "x-vpw-relay-scheme"
             ) {
                 continue;
             }
@@ -579,12 +597,17 @@ async fn forward(
             builder = builder.header(name, value);
         }
     }
-    // 本进程可信注入中继路由前缀，供 mobile.rs 将 Set-Cookie Path 收窄到 `/c/<token>`
+    // 本进程可信注入中继路由前缀与协议头，供 mobile.rs 收窄 Cookie Path 及决定 Secure 标记
     if !relay_token.is_empty() {
         if let Ok(v) = HeaderValue::from_str(&format!("/c/{relay_token}")) {
             builder = builder.header(crate::mobile::RELAY_PREFIX_HEADER, v);
         }
     }
+    let scheme_val = if relay_is_https { "https" } else { "http" };
+    builder = builder.header(
+        crate::mobile::RELAY_SCHEME_HEADER,
+        HeaderValue::from_static(scheme_val),
+    );
 
     let request = match builder.body(Full::new(Bytes::from(body))) {
         Ok(r) => r,
@@ -668,8 +691,23 @@ mod tests {
     }
 
     #[test]
-    fn normalize_rejects_plain_http_on_public_host() {
-        assert!(normalize_url("http://relay.example.com").is_err());
+    fn normalize_accepts_http_on_public_host_and_ip() {
+        assert_eq!(
+            normalize_url("http://relay.example.com/").unwrap(),
+            "http://relay.example.com"
+        );
+        assert_eq!(
+            normalize_url("http://203.0.113.10:8787/").unwrap(),
+            "http://203.0.113.10:8787"
+        );
+        assert_eq!(
+            normalize_url("HTTP://203.0.113.10:8787").unwrap(),
+            "http://203.0.113.10:8787"
+        );
+        assert_eq!(
+            normalize_url("HTTPS://relay.example.com/").unwrap(),
+            "https://relay.example.com"
+        );
     }
 
     #[test]
@@ -689,6 +727,8 @@ mod tests {
         assert!(normalize_url("   ").is_err());
         assert!(normalize_url("relay.example.com").is_err());
         assert!(normalize_url("ftp://relay.example.com").is_err());
+        assert!(normalize_url("http://").is_err());
+        assert!(normalize_url("https://").is_err());
     }
 
     #[test]
@@ -826,7 +866,7 @@ mod tests {
     /// 真实手机查看服务穿隧道：首页下发纯 UI 壳 200、数据接口未配对 401、免认证端点 200。
     #[tokio::test]
     async fn tunnels_real_mobile_service() {
-        let port = crate::mobile::spawn_test_server(None);
+        let port = crate::mobile::spawn_test_server_with_pairing(None, "UNUSED00");
 
         let home = probe_through_relay(port, "/").await;
         assert_eq!(home.status, 200);
@@ -853,7 +893,7 @@ mod tests {
     #[tokio::test]
     async fn apply_persists_and_derives_public_url() {
         let dir = tmp_dir("apply");
-        let port = crate::mobile::spawn_test_server(None);
+        let port = crate::mobile::spawn_test_server_with_pairing(None, "UNUSED01");
         crate::mobile::set_running_port_for_test(port);
         crate::mobile::remember_library_path(&dir);
 
@@ -880,6 +920,137 @@ mod tests {
 
         stop_agent();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 明文 HTTP 中继与 HTTPS 中继的 Cookie `Secure` 差异及防伪造测试
+    #[tokio::test]
+    async fn pair_cookie_secure_flag_follows_relay_scheme_and_strips_spoof() {
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::accept_async;
+
+        // 1. 经 http:// 中继的完整 run_once → forward → mobile.rs /api/pair：省略 Secure
+        let dir_http = tmp_dir("pair-http");
+        let port_http = crate::mobile::spawn_test_server_with_pairing(Some(dir_http.clone()), "HTTP1234");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("绑端口");
+        let relay_port = listener.local_addr().expect("取端口").port();
+        let relay = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let mut ws = accept_async(stream).await.expect("WS");
+            let _reg = ws.next().await.expect("register").expect("帧");
+            ws.send(Message::Text(json!({ "t": "registered" }).to_string().into()))
+                .await
+                .unwrap();
+            let pair_body = B64.encode(r#"{"code":"HTTP1234","name":"HTTP手机"}"#);
+            ws.send(Message::Text(
+                json!({
+                    "t": "hreq",
+                    "id": "pair-http",
+                    "method": "POST",
+                    "path": "/api/pair",
+                    "headers": {
+                        "content-type": "application/json",
+                        "x-vpw-relay-scheme": "https"
+                    },
+                    "b": pair_body
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+
+            let mut status = 0u16;
+            let mut headers = serde_json::Map::new();
+            while let Some(msg) = ws.next().await {
+                let text = msg.unwrap();
+                let frame: Value = serde_json::from_str(text.to_text().unwrap()).unwrap();
+                match frame["t"].as_str() {
+                    Some("hres") => {
+                        status = frame["status"].as_u64().unwrap_or(0) as u16;
+                        if let Some(h) = frame["headers"].as_object() {
+                            headers = h.clone();
+                        }
+                    }
+                    Some("hend") => break,
+                    _ => {}
+                }
+            }
+            (status, headers)
+        });
+
+        let base = format!("http://127.0.0.1:{relay_port}");
+        let client = build_client();
+        let agent = tokio::spawn(async move {
+            let _ = run_once(&base, "httpTok", None, port_http, &client).await;
+        });
+        let (status_http, headers_http) = tokio::time::timeout(Duration::from_secs(10), relay)
+            .await
+            .expect("未超时")
+            .expect("无 panic");
+        agent.abort();
+        assert_eq!(status_http, 200);
+        let set_cookie_http = headers_http
+            .get("set-cookie")
+            .and_then(Value::as_str)
+            .expect("应返回 set-cookie");
+        assert!(set_cookie_http.contains("HttpOnly"));
+        assert!(set_cookie_http.contains("SameSite=Lax"));
+        assert!(set_cookie_http.contains("Path=/c/httpTok"));
+        assert!(
+            !set_cookie_http.contains("Secure"),
+            "http:// 中继（含伪造 https 头）不应带 Secure，实际: {set_cookie_http}"
+        );
+        let _ = std::fs::remove_dir_all(&dir_http);
+
+        // 2. HTTPS 中继（relay_is_https = true）即使外部伪造 x-vpw-relay-scheme: http，仍必须带 Secure
+        let dir_https = tmp_dir("pair-https");
+        let port_https = crate::mobile::spawn_test_server_with_pairing(Some(dir_https.clone()), "HTPS5678");
+        let (tx, mut rx) = channel::<Message>(FRAME_QUEUE);
+        let pair_body_https = B64.encode(r#"{"code":"HTPS5678","name":"HTTPS手机"}"#);
+        forward(
+            json!({
+                "t": "hreq",
+                "id": "pair-https",
+                "method": "POST",
+                "path": "/api/pair",
+                "headers": {
+                    "content-type": "application/json",
+                    "x-vpw-relay-scheme": "http"
+                },
+                "b": pair_body_https
+            }),
+            tx,
+            build_client(),
+            port_https,
+            "httpsTok",
+            true,
+        )
+        .await;
+
+        let mut status_https = 0u16;
+        let mut set_cookie_https = String::new();
+        while let Some(msg) = rx.recv().await {
+            let frame: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+            match frame["t"].as_str() {
+                Some("hres") => {
+                    status_https = frame["status"].as_u64().unwrap_or(0) as u16;
+                    set_cookie_https = frame["headers"]["set-cookie"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                Some("hend") => break,
+                _ => {}
+            }
+        }
+        assert_eq!(status_https, 200);
+        assert!(set_cookie_https.contains("HttpOnly"));
+        assert!(set_cookie_https.contains("Path=/c/httpsTok"));
+        assert!(
+            set_cookie_https.contains("Secure"),
+            "HTTPS 中继（含伪造 http 头）必须保留 Secure，实际: {set_cookie_https}"
+        );
+        let _ = std::fs::remove_dir_all(&dir_https);
     }
 
     #[test]

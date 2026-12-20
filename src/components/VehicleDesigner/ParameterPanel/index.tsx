@@ -5,6 +5,8 @@ import { CARGO_UNIT_SPECS, REGULATION_PROFILES } from '../engine/presets';
 import ConstraintControls from './ConstraintControls';
 import ParamRow from './ParamRow';
 import { SLIDER_PARAM_LIST, type SliderParamMeta } from './paramDefs';
+import SensorKitPanel from './SensorKitPanel';
+import type { SensorKitConfig } from '../sensorKit/types';
 import type {
   CargoUnitId,
   DerivedMetrics,
@@ -29,14 +31,24 @@ interface ParameterPanelProps {
   onCommitChange: (key: keyof VehicleParams, value: number | string | boolean | null) => void;
   onTireChange: (val: string) => void;
   onSolveTargetVolume: (targetVolumeM3: number) => void;
+  selectedSensorId: string | null;
+  onSelectSensor: (sensorId: string | null) => void;
+  onPreviewSensorKit: (next: SensorKitConfig) => void;
+  onCommitSensorKit: (next: SensorKitConfig, reason?: string) => void;
 }
 
 const DOMAIN_OPTIONS: Array<{ label: string; value: DesignerDomain }> = [
   { label: '几何', value: 'geometry' },
   { label: '三电', value: 'powertrain' },
-  { label: '机动感知', value: 'dynamics' },
-  { label: '装载法规', value: 'cargo' },
+  { label: '机动', value: 'dynamics' },
+  { label: '感知', value: 'perception' },
+  { label: '法规', value: 'cargo' },
 ];
+
+const LEGACY_PERCEPTION_KEYS = new Set<keyof VehicleParams>([
+  'lidarSetbackMm',
+  'lidarVfovDownDeg',
+]);
 
 const ParameterPanel = ({
   params,
@@ -52,6 +64,10 @@ const ParameterPanel = ({
   onCommitChange,
   onTireChange,
   onSolveTargetVolume,
+  selectedSensorId,
+  onSelectSensor,
+  onPreviewSensorKit,
+  onCommitSensorKit,
 }: ParameterPanelProps) => {
   const [searchQuery, setSearchQuery] = useState('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -77,17 +93,30 @@ const ParameterPanel = ({
   }, [focusedParamKey, activeDomain]);
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
+  const hasMultiSensorKit = params.sensorKit !== undefined;
 
   const visibleSliders = useMemo(() => {
+    const baseList = hasMultiSensorKit
+      ? SLIDER_PARAM_LIST.filter(item => !LEGACY_PERCEPTION_KEYS.has(item.key))
+      : SLIDER_PARAM_LIST;
+
     if (trimmedQuery) {
-      return SLIDER_PARAM_LIST.filter(
+      return baseList.filter(
         item =>
           item.label.toLowerCase().includes(trimmedQuery) ||
           String(item.key).toLowerCase().includes(trimmedQuery),
       );
     }
-    return SLIDER_PARAM_LIST.filter(item => item.domain === activeDomain);
-  }, [activeDomain, trimmedQuery]);
+    if (activeDomain === 'perception') {
+      return [];
+    }
+    return baseList.filter(item => item.domain === activeDomain);
+  }, [activeDomain, trimmedQuery, hasMultiSensorKit]);
+
+  const legacyPerceptionSliders = useMemo(
+    () => SLIDER_PARAM_LIST.filter(item => LEGACY_PERCEPTION_KEYS.has(item.key)),
+    [],
+  );
 
   const renderSlider = (meta: SliderParamMeta) => (
     <ParamRow
@@ -157,17 +186,40 @@ const ParameterPanel = ({
                 onChange={checked => onCommitChange('isFourWheelSteer', checked)}
               />
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
-                前向近场补盲雷达
-              </span>
-              <Switch
-                size="small"
-                checked={params.hasFrontBlindLidar}
-                onChange={checked => onCommitChange('hasFrontBlindLidar', checked)}
-              />
-            </div>
           </div>
+        )}
+
+        {!trimmedQuery && activeDomain === 'perception' && (
+          <>
+            <SensorKitPanel
+              params={params}
+              selectedSensorId={selectedSensorId}
+              onSelectSensor={onSelectSensor}
+              onPreviewSensorKit={onPreviewSensorKit}
+              onCommitSensorKit={onCommitSensorKit}
+            />
+            {!hasMultiSensorKit && (
+              <div
+                className="rounded-lg border border-default p-2.5 flex flex-col gap-2"
+                style={{ background: 'var(--surface-3)' }}
+              >
+                <span className="text-2 font-medium" style={{ fontSize: 'var(--fs-aux)' }}>
+                  旧版单雷达兼容参数
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-2" style={{ fontSize: 'var(--fs-aux)' }}>
+                    前向近场补盲雷达
+                  </span>
+                  <Switch
+                    size="small"
+                    checked={params.hasFrontBlindLidar}
+                    onChange={checked => onCommitChange('hasFrontBlindLidar', checked)}
+                  />
+                </div>
+                {legacyPerceptionSliders.map(renderSlider)}
+              </div>
+            )}
+          </>
         )}
 
         {!trimmedQuery && activeDomain === 'cargo' && (

@@ -10,6 +10,7 @@ import { VEHICLE_PRESETS } from './engine/presets';
 import { evaluateHealth } from './engine/healthChecks';
 import { applyParamEdit, applyTargetVolume, type MasterAngleModes } from './engine/solver';
 import { validateImportLines, parseConfigText } from './parseParams';
+import type { SensorKitConfig } from './sensorKit/types';
 import type {
   DesignerDomain,
   LinkageDelta,
@@ -27,6 +28,7 @@ export const useVehicleParams = () => {
   const [highlightedKeys, setHighlightedKeys] = useState<Set<string>>(() => new Set());
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
 
   const historyRef = useRef({ past: [] as VehicleParams[], future: [] as VehicleParams[] });
   const dragBaseRef = useRef<VehicleParams | null>(null);
@@ -57,7 +59,7 @@ export const useVehicleParams = () => {
 
   const pushHistory = useCallback((snapshot: VehicleParams) => {
     const hist = historyRef.current;
-    hist.past = [...hist.past, snapshot].slice(-MAX_HISTORY);
+    hist.past = [...hist.past, structuredClone(snapshot)].slice(-MAX_HISTORY);
     hist.future = [];
     setCanUndo(hist.past.length > 0);
     setCanRedo(false);
@@ -68,11 +70,14 @@ export const useVehicleParams = () => {
     if (hist.past.length === 0) return;
     const prevSnapshot = hist.past[hist.past.length - 1];
     hist.past = hist.past.slice(0, -1);
-    hist.future = [paramsRef.current, ...hist.future];
+    hist.future = [structuredClone(paramsRef.current), ...hist.future];
     setCanUndo(hist.past.length > 0);
     setCanRedo(hist.future.length > 0);
     dragBaseRef.current = null;
-    setParams(deriveParams(prevSnapshot));
+    setIsDragging(false);
+    const restored = deriveParams(structuredClone(prevSnapshot));
+    paramsRef.current = restored;
+    setParams(restored);
     setRecentDeltas([]);
     setHighlightedKeys(new Set());
   }, []);
@@ -82,11 +87,14 @@ export const useVehicleParams = () => {
     if (hist.future.length === 0) return;
     const nextSnapshot = hist.future[0];
     hist.future = hist.future.slice(1);
-    hist.past = [...hist.past, paramsRef.current];
+    hist.past = [...hist.past, structuredClone(paramsRef.current)];
     setCanUndo(hist.past.length > 0);
     setCanRedo(hist.future.length > 0);
     dragBaseRef.current = null;
-    setParams(deriveParams(nextSnapshot));
+    setIsDragging(false);
+    const restored = deriveParams(structuredClone(nextSnapshot));
+    paramsRef.current = restored;
+    setParams(restored);
     setRecentDeltas([]);
     setHighlightedKeys(new Set());
   }, []);
@@ -102,8 +110,9 @@ export const useVehicleParams = () => {
   const previewChange = useCallback(
     (key: keyof VehicleParams, value: number | string | boolean | null) => {
       if (!dragBaseRef.current) {
-        dragBaseRef.current = paramsRef.current;
+        dragBaseRef.current = structuredClone(paramsRef.current);
       }
+      setIsDragging(true);
       updateMasterMode(key);
       setLastEditedKey(String(key));
       const { next, deltas } = applyParamEdit(
@@ -121,6 +130,7 @@ export const useVehicleParams = () => {
 
   /** 滑块松手后提交一次历史快照 */
   const commitSlider = useCallback(() => {
+    setIsDragging(false);
     if (dragBaseRef.current) {
       pushHistory(dragBaseRef.current);
       dragBaseRef.current = null;
@@ -132,6 +142,7 @@ export const useVehicleParams = () => {
     (key: keyof VehicleParams, value: number | string | boolean | null) => {
       const baseSnapshot = dragBaseRef.current ?? paramsRef.current;
       dragBaseRef.current = null;
+      setIsDragging(false);
       updateMasterMode(key);
       setLastEditedKey(String(key));
       const { next, deltas } = applyParamEdit(
@@ -144,6 +155,44 @@ export const useVehicleParams = () => {
       paramsRef.current = next;
       setParams(next);
       flashDeltas(deltas);
+    },
+    [flashDeltas, pushHistory],
+  );
+
+  /** 传感器套件实时拖拽预览（隔离嵌套引用，不压栈，触发 0.30m 预览降级） */
+  const previewSensorKit = useCallback((nextKit: SensorKitConfig) => {
+    if (!dragBaseRef.current) {
+      dragBaseRef.current = structuredClone(paramsRef.current);
+    }
+    setIsDragging(true);
+    setLastEditedKey('sensorKit');
+    const next: VehicleParams = { ...paramsRef.current, sensorKit: structuredClone(nextKit) };
+    paramsRef.current = next;
+    setParams(next);
+  }, []);
+
+  /** 传感器套件离散提交（经 pushHistory + structuredClone 深拷贝入撤销栈） */
+  const commitSensorKit = useCallback(
+    (nextKit: SensorKitConfig, reason?: string) => {
+      const baseSnapshot = dragBaseRef.current ?? paramsRef.current;
+      dragBaseRef.current = null;
+      setIsDragging(false);
+      setLastEditedKey('sensorKit');
+      pushHistory(baseSnapshot);
+      const next: VehicleParams = { ...paramsRef.current, sensorKit: structuredClone(nextKit) };
+      paramsRef.current = next;
+      setParams(next);
+      if (reason) {
+        flashDeltas([
+          {
+            key: 'sensorKit',
+            label: '感知套件',
+            prev: '-',
+            next: nextKit.name,
+            reason,
+          },
+        ]);
+      }
     },
     [flashDeltas, pushHistory],
   );
@@ -161,7 +210,12 @@ export const useVehicleParams = () => {
       if (!preset) return;
       pushHistory(paramsRef.current);
       dragBaseRef.current = null;
-      const next = deriveParams(preset.params);
+      setIsDragging(false);
+      // 切换车型几何预设时保留用户当前 sensorKit（锚点自适应贴合新车身）
+      const preservedKit = paramsRef.current.sensorKit
+        ? structuredClone(paramsRef.current.sensorKit)
+        : undefined;
+      const next = deriveParams({ ...preset.params, sensorKit: preservedKit });
       paramsRef.current = next;
       setParams(next);
       flashDeltas([
@@ -230,6 +284,26 @@ export const useVehicleParams = () => {
           prev: '-',
           next: sourceLabel,
           reason: `已从车型资产「${sourceLabel}」导入参数`,
+        },
+      ]);
+    },
+    [flashDeltas, pushHistory],
+  );
+
+  const applyDynamicsTransferPatch = useCallback(
+    (patch: Partial<VehicleParams>, sourceLabel = '动力制动选型工作台') => {
+      pushHistory(paramsRef.current);
+      dragBaseRef.current = null;
+      const next = normalizeParams({ ...paramsRef.current, ...patch });
+      paramsRef.current = next;
+      setParams(next);
+      flashDeltas([
+        {
+          key: 'motorPeakPowerKw',
+          label: '动力选型同步',
+          prev: '-',
+          next: sourceLabel,
+          reason: `已从「${sourceLabel}」同步动力与底盘参数`,
         },
       ]);
     },
@@ -322,14 +396,18 @@ export const useVehicleParams = () => {
     setActiveDomain,
     focusedParamKey,
     locateParam,
+    isDragging,
     previewChange,
     commitSlider,
     commitChange,
+    previewSensorKit,
+    commitSensorKit,
     handleTireChange,
     applyPreset,
     solveTargetVolume,
     applyQuickFix,
     applyAssetPatch,
+    applyDynamicsTransferPatch,
     parseAndApplyConfig,
     validateImportLines,
     copyToClipboard,

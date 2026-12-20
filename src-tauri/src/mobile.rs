@@ -49,6 +49,8 @@ const BID_MAPPINGS_FILE: &str = "custom_bid_field_mappings.json";
 const COOKIE_NAME: &str = "vp_device";
 /// 中继代理在转发到 127.0.0.1 时注入的可信前缀头（用于收窄 Cookie Path）
 pub(crate) const RELAY_PREFIX_HEADER: &str = "X-VPW-Relay-Prefix";
+/// 中继代理在转发到 127.0.0.1 时注入的可信协议头（`"http"` | `"https"`，决定是否附加 `Secure`）
+pub(crate) const RELAY_SCHEME_HEADER: &str = "X-VPW-Relay-Scheme";
 /// 前端实时监听的状态变更事件名
 pub const MOBILE_STATUS_EVENT: &str = "mobile-status-changed";
 
@@ -394,6 +396,18 @@ fn sanitize_cookie_path(raw: Option<&str>) -> String {
         return "/".to_string();
     }
     p.trim_end_matches('/').to_string()
+}
+
+/// 决定配对 Set-Cookie 是否附加 `Secure` 属性：
+/// 仅当可信内部头明确标明经 `http` 明文中继转发时省略 `Secure`，其余（`https`、缺省、其他值）严格保留 `Secure`。
+fn should_set_secure_cookie(headers: &[Header]) -> bool {
+    !matches!(
+        header_value(headers, RELAY_SCHEME_HEADER)
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("http")
+    )
 }
 
 /// 客户端是否声明支持 gzip
@@ -1167,10 +1181,12 @@ fn handle_pair(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std
 
     notify_status_changed();
 
-    // 经中继转发时自动收窄 Cookie Path 到 `/c/<token>`，避免跨实例泄露
+    // 经中继转发时自动收窄 Cookie Path 到 `/c/<token>`，避免跨实例泄露；
+    // 仅当可信头标明为 `http` 明文中继时省略 `Secure`，HTTPS/隧道场景严格保留 `Secure`。
     let cookie_path = sanitize_cookie_path(header_value(req.headers(), RELAY_PREFIX_HEADER));
+    let secure_attr = if should_set_secure_cookie(req.headers()) { "; Secure" } else { "" };
     let cookie = format!(
-        "{COOKIE_NAME}={token}; Path={cookie_path}; HttpOnly; Secure; SameSite=Lax; Max-Age={COOKIE_MAX_AGE_SEC}"
+        "{COOKIE_NAME}={token}; Path={cookie_path}; HttpOnly{secure_attr}; SameSite=Lax; Max-Age={COOKIE_MAX_AGE_SEC}"
     );
     Response::from_string(serde_json::json!({ "ok": true, "device": device }).to_string())
         .with_status_code(200)
@@ -1609,10 +1625,15 @@ pub async fn revoke_all_mobile_devices() -> Result<usize, String> {
 // 测试
 // ============================================================
 
-/// 测试专用：用真实 State 起一个只读服务（端口由系统分配）
+/// 测试专用：用真实 State 起一个只读服务并预置配对码（端口由系统分配）
 #[cfg(test)]
-pub(crate) fn spawn_test_server(library: Option<PathBuf>) -> u16 {
-    start_server(Arc::new(State::new(library)), 0).expect("测试服务应能启动")
+pub(crate) fn spawn_test_server_with_pairing(library: Option<PathBuf>, code: &str) -> u16 {
+    let state = Arc::new(State::new(library));
+    *state.pairing.lock().unwrap() = Some(PairingCode {
+        code: normalize_pairing_code(code),
+        expires_at_ms: now_ms() + 60_000,
+    });
+    start_server(state, 0).expect("测试服务应能启动")
 }
 
 /// 测试专用：登记服务端口（中继 agent 从中取转发目标）
@@ -1787,6 +1808,24 @@ mod tests {
     }
 
     #[test]
+    fn should_set_secure_cookie_respects_relay_scheme_header() {
+        let none: Vec<Header> = vec![];
+        assert!(should_set_secure_cookie(&none));
+
+        let https = vec![Header::from_bytes(RELAY_SCHEME_HEADER.as_bytes(), b"https").unwrap()];
+        assert!(should_set_secure_cookie(&https));
+
+        let http_lower = vec![Header::from_bytes(RELAY_SCHEME_HEADER.as_bytes(), b"http").unwrap()];
+        assert!(!should_set_secure_cookie(&http_lower));
+
+        let http_upper = vec![Header::from_bytes(RELAY_SCHEME_HEADER.as_bytes(), b"HTTP").unwrap()];
+        assert!(!should_set_secure_cookie(&http_upper));
+
+        let other = vec![Header::from_bytes(RELAY_SCHEME_HEADER.as_bytes(), b"ftp").unwrap()];
+        assert!(should_set_secure_cookie(&other));
+    }
+
+    #[test]
     fn cookie_parsing_picks_named_key() {
         let headers = vec![
             Header::from_bytes(&b"Accept"[..], &b"*/*"[..]).unwrap(),
@@ -1887,7 +1926,7 @@ mod tests {
         let (code, _, _) = post(port, "/api/pair", r#"{"code":"WRONGCOD"}"#);
         assert_eq!(code, 401, "错误配对码必须被拒");
 
-        // 正确配对码 → 200 + Set-Cookie（含中继前缀头时收窄 Path）
+        // 正确配对码 → 200 + Set-Cookie（含中继前缀头时收窄 Path，HTTPS/缺省协议头保留 Secure）
         let info = {
             let code = "ABCD1234";
             *state.pairing.lock().unwrap() =
@@ -1897,7 +1936,7 @@ mod tests {
         let (code, head, _) = post_with_headers(
             port,
             "/api/pair",
-            &format!("{RELAY_PREFIX_HEADER}: /c/myRelayToken123\r\n"),
+            &format!("{RELAY_PREFIX_HEADER}: /c/myRelayToken123\r\n{RELAY_SCHEME_HEADER}: https\r\n"),
             &format!(r#"{{"code":"{info}","name":"测试 iPhone"}}"#),
         );
         assert_eq!(code, 200, "正确配对码应成功");
@@ -1908,6 +1947,25 @@ mod tests {
             head.contains("Path=/c/myRelayToken123"),
             "经中继配对时 Cookie Path 应被收窄，实际: {head}"
         );
+
+        // 明文 HTTP 中继配对 → 200 + Set-Cookie（保留 HttpOnly/SameSite/Path，省略 Secure）
+        let http_code = "HTTP5678";
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: http_code.to_string(), expires_at_ms: now_ms() + 60_000 });
+        let (code, http_head, _) = post_with_headers(
+            port,
+            "/api/pair",
+            &format!("{RELAY_PREFIX_HEADER}: /c/httpRelayTok\r\n{RELAY_SCHEME_HEADER}: http\r\n"),
+            &format!(r#"{{"code":"{http_code}","name":"HTTP 手机"}}"#),
+        );
+        assert_eq!(code, 200, "HTTP 中继配对码应成功");
+        let http_token = token_from_set_cookie(&http_head).expect("HTTP 配对响应应带 Set-Cookie");
+        assert!(http_head.contains("HttpOnly"), "cookie 必须是 HttpOnly");
+        assert!(http_head.contains("SameSite=Lax"));
+        assert!(http_head.contains("Path=/c/httpRelayTok"), "实际: {http_head}");
+        assert!(!http_head.contains("Secure"), "HTTP 中继不得带 Secure，实际: {http_head}");
+        let (auth_code, _, _) = get(port, "/api/auth/status", Some(&http_token));
+        assert_eq!(auth_code, 200, "HTTP 配对换得的 token 应可正常鉴权");
 
         // 配对码是一次性的：同一码再用必须失败
         *state.pairing.lock().unwrap() =

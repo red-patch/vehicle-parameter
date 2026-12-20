@@ -94,5 +94,37 @@ describe('MobileSection（手机查看 2.0 设置页）', () => {
         expect(
             screen.getByText('https://relay.example.com/c/tok123/?pair=ABCD5678'),
         ).toBeInTheDocument();
+        expect(screen.queryByText(/当前使用 HTTP 明文连接/)).not.toBeInTheDocument();
+    });
+
+    it('输入或连接 http:// 中继地址时显示明文风险与 PWA 不可用提示', async () => {
+        invokeMock.mockImplementation(async (cmd: string) => {
+            if (cmd === 'mobile_server_status') {
+                return {
+                    ...mockStatus,
+                    publicUrl: null,
+                    relay: {
+                        configured: false,
+                        enabled: false,
+                        hasRegisterKey: false,
+                        url: null,
+                        publicUrl: null,
+                        state: 'idle',
+                        message: null,
+                    },
+                };
+            }
+            return null;
+        });
+
+        render(<MobileSection />);
+        const input = await screen.findByPlaceholderText('https://relay.example.com 或 http://IP:端口');
+        expect(screen.queryByText(/当前使用 HTTP 明文连接/)).not.toBeInTheDocument();
+
+        fireEvent.change(input, { target: { value: 'http://203.0.113.10:8787' } });
+        expect(screen.getByText(/当前使用 HTTP 明文连接/)).toBeInTheDocument();
+
+        fireEvent.change(input, { target: { value: 'https://relay.example.com' } });
+        expect(screen.queryByText(/当前使用 HTTP 明文连接/)).not.toBeInTheDocument();
     });
 });

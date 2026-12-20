@@ -416,10 +416,10 @@ const EnumImportModal: React.FC<EnumImportModalProps> = ({ open, onClose, assetL
                             <div>
                                 <div className="text-sm font-medium mb-2 text-2">数据概览</div>
                                 <div className="flex flex-wrap gap-6 mb-3">
-                                    <Statistic title="字段数" value={stats.fieldCount} prefix={<FileExcelOutlined />} valueStyle={{ fontSize: 18 }} />
-                                    <Statistic title="枚举值数" value={stats.enumCount} valueStyle={{ fontSize: 18 }} />
-                                    <Statistic title="总行数" value={stats.totalRows} valueStyle={{ fontSize: 18 }} />
-                                    <Statistic title="必填字段" value={stats.requiredCount} valueStyle={{ fontSize: 18, color: stats.requiredCount > 0 ? 'var(--danger)' : undefined }} />
+                                    <Statistic title="字段数" value={stats.fieldCount} prefix={<FileExcelOutlined />} valueStyle={{ fontSize: "var(--fs-page)" }} />
+                                    <Statistic title="枚举值数" value={stats.enumCount} valueStyle={{ fontSize: "var(--fs-page)" }} />
+                                    <Statistic title="总行数" value={stats.totalRows} valueStyle={{ fontSize: "var(--fs-page)" }} />
+                                    <Statistic title="必填字段" value={stats.requiredCount} valueStyle={{ fontSize: "var(--fs-page)", color: stats.requiredCount > 0 ? 'var(--danger)' : undefined }} />
                                 </div>
                                 {Object.keys(stats.categoryDist).length > 0 && (
                                     <div className="flex flex-wrap gap-2">

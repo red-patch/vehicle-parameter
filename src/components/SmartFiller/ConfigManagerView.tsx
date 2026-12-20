@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Table, Input, Tag, Skeleton, Empty, Typography, Tabs, Button, message, Modal, AutoComplete, Select, Switch, Dropdown, Checkbox, Radio } from 'antd';
+import { Table, Input, Tag, Skeleton, Empty, Typography, Tabs, Button, message, Modal, AutoComplete, Select, Switch, Dropdown, Checkbox, Radio, Tooltip } from 'antd';
 import { warnLibraryPathMissing } from '../../utils/libraryPathPrompt';
 import type { ColumnsType } from 'antd/es/table';
 import { SearchOutlined, SaveOutlined, EditOutlined, PlusOutlined, FileExcelOutlined, FileTextOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, DownOutlined } from '@ant-design/icons';
@@ -532,15 +532,17 @@ const ConfigManagerView: React.FC = () => {
 
     return (
         <ListToolbar
-            title="字段与词表"
+            title="字段与规则"
             count={{ shown: filteredData.length, total: enumData.length }}
             actions={
                 /* §5.2 Q19 判据「用户做完哪一步可以离开」：本页是配置页，
                    产出动作是「把字典/字段配置好并保存」——由各 Tab 内的保存承载；
                    页级只有导入这一个过程动作。 */
-                <Button icon={<FileExcelOutlined />} onClick={() => setEnumImportVisible(true)}>
-                    从 Excel 导入枚举
-                </Button>
+                <Tooltip mouseEnterDelay={0.5} title="从 Excel 批量导入字段的枚举选项">
+                    <Button icon={<FileExcelOutlined />} onClick={() => setEnumImportVisible(true)}>
+                        导入枚举
+                    </Button>
+                </Tooltip>
             }
             filters={
                 <>
@@ -568,17 +570,19 @@ const ConfigManagerView: React.FC = () => {
                             {/* Tab 内的动作行：≥3 个动作按 §5.1 收进下拉；溢出入口「更多」放在最后 */}
                             <div className="mb-4 flex items-center gap-2 flex-wrap">
                                 {/* 新增字典是过程动作（primary 只给产出/终点动作，§5.1）；同一行按钮同尺寸 */}
-                                <Button
-                                    icon={<PlusOutlined />}
-                                    onClick={() => {
-                                        setIsCreatingNewEnum(true);
-                                        setEditingKey('');
-                                        setEditingValues([]);
-                                        setEditModalVisible(true);
-                                    }}
-                                >
-                                    新增业务字典
-                                </Button>
+                                <Tooltip mouseEnterDelay={0.5} title="新建一个字段的标准枚举值集合">
+                                    <Button
+                                        icon={<PlusOutlined />}
+                                        onClick={() => {
+                                            setIsCreatingNewEnum(true);
+                                            setEditingKey('');
+                                            setEditingValues([]);
+                                            setEditModalVisible(true);
+                                        }}
+                                    >
+                                        新增字典
+                                    </Button>
+                                </Tooltip>
                                 <Dropdown
                                     menu={{
                                         items: [
@@ -586,7 +590,7 @@ const ConfigManagerView: React.FC = () => {
                                             { type: 'divider' as const },
                                             { key: 'enums', icon: <FileTextOutlined />, label: '打开枚举词表文件' },
                                             { key: 'enum-meta', icon: <FileTextOutlined />, label: '打开字段说明文件' },
-                                            { key: 'active-filter', label: '激活配置' },
+                                            { key: 'active-filter', label: <Tooltip placement="right" mouseEnterDelay={0.5} title="限定参与数据体检校验的字段类目范围"><span>激活配置</span></Tooltip> },
                                         ],
                                         onClick: ({ key }) => {
                                             if (key === 'enums') { openConfigFile('custom_enums.json'); return; }
@@ -659,7 +663,9 @@ const ConfigManagerView: React.FC = () => {
                                                         {group.name}
                                                     </div>
                                                     {requiredBaselineGroupId === group.id && (
-                                                        <span className="shrink-0 text-caption font-medium text-brand">必填基准</span>
+                                                        <Tooltip mouseEnterDelay={0.5} title="以本组必填项作为全应用缺漏检查的统一标准">
+                                                            <span className="shrink-0 text-caption font-medium text-brand">必填基准</span>
+                                                        </Tooltip>
                                                     )}
                                                 </div>
                                                 <div className="text-caption text-3 whitespace-nowrap">
@@ -667,19 +673,20 @@ const ConfigManagerView: React.FC = () => {
                                                     {' · '}必填 <span className="tabular-nums">{group.required?.length ?? 0}</span>
                                                 </div>
                                                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-default">
-                                                    {/* 必填基准：版本对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
-                                                    <Button
-                                                        type="link"
-                                                        size="small"
-                                                        className="!px-0 !h-auto text-caption"
-                                                        title="以本组勾选的「必填」作为全应用的必填判定基准；再点一次取消"
-                                                        onClick={(event) => {
-                                                            event.stopPropagation();
-                                                            setRequiredBaselineGroupId(requiredBaselineGroupId === group.id ? null : group.id);
-                                                        }}
-                                                    >
-                                                        {requiredBaselineGroupId === group.id ? '取消基准' : '设为必填基准'}
-                                                    </Button>
+                                                    {/* 必填基准：参数对比、资产池「缺必填」、报告导出都读它，故在此一处设定 */}
+                                                    <Tooltip mouseEnterDelay={0.5} title="以本组必填项作为全应用缺漏检查的统一标准">
+                                                        <Button
+                                                            type="link"
+                                                            size="small"
+                                                            className="!px-0 !h-auto text-caption"
+                                                            onClick={(event) => {
+                                                                event.stopPropagation();
+                                                                setRequiredBaselineGroupId(requiredBaselineGroupId === group.id ? null : group.id);
+                                                            }}
+                                                        >
+                                                            {requiredBaselineGroupId === group.id ? '取消基准' : '设为必填基准'}
+                                                        </Button>
+                                                    </Tooltip>
                                                     <Button
                                                         type="link"
                                                         size="small"
@@ -782,7 +789,7 @@ const ConfigManagerView: React.FC = () => {
                                                             },
                                                             {
                                                                 key: 'reorder',
-                                                                label: '按模板重排',
+                                                                label: <Tooltip placement="right" mouseEnterDelay={0.5} title="按模板顺序排列字段，保证导出行号与原表一致"><span>按模板重排</span></Tooltip>,
                                                                 onClick: () => setReorderModalOpen(true),
                                                             },
                                                             { type: 'divider' },
@@ -1370,10 +1377,12 @@ const TagGroupsConfig: React.FC<TagGroupsConfigProps> = ({
                                 }`}
                                 onClick={() => setSelectedId(UNGROUPED_ID)}
                             >
-                                <div className="min-w-0 flex-1">
-                                    <div className="font-semibold text-1 truncate">未分组</div>
-                                    <div className="text-aux text-3">{orphanTags.length} 个游离标签</div>
-                                </div>
+                                <Tooltip mouseEnterDelay={0.5} title="资产里已有但尚未归入任何分组的标签">
+                                    <div className="min-w-0 flex-1">
+                                        <div className="font-semibold text-1 truncate">未分组</div>
+                                        <div className="text-aux text-3">{orphanTags.length} 个游离标签</div>
+                                    </div>
+                                </Tooltip>
                             </div>
                         )}
                         {groups.length === 0 && orphanTags.length === 0 && (
@@ -1464,7 +1473,9 @@ const TagGroupsConfig: React.FC<TagGroupsConfigProps> = ({
                                         />
                                     </div>
                                     <div className="flex items-center gap-2">
-                                        <span className="text-aux text-3">互斥</span>
+                                        <Tooltip mouseEnterDelay={0.5} title="开启后，同组标签在单台车上只能选一个">
+                                            <span className="text-aux text-3">互斥</span>
+                                        </Tooltip>
                                         <Switch size="small" checked={exclusiveGroups.includes(selected.id)}
                                             onChange={checked => {
                                                 if (checked) onExclusiveGroupsChange([...exclusiveGroups, selected.id]);

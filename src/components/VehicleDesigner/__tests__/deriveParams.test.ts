@@ -80,6 +80,13 @@ describe('normalizeParams & deriveAllMetrics (L4 五大域耦合)', () => {
     expect(ws4.uTurnCorridorM).toBeLessThan(ws2.uTurnCorridorM);
   });
 
+  it('统一转弯口径：外轮中心半径 < 车身外廓半径，且向后兼容字段严格映射到外廓半径', () => {
+    const m = deriveAllMetrics({ ...INITIAL_PARAMS, isFourWheelSteer: false });
+    expect(m.turningRadiusWheelOuterM).toBeGreaterThan(0);
+    expect(m.turningRadiusBodyOuterM).toBeGreaterThan(m.turningRadiusWheelOuterM);
+    expect(m.turningRadiusOuterM).toBe(m.turningRadiusBodyOuterM);
+  });
+
   it('加装前向补盲雷达显著缩短车头近场盲区', () => {
     const noBlind = deriveAllMetrics({ ...INITIAL_PARAMS, hasFrontBlindLidar: false, lidarVfovDownDeg: 18 });
     const withBlind = deriveAllMetrics({ ...INITIAL_PARAMS, hasFrontBlindLidar: true, lidarVfovDownDeg: 18 });

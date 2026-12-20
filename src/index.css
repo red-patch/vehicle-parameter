@@ -1,298 +1,12 @@
+@import './styles/tokens.generated.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 /* ====================================================================
-   曜蓝 Obsidian Blue · v4.1 — 三层表面体系（明暗成对完整版）
-   token 源：docs/design-v4-obsidian-blue/tokens.css（专家 v4.1，已评审）
-   用色纪律：色彩是信号不是填充——语义色只上文字/线/点，
-   唯一例外：diff 结果表的 50 阶行底（--diff-*-bg）。
+   精工曜蓝 Pro · v5 — 语义工具类、组件精修与动效原语
+   Token 单一真源：src/design-tokens/ → src/styles/tokens.generated.css
    ==================================================================== */
-
-/* ---- 语义变量（单一源，与 themeConfig.ts 的 Palette 同值同步） ---- */
-:root {
-  /* 表面 · 岩灰三层 + 侧栏/交互态（明色：越往内层越深，表达"凹陷/嵌入"） */
-  --surface-sidebar: #F2F4F8; /* 侧边导航第二中性层（略冷于画布，拉开桌面纵深） */
-  --surface-1: #F7F8FA;      /* layout */
-  --surface-2: #FFFFFF;      /* container / 卡片 */
-  --surface-3: #F1F3F6;      /* inset / 表头 */
-  --surface-hover: #EEF1F6;  /* 交互悬停态（独立于表头，避免层次发平） */
-  --surface-active: #E6EAF2; /* 交互按压/轻选中态 */
-  --surface-elevated: #FFFFFF; /* popover / dropdown / tooltip 抬高层 */
-  --border-default: #E4E7EC; /* 层间分隔（装饰性，不承担控件可辨性） */
-  --border-strong: #CCD1D9;  /* 装饰性强调 */
-  --border-hover: #B8C0CE;   /* 可交互边界悬停提亮 */
-  --border-control: #CCD1D9; /* 控件描边（浅色靠白底填充差，1.5:1 即可） */
-  --border-popover: #E4E7EC;
-  --elevation-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.70);
-
-  /* ===== 桌面工作台骨架 / 圆角 / 动效 / 层级 token（v4.2） ===== */
-  --shell-gutter: 12px;
-  --panel-gap: 12px;
-  --topbar-height: 40px;
-  --sidebar-width: 204px;
-  --sidebar-rail-width: 56px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --duration-micro: 90ms;
-  --duration-fast: 120ms;
-  --duration-base: 180ms;
-  --duration-exit: 130ms;
-  --duration-emphasis: 1200ms;
-  --z-sticky: 20;
-  --z-sidebar: 40;
-  --z-topbar: 50;
-  --z-popover: 1050;
-  --z-context-menu: 1200;
-
-  /* 文字四级 */
-  --text-1: #1A1D26;         /* 16.8:1 */
-  --text-2: #454C5C;         /*  8.6:1 */
-  --text-3: #6F7787;         /*  4.5:1（v4.1 D-01：原 #8A91A0 仅 3.2:1，
-                                却大量用于 12px 辅助文字，加深一档达标） */
-  --text-4: #C3C8D2;         /*  禁用态（WCAG 豁免） */
-  --text-on-brand: #FFFFFF;  /* 品牌实色填充上的文字 */
-
-  /* ===== 字体排印 token（与主题无关） ===== */
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-               "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
-
-  --fs-caption: 11px;  --fs-aux: 12px;   --fs-body: 13px;  --fs-title: 14px;
-  --fs-section: 16px;  --fs-page: 20px;  --fs-stat: 26px;  --fs-hero: 32px;
-  --lh-tight: 1.25;    --lh-normal: 1.5; --lh-loose: 1.75;
-
-  /* 主色 · 曜蓝（v4.1 拆名：文字/描边 与 实色填充 分离） */
-  --brand: #2F44D8;          /* 文字 / 链接 / 描边 / 强调（7.1:1 AAA） */
-  --brand-weak: rgba(47, 68, 216, 0.08);
-  --brand-strong: #2738B4;
-  --brand-ring: #7386F1;     /* :focus-visible 聚焦环 */
-  --brand-fill: #2F44D8;     /* 主按钮实色填充（浅色下 = --brand） */
-  --brand-fill-hover: #2738B4;
-  --brand-border: #C7D1FB;   /* 品牌弱底容器的描边 */
-  --brand-glow: rgba(77, 100, 233, 0.10);  /* 仅 Hero/空态 */
-
-  /* 语义 · 图形层（点 / 条 / 图标） */
-  --success: #0C9A68;
-  --success-weak: rgba(12, 154, 104, 0.10);
-  --warning: #E8930C;
-  --warning-weak: rgba(232, 147, 12, 0.12);
-  --danger: #E5484D;
-  --danger-weak: rgba(229, 72, 77, 0.08);
-  --info: #0E7C8C;
-  --info-weak: rgba(14, 124, 140, 0.10);
-
-  /* 语义 · 文字层（小字号彩色文字必须用它） */
-  --success-text: #0A7A52;
-  --warning-text: #9A5806;
-  --danger-text: #C92A2A;
-  --info-text: #0E7C8C;
-
-  /* ===== 业务状态 token ===== */
-  /* 版本对比 · 差异四态（row-bg 唯一允许整行染色；chip-bg 状态标签小色块） */
-  --diff-added-bg: #E9F7F0;
-  --diff-added-chip-bg: #D4EEE2;
-  --diff-added-bar: #0C9A68;
-  --diff-added-text: #0A7A52;
-  --diff-removed-bg: #FDECEC;
-  --diff-removed-chip-bg: #F9D7D8;
-  --diff-removed-bar: #E5484D;
-  --diff-removed-text: #A32222;
-  --diff-modified-bg: #FEF4E2;
-  --diff-modified-chip-bg: #FAE6C4;
-  --diff-modified-bar: #E8930C;
-  --diff-modified-text: #9A5806;
-  /* diff-unchanged 不设 token：一致态就是默认无着色（明暗同规则） */
-
-  --conf-high: #0C9A68;      /* >=90% */
-  --conf-mid: #E8930C;       /* 60-89% */
-  --conf-low: #E5484D;       /* <60% */
-
-  --req-missing-bg: #FDECEC;
-  --req-missing-border: #E5484D;
-  --req-missing-text: #C92A2A;
-
-  /* 数据来源标识（中性偏色，不占语义色） */
-  --src-announcement-bg: #E4F4F7;
-  --src-announcement-text: #0E7C8C;
-  --src-asset-bg: #F0EBFB;
-  --src-asset-text: #7048C8;
-  --src-excel-bg: #F1F3F6;
-  --src-excel-text: #4B5261;
-
-  /* ===== 功能件（明暗成对，v4.1 补齐） ===== */
-  --table-header-bg: #F1F3F6;
-  --table-row-hover: #F1F3F6;
-  --table-stripe: #FAFBFC;
-
-  /* 遮罩与阴影（暗色下阴影不可见，抬升靠表面亮度 + 描边） */
-  --mask: rgba(16, 18, 24, 0.45);
-  --shadow-popover: 0 4px 16px rgba(16, 18, 24, 0.10), 0 1px 3px rgba(16, 18, 24, 0.06);
-
-  /* 动效 token：UI 统一曲线（强 ease-out，弹层/展开/淡入共用） */
-  --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.38, 0.64, 1);
-
-  --scrollbar-thumb: #CCD1D9;
-  --scrollbar-hover: #8A91A0;
-
-  --selection-bg: rgba(47, 68, 216, 0.14);
-
-  --code-inline-bg: #F1F3F6;
-  --code-inline-text: #4B5261;
-  --code-bg: #1A1D26;
-  --code-text: #D6DBE5;
-  --code-comment: #8A93A5;
-  --code-keyword: #8DA1F7;
-  --code-string: #7FD8A4;
-
-  --toast-bg: #1A1D26;
-  --toast-text: #F5F7FB;
-
-  --swatch-border: rgba(0, 0, 0, 0.08);
-
-  /* 图表序列 6 色（明）：配 纹理/线型 双编码；琥珀图表场景下沉一阶 */
-  --chart-1: #2F44D8;
-  --chart-2: #0C9A68;
-  --chart-3: #C87A08;
-  --chart-4: #E5484D;
-  --chart-5: #0E7C8C;
-  --chart-6: #7048C8;
-
-  /* 资产已激活（常驻弱信号：线 + 点，无填充） */
-  --asset-active-bar: var(--success);
-  --asset-active-dot: var(--success);
-}
-
-/* ---- 界面字号三档（设置 → 外观 → 界面字号） ----
-   与 themeConfig.ts 的 token.fontSize 同源同步：small=12 / medium=13（默认）/ large=15。
-   medium 不设属性（即 :root 的默认值）；只覆盖字号 token，颜色/间距不动。
-   边界：src/ 中内联的 fontSize: N 不读这里，不随档位缩放（见设计文档 §4.1）。 */
-:root[data-font-scale='small'] {
-  --fs-caption: 10px;  --fs-aux: 11px;   --fs-body: 12px;  --fs-title: 13px;
-  --fs-section: 15px;  --fs-page: 18px;  --fs-stat: 24px;  --fs-hero: 30px;
-}
-:root[data-font-scale='large'] {
-  --fs-caption: 12px;  --fs-aux: 14px;   --fs-body: 15px;  --fs-title: 16px;
-  --fs-section: 18px;  --fs-page: 23px;  --fs-stat: 30px;  --fs-hero: 36px;
-}
-
-/* ====================================================================
-   暗色 —— 非简单反色（另一套光照条件）
-   ① 底不用纯黑，三层表面「越上层越亮」；② 主色抬阶且文字/填充拆名；
-   ③ 语义降纯抬明；④ 每个 token 与 :root 一一对应，不允许只定义一半。
-   ==================================================================== */
-.dark {
-  --surface-sidebar: #12161E;
-  --surface-1: #0E1116;
-  --surface-2: #161B23;
-  --surface-3: #202734;
-  --surface-hover: #1C2330;
-  --surface-active: #252E3E;
-  --surface-elevated: #202734;
-  --border-default: #2C3442;   /* 装饰性分隔：1.4:1，刻意低对比 */
-  --border-strong: #3A4354;    /* 装饰性强调：1.7:1 */
-  --border-hover: #4B566B;     /* 可交互边界悬停提亮 */
-  --border-control: #5B6684;   /* 控件描边：3.0:1（v4.1 D-02，暗色无填充差可用） */
-  --border-popover: #333C4D;   /* 弹层描边：替代阴影承担抬升感 */
-  --elevation-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-
-  --text-1: #E6E9EF;           /* 14.2:1 */
-  --text-2: #AAB2C0;           /*  8.1:1 */
-  --text-3: #8A93A5;           /*  5.6:1（v4.1 D-03，原 #6B7280 仅 3.6:1） */
-  --text-4: #5E6675;           /*  3.0:1 禁用态（v4.1 D-04，原 #4A5160 仅 2.2:1） */
-  --text-on-brand: #FFFFFF;
-
-  --brand: #8DA1F7;            /* 文字/链接/描边：7.1:1 on #161B23 */
-  --brand-weak: rgba(141, 161, 247, 0.14);
-  --brand-strong: #A8B7F9;     /* 8.9:1 */
-  --brand-ring: #A0AFF8;       /* 聚焦环 8.2:1（v4.1 修正，原 #7386F1 深底仅 4.0:1） */
-  --brand-fill: #4D64E9;       /* 实色填充：白字 4.9:1（D-05 拆名，见 themeConfig Button） */
-  --brand-fill-hover: #5569EB; /* 白字 4.6:1 */
-  --brand-border: rgba(141, 161, 247, 0.30);
-  --brand-glow: rgba(141, 161, 247, 0.12);
-
-  --success: #3DBD8A;
-  --success-weak: rgba(61, 189, 138, 0.14);
-  --warning: #F0A83C;
-  --warning-weak: rgba(240, 168, 60, 0.14);
-  --danger: #F06A6E;
-  --danger-weak: rgba(240, 106, 110, 0.12);
-  --info: #3FA8B8;
-  --info-weak: rgba(63, 168, 184, 0.14);
-
-  --success-text: #5BD0A2;     /*  9.0:1 */
-  --warning-text: #F5BC66;     /* 10.1:1 */
-  --danger-text: #F58A8D;      /*  7.3:1 */
-  --info-text: #63BECB;        /*  8.0:1 */
-
-  /* 业务 token · 暗色（底用低 alpha 叠加随层适配；文字提亮） */
-  --diff-added-bg: rgba(61, 189, 138, 0.12);
-  --diff-added-chip-bg: rgba(61, 189, 138, 0.22);
-  --diff-added-bar: #3DBD8A;
-  --diff-added-text: #5BD0A2;
-  --diff-removed-bg: rgba(240, 106, 110, 0.12);
-  --diff-removed-chip-bg: rgba(240, 106, 110, 0.22);
-  --diff-removed-bar: #F06A6E;
-  --diff-removed-text: #F58A8D;
-  --diff-modified-bg: rgba(240, 168, 60, 0.12);
-  --diff-modified-chip-bg: rgba(240, 168, 60, 0.22);
-  --diff-modified-bar: #F0A83C;
-  --diff-modified-text: #F5BC66;
-
-  --conf-high: #3DBD8A;
-  --conf-mid: #F0A83C;
-  --conf-low: #F06A6E;
-
-  --req-missing-bg: rgba(240, 106, 110, 0.10);
-  --req-missing-border: #F06A6E;
-  --req-missing-text: #F58A8D;
-
-  --src-announcement-bg: rgba(63, 168, 184, 0.14);
-  --src-announcement-text: #63BECB;   /* 6.5:1 */
-  --src-asset-bg: rgba(150, 120, 220, 0.14);
-  --src-asset-text: #B79CED;          /* 6.2:1 */
-  --src-excel-bg: #202734;            /* = surface-3，避免与选中行撞色 */
-  --src-excel-text: #B9C1CE;          /* 8.3:1 */
-
-  --table-header-bg: #202734;
-  --table-row-hover: #202734;
-  --table-stripe: #191F28;
-
-  --mask: rgba(0, 0, 0, 0.62);
-  --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.55);
-
-  --scrollbar-thumb: #3F4959;
-  --scrollbar-hover: #5B6684;
-
-  --selection-bg: rgba(141, 161, 247, 0.26);
-
-  --code-inline-bg: #202734;
-  --code-inline-text: #B9C1CE;
-  --code-bg: #10151C;          /* 比 surface-1 更沉，块感来自"更沉" */
-  --code-text: #D6DBE5;        /* 12.9:1 */
-  --code-comment: #7C8698;     /* 4.9:1 */
-  --code-keyword: #8DA1F7;
-  --code-string: #7FD8A4;
-
-  --toast-bg: #2C3442;
-  --toast-text: #F2F4F8;
-
-  --swatch-border: rgba(255, 255, 255, 0.10);
-
-  /* 图表序列 6 色（暗）：对 #161B23 全部 ≥5.7:1，深色底上"线是亮的" */
-  --chart-1: #8DA1F7;
-  --chart-2: #3DBD8A;
-  --chart-3: #F0A83C;
-  --chart-4: #F06A6E;
-  --chart-5: #63BECB;
-  --chart-6: #B79CED;
-
-  --asset-active-bar: var(--success);
-  --asset-active-dot: var(--success);
-}
 
 /* ---- 语义工具类（组件里引用这些，不直接写死颜色） ---- */
 .surface-sidebar  { background-color: var(--surface-sidebar); }
@@ -385,7 +99,8 @@
    只作用于表格体内，不影响表外对这两个类名的其它用法。 */
 .ant-table-wrapper .ant-table-tbody .cell-edit-text,
 .ant-table-wrapper .ant-table-tbody .cell-plain {
-  min-height: 24px;
+  min-height: var(--density-control-sm-h);
+  line-height: var(--lh-normal);
   display: flex;
   align-items: center;
 }
@@ -463,20 +178,42 @@ body {
   background: var(--selection-bg);
 }
 
+/* 毛玻璃材质与四档抬升表面原语（v5） */
+.surface-glass {
+  background: var(--surface-glass);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+}
+.elevation-1 { box-shadow: var(--elevation-1); }
+.elevation-2 { box-shadow: var(--elevation-2), var(--elevation-top-highlight); }
+.elevation-3 { box-shadow: var(--elevation-3), var(--elevation-top-highlight); }
+.vp-sticky-shadow-x { box-shadow: var(--shadow-sticky-x); }
+.vp-sticky-shadow-y { box-shadow: var(--shadow-sticky-y); }
+
+/* 工程状态文法原语（内联编辑态 / 未保存脏值） */
+.vp-state-editing {
+  background-color: var(--state-editing-bg);
+  border-color: var(--state-editing-border);
+  box-shadow: var(--state-editing-ring);
+}
+.vp-state-dirty {
+  border-left: 2px solid var(--state-dirty-bar);
+}
+
 /* 弹层表面：抬升 = 更亮表面 + 描边 + 暗色顶缘微光，阴影仅补充 */
 .popover-surface {
   background: var(--surface-elevated);
   border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
+  box-shadow: var(--elevation-2), var(--elevation-top-highlight);
 }
 
-/* 全局 Modal / Drawer 桌面级精修：暗色下描边 + 顶缘微光提供清晰抬升边界 */
+/* 全局 Modal / Drawer 桌面级精修：同心圆角 12px + 3 档抬升 + 顶缘微光 */
 .ant-modal-root .ant-modal-mask {
   backdrop-filter: blur(2px);
 }
 .ant-modal .ant-modal-container {
   border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover), var(--elevation-top-highlight);
+  box-shadow: var(--elevation-3), var(--elevation-top-highlight);
 }
 /* 贴边通栏弹层（设置窗口 / ⌘K 命令面板）：消除 AntD v6 默认 20×24px 外框留白 */
 .vp-flush-modal .ant-modal-container {
@@ -526,15 +263,13 @@ body {
    给出（三种 size 同值），这里只补「纯文本行」的最小高度——表格单元格的 height 即最小高度，
    含 24px 行内控件的行与纯文本行因此同高，不再 36/41 交错。
    不作用于 virtual 表（div 行）与展开行内的自定义内容。 */
-:root {
-  --table-head-h: 36px;
-  --table-row-h: 40px;
-}
 .ant-table-wrapper .ant-table-thead > tr > th {
-  height: var(--table-head-h);
+  height: var(--density-head-h);
+  box-sizing: border-box;
 }
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row > td {
-  height: var(--table-row-h);
+  height: var(--density-row-h);
+  box-sizing: border-box;
 }
 /* 表内 Tag 收到 20px 并居中：默认 ~24px 的 inline-block 落在文字基线上，
    把行盒撑高 1px（实测 40.6px），含 Tag 的行与不含的行差半像素到 1 像素 */
@@ -611,21 +346,13 @@ body {
   border-left: 3px solid var(--diff-modified-bar);
 }
 
-/* 版本对比混合视图（全部/必填）下的轻量差异行：左缘细条 + 极浅底色，避免满屏橙噪 */
+/* 版本对比混合视图（全部/必填）下的轻量差异行：消费 v5 --diff-subtle-* 语义 Token */
 .ant-table-tbody > tr.compare-diff-row > td {
-  background-color: rgba(232, 147, 12, 0.055) !important;
-}
-
-html.dark .ant-table-tbody > tr.compare-diff-row > td {
-  background-color: rgba(240, 168, 60, 0.08) !important;
+  background-color: var(--diff-subtle-bg) !important;
 }
 
 .ant-table-tbody > tr.compare-diff-row:hover > td {
-  background-color: rgba(232, 147, 12, 0.095) !important;
-}
-
-html.dark .ant-table-tbody > tr.compare-diff-row:hover > td {
-  background-color: rgba(240, 168, 60, 0.13) !important;
+  background-color: var(--diff-subtle-hover) !important;
 }
 
 .ant-table-tbody > tr.compare-diff-row > td:first-child {
@@ -687,11 +414,16 @@ input, textarea, [contenteditable='true'],
 
 img, a { -webkit-user-drag: none; }
 
-/* 平台风格聚焦环（只聚焦可见态，不误伤鼠标点击） */
+/* 双模式聚焦环：常规控件外向 outline + 透明缝隙；overflow: hidden 容器内走内向 inset 环 */
 :focus-visible {
-  outline: 2px solid var(--brand-ring);
-  outline-offset: 1px;
-  border-radius: 4px;
+  outline: var(--focus-ring-outline);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.vp-focus-inset:focus-visible,
+.ant-table-cell .cell-edit-text:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-inset);
 }
 
 /* 顶栏即窗口拖拽区；交互控件排除拖拽 */

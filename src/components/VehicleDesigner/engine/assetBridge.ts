@@ -1,7 +1,10 @@
 import type { SheetData, VehicleParameter } from '../../../types';
+import { firstNumber, threeDims } from '../../../utils/assetGeometryBridge';
 import { BODY_TYPE_META, deriveParams } from '../deriveParams';
 import { parseTireDetails } from '../parseParams';
 import type { DerivedMetrics, VehicleParams } from '../types';
+
+export { firstNumber };
 
 export interface MatchedAssetField {
   assetField: string;
@@ -9,19 +12,6 @@ export interface MatchedAssetField {
   targetLabel: string;
   value: string;
 }
-
-const firstNumber = (raw: string | number): number | null => {
-  const m = String(raw ?? '').match(/(\d+(?:\.\d+)?)/);
-  if (!m) return null;
-  const n = parseFloat(m[1]);
-  return Number.isFinite(n) ? n : null;
-};
-
-const threeDims = (raw: string | number): [number, number, number] | null => {
-  const m = String(raw ?? '').match(/(\d{3,5})\s*[*×xX]\s*(\d{3,5})\s*[*×xX]\s*(\d{3,5})/);
-  if (!m) return null;
-  return [parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3])];
-};
 
 /**
  * 从 VPW 资产数据表中智能抽取可用于概念设计的参数基准。

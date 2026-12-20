@@ -106,10 +106,10 @@ export function hasPurifyFilters(state: {
 export function buildDictHint(summary: PurifyAnomalySummary): string | null {
     if (summary.paramCount === 0) return null;
     if (!summary.dictReady) {
-        return '未配置字段词表，暂不校验字段名与枚举值。在「字段与词表」导入枚举 Excel 后会自动体检。';
+        return '未配置字段词表，暂不校验字段名与枚举值。在「字段与规则」导入枚举 Excel 后会自动体检。';
     }
     if (summary.lowCoverage) {
-        return `词表仅收录 ${summary.dictSize} 个字段，本车 ${summary.nameCount}/${summary.paramCount} 个参数名不在其中——多为词表未覆盖，并非数据有误。可在「字段与词表」补充，补充后自动重新体检。`;
+        return `词表仅收录 ${summary.dictSize} 个字段，本车 ${summary.nameCount}/${summary.paramCount} 个参数名不在其中——多为词表未覆盖，并非数据有误。可在「字段与规则」补充，补充后自动重新体检。`;
     }
     return null;
 }

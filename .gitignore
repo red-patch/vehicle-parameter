@@ -56,3 +56,4 @@ verify_export*.csv
 /ui-optimized-preview.png
 /ui-tauri-window.png
 /docs/plans/*-verify.png
+scripts/.bin/

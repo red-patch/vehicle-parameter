@@ -20,7 +20,7 @@ import AssetBatchTagBar from '../AssetBatchTagBar';
 import GovernanceReportModal from '../GovernanceReportModal';
 import AssetBatchFieldEditor, { type ParamFieldOption } from '../../AssetLibrary/AssetBatchFieldEditor';
 import { getAllAttributeNames, getEnumValuesSync } from '../../../utils/attributeEnums';
-import { applyParamFieldEdit, FACET_DIM_LABELS, type FieldEditRow, type FieldEditSourceRow, type FieldTarget } from '../../../utils/assetFieldEdit';
+import { collectParamFieldOptions, FACET_DIM_LABELS, type FieldEditRow, type FieldEditSourceRow, type FieldTarget } from '../../../utils/assetFieldEdit';
 import type { VehicleParameter } from '../../../types';
 import { useAssetActions } from '../useAssetActions';
 import { useContextMenu } from '../../../hooks/useContextMenu';
@@ -62,7 +62,7 @@ import {
     type AssetFacetOverride,
 } from '../../../utils/assetFacets';
 import { batchAddAssetTags, saveAssetMeta, batchSetAssetAlias, invalidateAssetScanCache, loadAssetFile, batchArchiveAssetFiles } from '../../../utils/assetManager';
-import { commitSingleAsset } from '../../../utils/assetCommit';
+import { commitBatchParamFieldEdit } from '../../../utils/batchFieldCommit';
 import { extractModelYear } from '../../../utils/assetIdentity';
 import { buildStockMigrationPlan, type StockMigrationPlan } from '../../../utils/assetMigrationV2';
 import StockMigrationWizardModal from '../../AssetLibrary/StockMigrationWizardModal';
@@ -375,11 +375,11 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
         return () => { cancelled = true; };
     }, [fieldEditorOpen, fieldEditorSeed, assetLibraryPath, fieldEditorDataVersion, fieldEditorData]);
 
-    /** 参数字段候选（受控词表）；fieldEditorDataVersion 每次打开递增，刷新词表缓存 */
+    /** 参数字段候选（当前候选车实际参数字段 ∪ 受控词表字段）；打开时随数据加载更新 */
     const paramFieldOptions = useMemo<ParamFieldOption[]>(
-        () => getAllAttributeNames().map(name => ({ name })),
+        () => collectParamFieldOptions(fieldEditorRows, getAllAttributeNames()),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [fieldEditorDataVersion],
+        [fieldEditorRows, fieldEditorDataVersion],
     );
 
     const handleFieldEditorSave = useCallback(async (payload: {
@@ -422,35 +422,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
         }
 
         if (typeof value !== 'string') { message.warning('参数值需为文本'); return; }
-        const nowIso = new Date().toISOString();
-        const failed: string[] = [];
-        let saved = 0;
-        const CHUNK = 12;
-        for (let i = 0; i < rows.length; i += CHUNK) {
-            const slice = rows.slice(i, i + CHUNK);
-            await Promise.all(slice.map(async row => {
-                try {
-                    const sheet = await loadAssetFile(assetLibraryPath, row.fileName);
-                    if (!sheet) { failed.push(row.fileName); return; }
-                    const params = applyParamFieldEdit(sheet.data, target, value, nowIso);
-                    if (params === sheet.data) return;   // 无实际改动
-                    const res = await commitSingleAsset(assetLibraryPath, {
-                        action: 'update',
-                        liveFileName: row.fileName,
-                        productName: sheet.productName || row.fileName.replace(/\.json$/i, ''),
-                        parameters: params,
-                        variant: sheet.variant,
-                        source: 'batch-field',
-                        note: `批量字段维护：${target.name} = ${value}`,
-                    }, nowIso);
-                    if (res.ok) saved += 1;
-                    else failed.push(row.fileName);
-                } catch (err) {
-                    console.error('批量写入参数失败', row.fileName, err);
-                    failed.push(row.fileName);
-                }
-            }));
-        }
+        const { saved, failed } = await commitBatchParamFieldEdit(assetLibraryPath, target, value, rows);
         bumpAssetVersion();
         if (failed.length > 0) {
             message.warning(`已更新 ${saved} 个资产，${failed.length} 个失败：${failed.slice(0, 3).join('、')}${failed.length > 3 ? ' 等' : ''}`);
@@ -1616,6 +1588,7 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
                                     onLocateAsset={handleLocateAsset}
                                     onGoCompare={() => { setCartExpanded(false); handleGoCompare(); }}
                                     onGoFill={onGoFill ? () => { setCartExpanded(false); onGoFill(); } : undefined}
+                                    onOpenFieldEditor={(fileNames) => { setCartExpanded(false); openFieldEditor({ fileNames }); }}
                                     onClose={() => setCartExpanded(false)}
                                 />
                             </div>

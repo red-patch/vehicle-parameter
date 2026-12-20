@@ -78,6 +78,12 @@ pub struct RegulationRecord {
     /// 解析不出标准号的原因，供「未识别」区展示
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unparsed_reason: Option<String>,
+    /// PDF 文件内容 64 位小写 SHA-256（打通 _parsed/<hash16>.json 与 MCP）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    /// 显式跳过云端全文解析（如内部或暂不需要解析的文件）
+    #[serde(default)]
+    pub skip_ocr: bool,
     #[serde(default)]
     pub note: String,
     #[serde(default)]
@@ -107,6 +113,8 @@ impl RegulationRecord {
             text_layer: default_text_layer(),
             knowledge_cards: Vec::new(),
             unparsed_reason: None,
+            content_sha256: None,
+            skip_ocr: false,
             note: String::new(),
             updated_at: String::new(),
         }
@@ -507,7 +515,12 @@ pub fn parse_file_name(file_name: &str) -> ParsedName {
         .map(|(stem, _)| stem)
         .unwrap_or(file_name);
 
-    let Some(caps) = name_re().captures(base) else {
+    // 国标官网（openstd.samr.gov.cn）下载的文件名把空格编码成 `+`（如 `GBT+27930.2-2024.pdf`）。
+    // 主正则的分隔符只认 `[-_\s]`，不还原这个 `+` 就整条匹配不上 → 误入「未识别」。
+    // `+` 在标准号/名称里没有合法语义，整体还原为空格是安全的。
+    let base = base.replace('+', " ");
+
+    let Some(caps) = name_re().captures(&base) else {
         return ParsedName {
             level: "政策".into(),
             title: base.to_string(),
@@ -810,13 +823,60 @@ pub async fn write_regulation_sidecar(
 
 /// iCloud 未下载占位文件判定：`blocks() == 0`（同 pdf_sniff 做法，不打开文件）
 #[cfg(unix)]
-fn is_dataless(meta: &std::fs::Metadata) -> bool {
+pub(crate) fn is_dataless(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     meta.blocks() == 0 && meta.len() > 0
 }
 #[cfg(not(unix))]
-fn is_dataless(_meta: &std::fs::Metadata) -> bool {
+pub(crate) fn is_dataless(_meta: &std::fs::Metadata) -> bool {
     false
+}
+
+/// 基于 `path|size|mtime_secs` 的内存 SHA-256 缓存，避免每次扫描重复读取大 PDF。
+fn sha256_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static CACHE: OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// 流式计算文件内容 64 位小写 SHA-256（带 path|size|mtime 缓存）。
+pub(crate) fn compute_file_sha256_cached(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取文件元数据: {e}"))?;
+    if is_dataless(&meta) {
+        return Err("文件为云端未下载占位文件".into());
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cache_key = format!("{}|{}|{}", path.to_string_lossy(), meta.len(), mtime);
+    if let Ok(guard) = sha256_cache().lock() {
+        if let Some(hit) = guard.get(&cache_key) {
+            return Ok(hit.clone());
+        }
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| format!("无法打开文件计算哈希: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取文件失败: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    if let Ok(mut guard) = sha256_cache().lock() {
+        if guard.len() > 2048 {
+            guard.clear();
+        }
+        guard.insert(cache_key, hex.clone());
+    }
+    Ok(hex)
 }
 
 /// 噪声目录：与 pdf_sniff 同口径（点目录、下划线目录、系统目录）
@@ -904,6 +964,12 @@ fn scan_blocking(root: String, max_depth: usize) -> Result<RegulationScanResult,
                     rec.file_missing = false;
                     rec.not_downloaded = m.not_downloaded;
                     rec.file_size = Some(m.size);
+                    if !m.not_downloaded {
+                        let full = root_path.join(fname);
+                        if let Ok(h) = compute_file_sha256_cached(&full) {
+                            rec.content_sha256 = Some(h);
+                        }
+                    }
                     claimed.insert(fname.to_string());
                 }
                 None => {
@@ -1423,6 +1489,16 @@ mod tests {
         let a = parse_file_name("GBT-18386.1-2021_甲.pdf");
         let b = parse_file_name("GBT-18386.2-2022_乙.pdf");
         assert_ne!(a.standard_no, b.standard_no, "部分号必须是不同身份（Q5）");
+    }
+
+    #[test]
+    fn parses_openstd_plus_encoded_name() {
+        // 国标官网下载：空格被编码成 `+`，且无名称部分
+        let p = parse_file_name("GBT+27930.2-2024.pdf");
+        assert_eq!(p.standard_no, "GB/T 27930.2");
+        assert_eq!(p.year.as_deref(), Some("2024"));
+        assert_eq!(p.level, "国标");
+        assert!(p.unparsed_reason.is_none());
     }
 
     #[test]

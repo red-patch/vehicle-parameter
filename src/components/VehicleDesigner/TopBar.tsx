@@ -1,6 +1,7 @@
 import { Badge, Button, Dropdown, Popconfirm, Segmented, Tooltip } from 'antd';
 import {
   AppstoreOutlined,
+  CompassOutlined,
   CopyOutlined,
   DatabaseOutlined,
   DiffOutlined,
@@ -9,6 +10,7 @@ import {
   FileTextOutlined,
   Html5Outlined,
   ImportOutlined,
+  LineChartOutlined,
   RedoOutlined,
   ReloadOutlined,
   SaveOutlined,
@@ -33,6 +35,8 @@ interface TopBarProps {
   onExportHtmlReport: () => void;
   onExportMarkdownReport: () => void;
   onSaveAsAsset: () => void;
+  onSendToDynamics: () => void;
+  onSendToTurning: () => void;
   onUndo: () => void;
   onRedo: () => void;
   canUndo: boolean;
@@ -60,6 +64,8 @@ const TopBar = ({
   onExportHtmlReport,
   onExportMarkdownReport,
   onSaveAsAsset,
+  onSendToDynamics,
+  onSendToTurning,
   onUndo,
   onRedo,
   canUndo,
@@ -129,7 +135,7 @@ const TopBar = ({
           }}
         >
           <Button size="small" icon={<AppstoreOutlined />}>
-            预设模板 <DownOutlined style={{ fontSize: 11 }} />
+            预设模板 <DownOutlined style={{ fontSize: "var(--fs-caption)" }} />
           </Button>
         </Dropdown>
 
@@ -155,7 +161,7 @@ const TopBar = ({
           }}
         >
           <Button size="small" icon={<ImportOutlined />}>
-            导入 <DownOutlined style={{ fontSize: 11 }} />
+            导入 <DownOutlined style={{ fontSize: "var(--fs-caption)" }} />
           </Button>
         </Dropdown>
       </div>
@@ -191,13 +197,25 @@ const TopBar = ({
           </Tooltip>
         </Popconfirm>
 
+        <Tooltip title="将当前整车布置、质量与电驱参数发送至动力制动选型工作台">
+          <Button size="small" icon={<LineChartOutlined />} onClick={onSendToDynamics}>
+            动力制动选型
+          </Button>
+        </Tooltip>
+
+        <Tooltip title="将当前轴距、轮距、前后悬与转角参数发送至转弯半径研究工作台">
+          <Button size="small" icon={<CompassOutlined />} onClick={onSendToTurning}>
+            转弯半径研究
+          </Button>
+        </Tooltip>
+
         <Badge count={compareCount} size="small" offset={[-2, 2]}>
           <Button size="small" icon={<DiffOutlined />} onClick={onOpenCompare}>
             方案对比
           </Button>
         </Badge>
 
-        <ExportActionButton items={exportItems} label="导出" buttonType="primary" />
+        <ExportActionButton items={exportItems} label="导出" buttonType="primary" size="small" />
       </div>
     </div>
   );

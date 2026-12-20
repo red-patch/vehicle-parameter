@@ -138,7 +138,7 @@ const SmartFillView: React.FC<SmartFillViewProps> = ({ onGoRepair, onGoPool }) =
         const format = exportFormats.find(f => f.id === formatId);
         if (!format) return;
         const group = getFieldGroupsSync().find(g => g.id === format.fieldGroupId);
-        if (!group) { message.warning('该格式引用的字段组已不存在，请到「字段与词表」修正'); return; }
+        if (!group) { message.warning('该格式引用的字段组已不存在，请到「字段与规则」修正'); return; }
         setSelectedFieldGroupId(group.id);
         setRequirementsText(group.fields.join('\n'));
         message.success(`已套用「${format.name}」：${group.fields.length} 个字段`);

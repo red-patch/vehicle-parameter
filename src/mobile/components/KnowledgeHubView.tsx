@@ -7,6 +7,7 @@ import {
     MobileApiError,
 } from '../api';
 import type { ResolvedMobileAsset } from '../assetHelpers';
+import { copyMobileText } from '../clipboard';
 import { formatParamValue } from '../compareReport';
 import type {
     MobileAnnouncementDetail,
@@ -195,12 +196,8 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
 
     const copyText = async (label: string, value: string) => {
         if (!value) return;
-        try {
-            await navigator.clipboard.writeText(value);
-            onNotify(`已复制「${label}」`);
-        } catch {
-            onNotify('复制失败，请长按复制');
-        }
+        const ok = await copyMobileText(value);
+        onNotify(ok ? `已复制「${label}」` : '复制失败，请长按复制');
     };
 
     // 公告详情二级视图
