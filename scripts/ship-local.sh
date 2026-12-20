@@ -91,7 +91,7 @@ APP_PATH="$WORKTREE/src-tauri/target/release/bundle/macos"
 APP=$(find "$APP_PATH" -maxdepth 1 -name '*.app' -print -quit 2>/dev/null || true)
 
 if [ -z "$APP" ] || [ ! -d "$APP" ]; then
-    echo -e "${RED}错误: 打包未产出 .app（退出码 $BUILD_EXIT）${NC}"
+    echo -e "${RED}错误: 打包未产出 .app（退出码 ${BUILD_EXIT}）${NC}"
     echo -e "${YELLOW}worktree 保留在: $WORKTREE${NC}"
     KEEP=1
     exit 1
