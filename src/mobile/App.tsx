@@ -43,9 +43,10 @@ import CompareView from './components/CompareView';
 import KnowledgeHubView from './components/KnowledgeHubView';
 import PerfDiagnosticsView from './components/PerfDiagnosticsView';
 import SettingsView from './components/SettingsView';
-import { IconAssets, IconCompare, IconLibrary, IconSettings } from './components/Icons';
+import FieldSurveyView from './components/FieldSurveyView';
+import { IconAssets, IconCompare, IconLibrary, IconSettings, IconSurvey } from './components/Icons';
 
-type TabKey = 'assets' | 'compare' | 'library' | 'settings';
+type TabKey = 'assets' | 'compare' | 'library' | 'survey' | 'settings';
 type AuthPhase = 'checking' | 'unpaired' | 'ready' | 'offline' | 'paused';
 
 function readInitialPairCode(): string | null {
@@ -284,30 +285,6 @@ const App: React.FC = () => {
         notify('已清空本地离线快照');
     }, [notify]);
 
-    if (phase === 'checking') {
-        return (
-            <div className="m-app-no-tab">
-                <div className="m-center-screen">
-                    <div className="m-empty">正在连接整车产品工作台…</div>
-                </div>
-            </div>
-        );
-    }
-
-    if (phase === 'unpaired') {
-        return (
-            <PairingView
-                initialCode={initialPairCode}
-                reasonMessage={authReason}
-                onPaired={() => {
-                    setAuthReason(null);
-                    setPhase('checking');
-                    void loadAllData();
-                }}
-            />
-        );
-    }
-
     const renderTabBar = (activeTabKey: TabKey | null) => (
         <nav className="m-tabbar" aria-label="移动端主导航">
             <button
@@ -355,6 +332,20 @@ const App: React.FC = () => {
             </button>
             <button
                 type="button"
+                className={`m-tab-btn ${activeTabKey === 'survey' ? 'm-tab-btn-active' : ''}`}
+                onClick={() => {
+                    setActiveFile(null);
+                    setShowPerfDiagnostics(false);
+                    setTab('survey');
+                }}
+            >
+                <span className="m-tab-icon">
+                    <IconSurvey size={20} />
+                </span>
+                <span>调研</span>
+            </button>
+            <button
+                type="button"
                 className={`m-tab-btn ${activeTabKey === 'settings' ? 'm-tab-btn-active' : ''}`}
                 onClick={() => {
                     setActiveFile(null);
@@ -369,6 +360,54 @@ const App: React.FC = () => {
             </button>
         </nav>
     );
+
+    // 「调研」Tab 永远免配对、断网直进，不受 checking / unpaired / offline 阻断
+    if (tab === 'survey' && !activeFile && !showPerfDiagnostics) {
+        return (
+            <div className="m-app">
+                <FieldSurveyView onNotify={notify} />
+                {renderTabBar('survey')}
+                {toast && <div className="m-toast">{toast}</div>}
+            </div>
+        );
+    }
+
+    if (phase === 'checking') {
+        return (
+            <div className="m-app">
+                <div className="m-center-screen" style={{ flexDirection: 'column', gap: 12 }}>
+                    <div className="m-empty" style={{ padding: 0 }}>正在连接整车产品工作台…</div>
+                    <button
+                        type="button"
+                        className="m-btn m-btn-soft"
+                        onClick={() => setTab('survey')}
+                    >
+                        先进入离线现场调研
+                    </button>
+                </div>
+                {renderTabBar(tab)}
+                {toast && <div className="m-toast">{toast}</div>}
+            </div>
+        );
+    }
+
+    if (phase === 'unpaired') {
+        return (
+            <div className="m-app">
+                <PairingView
+                    initialCode={initialPairCode}
+                    reasonMessage={authReason}
+                    onPaired={() => {
+                        setAuthReason(null);
+                        setPhase('checking');
+                        void loadAllData();
+                    }}
+                />
+                {renderTabBar(tab)}
+                {toast && <div className="m-toast">{toast}</div>}
+            </div>
+        );
+    }
 
     const snapshotList = Object.values(snapshots).sort((a, b) => b.savedAtMs - a.savedAtMs);
 
