@@ -43,8 +43,9 @@ import CompareView from './components/CompareView';
 import KnowledgeHubView from './components/KnowledgeHubView';
 import PerfDiagnosticsView from './components/PerfDiagnosticsView';
 import SettingsView from './components/SettingsView';
-import FieldSurveyView from './components/FieldSurveyView';
 import { IconAssets, IconCompare, IconLibrary, IconSettings, IconSurvey } from './components/Icons';
+
+const FieldSurveyView = React.lazy(() => import('./components/FieldSurveyView'));
 
 type TabKey = 'assets' | 'compare' | 'library' | 'survey' | 'settings';
 type AuthPhase = 'checking' | 'unpaired' | 'ready' | 'offline' | 'paused';
@@ -365,7 +366,9 @@ const App: React.FC = () => {
     if (tab === 'survey' && !activeFile && !showPerfDiagnostics) {
         return (
             <div className="m-app">
-                <FieldSurveyView onNotify={notify} />
+                <React.Suspense fallback={<div className="m-center-screen"><div className="m-empty">正在加载现场调研…</div></div>}>
+                    <FieldSurveyView onNotify={notify} />
+                </React.Suspense>
                 {renderTabBar('survey')}
                 {toast && <div className="m-toast">{toast}</div>}
             </div>

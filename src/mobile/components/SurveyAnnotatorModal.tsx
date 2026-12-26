@@ -1,16 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type {
-  DimensionAnnotation,
-  DimensionUnit,
-  MeasureConfidence,
-  MediaAssetMeta,
-  SurveyAnchorView,
-  SurveyFindingTag,
-  SurveyPin,
-  SurveySubject,
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FIELD_SURVEY_OVERLAY_PALETTE } from '../../design-tokens/domains.js';
+import {
+  computeWorkingDimensions,
+  formatOffsetMMSS,
+  type DimensionAnnotation,
+  type DimensionUnit,
+  type MeasureConfidence,
+  type MediaAssetMeta,
+  type SurveyAnchorView,
+  type SurveyFindingTag,
+  type SurveyPin,
+  type SurveySubject,
 } from '../../utils/fieldSurvey';
 import { createId } from '../survey/surveyStore';
+import { triggerHaptic } from '../survey/haptics';
 import { readMediaBlob } from '../survey/mediaVault';
+import SurveyMagnifierLoupe, { type LoupePoint } from './SurveyMagnifierLoupe';
+import SurveyVoiceRecorder from './SurveyVoiceRecorder';
 import { IconClose } from './Icons';
 
 interface SurveyAnnotatorModalProps {
@@ -23,7 +29,25 @@ interface SurveyAnnotatorModalProps {
   onAssignSubject: (mediaId: string, subjectId: string | undefined, pinId?: string) => void;
   onSetAsAnchorView: (mediaId: string, subjectId: string) => void;
   onAddPin: (anchorViewId: string, pin: SurveyPin) => void;
+  onUpdatePin: (
+    anchorViewId: string,
+    pinId: string,
+    patch: { title?: string; note?: string; tags?: SurveyFindingTag[]; xNorm?: number; yNorm?: number },
+  ) => void;
   onDeletePin: (anchorViewId: string, pinId: string) => void;
+  onCaptureVideoFrame: (
+    videoItem: MediaAssetMeta,
+    frameBlob: Blob,
+    frameTimeSec: number,
+    asAnchorView: boolean,
+  ) => Promise<void>;
+  onAddVoiceNote: (
+    parentItem: MediaAssetMeta,
+    audioBlob: Blob,
+    durationSec: number,
+    ext: string,
+  ) => Promise<void>;
+  onNotify?: (msg: string) => void;
 }
 
 type ToolMode = 'view' | 'pin' | 'dimension';
@@ -42,6 +66,16 @@ const CONFIDENCE_META: Array<{ key: MeasureConfidence; label: string }> = [
 
 const UNITS: DimensionUnit[] = ['mm', 'cm', 'm', '°'];
 
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function formatVideoTime(sec: number): string {
+  const whole = Math.floor(Math.max(0, sec));
+  const tenths = Math.floor((Math.max(0, sec) - whole) * 10);
+  return `${formatOffsetMMSS(whole)}.${tenths}`;
+}
+
 const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   projectId,
   item,
@@ -52,7 +86,11 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   onAssignSubject,
   onSetAsAnchorView,
   onAddPin,
+  onUpdatePin,
   onDeletePin,
+  onCaptureVideoFrame,
+  onAddVoiceNote,
+  onNotify,
 }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [mode, setMode] = useState<ToolMode>(anchorView ? 'pin' : item.kind === 'photo' ? 'dimension' : 'view');
@@ -63,11 +101,52 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   const [dimUnit, setDimUnit] = useState<DimensionUnit>('mm');
   const [dimConfidence, setDimConfidence] = useState<MeasureConfidence>('measured');
   const [caption, setCaption] = useState(item.caption ?? '');
-  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  // 图钉选中编辑状态
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [pinTitleDraft, setPinTitleDraft] = useState('');
+  const [pinNoteDraft, setPinNoteDraft] = useState('');
+
+  // 2.5x 放大镜状态
+  const [loupePoint, setLoupePoint] = useState<LoupePoint | null>(null);
+
+  // 看大图双指捏合缩放 / 平移 / 下拉关闭
+  const [zoomScale, setZoomScale] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dismissOffsetY, setDismissOffsetY] = useState(0);
+
+  // 视频当前时间与截帧中状态
+  const [videoTimeSec, setVideoTimeSec] = useState(0);
+  const [capturingFrame, setCapturingFrame] = useState(false);
+
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; scale: number } | null>(null);
+  const panStartRef = useRef<{ x: number; y: number; startPanX: number; startPanY: number } | null>(null);
+  const lastTapRef = useRef<number>(0);
+  const draggingDimRef = useRef<{ pointerId: number; start: { xNorm: number; yNorm: number }; moved: boolean } | null>(null);
+  const draggingPinRef = useRef<{ pointerId: number; pinId: string; moved: boolean } | null>(null);
+
+  useEffect(() => {
+    setCaption(item.caption ?? '');
+  }, [item.id, item.caption]);
+
+  useEffect(() => {
+    setMode(anchorView ? 'pin' : item.kind === 'photo' ? 'dimension' : 'view');
+    setDraftStart(null);
+    setDraftEnd(null);
+    setSelectedPinId(null);
+    setZoomScale(1);
+    setPan({ x: 0, y: 0 });
+    setDismissOffsetY(0);
+    setLoupePoint(null);
+  }, [item.id, item.kind, anchorView]);
 
   useEffect(() => {
     let alive = true;
     let url: string | null = null;
+    setObjectUrl(null);
     void readMediaBlob(projectId, item.id).then((blob) => {
       if (!alive || !blob) return;
       url = URL.createObjectURL(blob);
@@ -79,40 +158,208 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
     };
   }, [projectId, item.id]);
 
+  // 同步选中图钉的标题/备注草稿
+  useEffect(() => {
+    if (!anchorView || !selectedPinId) return;
+    const p = anchorView.pins.find((x) => x.id === selectedPinId);
+    if (p) {
+      setPinTitleDraft(p.title ?? '');
+      setPinNoteDraft(p.note ?? '');
+    } else {
+      setSelectedPinId(null);
+    }
+  }, [anchorView, selectedPinId]);
+
+  const flushCaption = useCallback(() => {
+    const trimmed = caption.trim();
+    if (trimmed !== (item.caption ?? '')) {
+      onUpdateMedia({ ...item, caption: trimmed || undefined });
+    }
+  }, [caption, item, onUpdateMedia]);
+
+  const handleSafeClose = useCallback(() => {
+    flushCaption();
+    onClose();
+  }, [flushCaption, onClose]);
+
+  // 以真实 <img> 的 bounding box 计算归一化坐标（已随 CSS transform 缩放自动对应，零黑边偏移）
   const getNormCoords = (clientX: number, clientY: number) => {
-    const el = stageRef.current;
+    const el = imgRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const xNorm = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const yNorm = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-    return { xNorm, yNorm };
+    return {
+      xNorm: clamp((clientX - rect.left) / rect.width, 0, 1),
+      yNorm: clamp((clientY - rect.top) / rect.height, 0, 1),
+    };
   };
 
-  const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (item.kind !== 'photo') return;
-    const pt = getNormCoords(e.clientX, e.clientY);
-    if (!pt) return;
 
+    // 1. 拉尺寸线模式：单指拖拽 + 2.5x 放大镜（同时兼容轻点起点再轻点终点）
+    if (mode === 'dimension') {
+      const pt = getNormCoords(e.clientX, e.clientY);
+      if (!pt) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      draggingDimRef.current = { pointerId: e.pointerId, start: pt, moved: false };
+      setLoupePoint({ ...pt, clientX: e.clientX, clientY: e.clientY });
+      if (!draftStart || draftEnd) {
+        setDraftStart(pt);
+        setDraftEnd(null);
+      }
+      return;
+    }
+
+    // 2. 打图钉模式：点击空白直接落 #号图钉
     if (mode === 'pin' && anchorView) {
+      if (draggingPinRef.current) return;
+      const pt = getNormCoords(e.clientX, e.clientY);
+      if (!pt) return;
       const nextNum = anchorView.pins.reduce((max, p) => Math.max(max, p.number), 0) + 1;
-      onAddPin(anchorView.id, {
+      const newPin: SurveyPin = {
         id: createId('pin'),
         number: nextNum,
         xNorm: pt.xNorm,
         yNorm: pt.yNorm,
         tags: [],
         mediaIds: [],
-      });
+      };
+      onAddPin(anchorView.id, newPin);
+      setSelectedPinId(newPin.id);
+      triggerHaptic('light');
       return;
     }
 
-    if (mode === 'dimension') {
-      if (!draftStart || draftEnd) {
-        setDraftStart(pt);
-        setDraftEnd(null);
-      } else {
+    // 3. 看图模式：双指捏合缩放、双击切换、单指平移或 1x 下拉关闭
+    if (mode === 'view') {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      e.currentTarget.setPointerCapture(e.pointerId);
+
+      if (activePointersRef.current.size === 2) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        pinchStartRef.current = { dist, scale: zoomScale };
+        panStartRef.current = null;
+        return;
+      }
+
+      if (activePointersRef.current.size === 1) {
+        const now = Date.now();
+        if (now - lastTapRef.current < 260) {
+          lastTapRef.current = 0;
+          if (zoomScale > 1.05) {
+            setZoomScale(1);
+            setPan({ x: 0, y: 0 });
+          } else {
+            setZoomScale(2.2);
+          }
+          triggerHaptic('light');
+          return;
+        }
+        lastTapRef.current = now;
+        panStartRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          startPanX: pan.x,
+          startPanY: pan.y,
+        };
+      }
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // 拖拽尺寸线端点
+    if (draggingDimRef.current && draggingDimRef.current.pointerId === e.pointerId) {
+      const pt = getNormCoords(e.clientX, e.clientY);
+      if (!pt) return;
+      const distNorm = Math.hypot(
+        pt.xNorm - draggingDimRef.current.start.xNorm,
+        pt.yNorm - draggingDimRef.current.start.yNorm,
+      );
+      if (distNorm > 0.015) {
+        draggingDimRef.current.moved = true;
+      }
+      setDraftEnd(pt);
+      setLoupePoint({ ...pt, clientX: e.clientX, clientY: e.clientY });
+      return;
+    }
+
+    // 拖动已有图钉改位
+    if (draggingPinRef.current && draggingPinRef.current.pointerId === e.pointerId && anchorView) {
+      const pt = getNormCoords(e.clientX, e.clientY);
+      if (!pt) return;
+      draggingPinRef.current.moved = true;
+      onUpdatePin(anchorView.id, draggingPinRef.current.pinId, {
+        xNorm: pt.xNorm,
+        yNorm: pt.yNorm,
+      });
+      setLoupePoint({ ...pt, clientX: e.clientX, clientY: e.clientY });
+      return;
+    }
+
+    // 双指捏合 / 单指平移 / 1x 下拉关闭
+    if (mode === 'view' && activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (pinchStartRef.current.dist > 10) {
+          const nextScale = clamp((dist / pinchStartRef.current.dist) * pinchStartRef.current.scale, 1, 4);
+          setZoomScale(nextScale);
+          if (nextScale <= 1.02) setPan({ x: 0, y: 0 });
+        }
+        return;
+      }
+
+      if (activePointersRef.current.size === 1 && panStartRef.current) {
+        const dx = e.clientX - panStartRef.current.x;
+        const dy = e.clientY - panStartRef.current.y;
+        if (zoomScale > 1.05) {
+          setPan({ x: panStartRef.current.startPanX + dx, y: panStartRef.current.startPanY + dy });
+        } else if (dy > 0) {
+          setDismissOffsetY(Math.min(180, dy));
+        }
+      }
+    }
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (draggingDimRef.current && draggingDimRef.current.pointerId === e.pointerId) {
+      const pt = getNormCoords(e.clientX, e.clientY);
+      const drag = draggingDimRef.current;
+      draggingDimRef.current = null;
+      setLoupePoint(null);
+
+      if (drag.moved && pt) {
+        setDraftStart(drag.start);
         setDraftEnd(pt);
+        triggerHaptic('light');
+      } else if (pt && draftStart && !draftEnd && drag.start !== draftStart) {
+        // 兼容两下轻点连线（起点→终点）
+        setDraftEnd(pt);
+        triggerHaptic('light');
+      }
+      return;
+    }
+
+    if (draggingPinRef.current && draggingPinRef.current.pointerId === e.pointerId) {
+      draggingPinRef.current = null;
+      setLoupePoint(null);
+      return;
+    }
+
+    if (mode === 'view') {
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) pinchStartRef.current = null;
+      if (activePointersRef.current.size === 0) {
+        panStartRef.current = null;
+        if (zoomScale <= 1.05 && dismissOffsetY > 80) {
+          handleSafeClose();
+          return;
+        }
+        setDismissOffsetY(0);
       }
     }
   };
@@ -141,6 +388,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
     setDraftEnd(null);
     setDimLabel('');
     setDimValue('');
+    triggerHaptic('medium');
   };
 
   const handleRemoveDimension = (dimId: string) => {
@@ -156,12 +404,34 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
       ...item,
       tags: exists ? item.tags.filter((t) => t !== tag) : [...item.tags, tag],
     });
+    triggerHaptic('light');
   };
 
-  const handleSaveCaption = () => {
-    const trimmed = caption.trim();
-    if (trimmed !== (item.caption ?? '')) {
-      onUpdateMedia({ ...item, caption: trimmed || undefined });
+  const handleVideoFrameExtract = async (asAnchorView: boolean) => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      onNotify?.('请先播放或加载视频画面后再截帧');
+      return;
+    }
+    setCapturingFrame(true);
+    try {
+      const { width, height } = computeWorkingDimensions(video.videoWidth, video.videoHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 不可用');
+      ctx.drawImage(video, 0, 0, width, height);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9),
+      );
+      if (!blob) throw new Error('截帧编码失败');
+      triggerHaptic('medium');
+      await onCaptureVideoFrame(item, blob, video.currentTime || 0, asAnchorView);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : '视频截帧失败');
+    } finally {
+      setCapturingFrame(false);
     }
   };
 
@@ -174,15 +444,41 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
       }
     }
   }
+  const selectedPin = anchorView?.pins.find((p) => p.id === selectedPinId);
+
+  const togglePinTag = (tag: SurveyFindingTag) => {
+    if (!anchorView || !selectedPin) return;
+    const exists = selectedPin.tags.includes(tag);
+    onUpdatePin(anchorView.id, selectedPin.id, {
+      tags: exists ? selectedPin.tags.filter((t) => t !== tag) : [...selectedPin.tags, tag],
+    });
+    triggerHaptic('light');
+  };
 
   return (
-    <div className="m-survey-modal" role="dialog" aria-modal="true" aria-label="素材标注与编辑">
+    <div
+      className="m-survey-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="素材标注与编辑"
+      style={
+        dismissOffsetY > 0
+          ? { transform: `translateY(${dismissOffsetY}px)`, opacity: Math.max(0.65, 1 - dismissOffsetY / 420) }
+          : undefined
+      }
+    >
       <header className="m-survey-modal-header">
-        <button type="button" className="m-btn m-btn-ghost" onClick={onClose}>
+        <button type="button" className="m-btn m-btn-ghost" onClick={handleSafeClose}>
           <IconClose size={16} /> 关闭
         </button>
         <div className="m-survey-modal-title">
-          {item.role === 'overview' ? '全景基准图' : item.kind === 'video' ? '视频' : '照片标注'}
+          {item.role === 'overview'
+            ? '全景基准图'
+            : item.kind === 'video'
+              ? '视频'
+              : item.kind === 'audio'
+                ? '语音备注'
+                : '照片标注'}
         </div>
         <button
           type="button"
@@ -194,12 +490,29 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
       </header>
 
       <div className="m-survey-modal-body">
-        {/* 媒体展示与点击打点/拉线画布 */}
+        {/* 媒体展示与精确坐标画布（无黑边，彻底消除竖屏坐标偏移） */}
         <div className="m-survey-stage-wrap">
           {item.kind === 'photo' ? (
-            <div ref={stageRef} className="m-survey-stage" onClick={handleStageTap}>
+            <div
+              className="m-survey-stage"
+              style={
+                zoomScale > 1.01 || pan.x !== 0 || pan.y !== 0
+                  ? { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomScale})` }
+                  : undefined
+              }
+              onPointerDown={handleStagePointerDown}
+              onPointerMove={handleStagePointerMove}
+              onPointerUp={handleStagePointerUp}
+              onPointerCancel={handleStagePointerUp}
+            >
               {objectUrl ? (
-                <img src={objectUrl} alt={item.caption ?? item.originalRelPath} className="m-survey-stage-img" />
+                <img
+                  ref={imgRef}
+                  src={objectUrl}
+                  alt={item.caption ?? item.originalRelPath}
+                  className="m-survey-stage-img"
+                  draggable={false}
+                />
               ) : (
                 <div className="m-empty">正在加载原图…</div>
               )}
@@ -211,7 +524,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                       y1={d.p1.yNorm * 100}
                       x2={d.p2.xNorm * 100}
                       y2={d.p2.yNorm * 100}
-                      stroke="rgba(15,23,42,0.9)"
+                      stroke={FIELD_SURVEY_OVERLAY_PALETTE.strokeOuter}
                       strokeWidth="1.6"
                     />
                     <line
@@ -219,7 +532,11 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                       y1={d.p1.yNorm * 100}
                       x2={d.p2.xNorm * 100}
                       y2={d.p2.yNorm * 100}
-                      stroke={d.confidence === 'pending_scale_read' ? '#FF9F0A' : '#00E676'}
+                      stroke={
+                        d.confidence === 'pending_scale_read'
+                          ? FIELD_SURVEY_OVERLAY_PALETTE.dimPending
+                          : FIELD_SURVEY_OVERLAY_PALETTE.dimMeasured
+                      }
                       strokeWidth="0.8"
                     />
                   </g>
@@ -230,7 +547,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                     y1={draftStart.yNorm * 100}
                     x2={draftEnd.xNorm * 100}
                     y2={draftEnd.yNorm * 100}
-                    stroke="#38BDF8"
+                    stroke={FIELD_SURVEY_OVERLAY_PALETTE.dimDraft}
                     strokeWidth="1.2"
                     strokeDasharray="2 1"
                   />
@@ -249,23 +566,65 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                 />
               )}
               {anchorView?.pins.map((pin) => (
-                <span
+                <button
                   key={pin.id}
-                  className={`m-survey-pin ${pin.tags.includes('risk') ? 'm-survey-pin-risk' : ''}`}
+                  type="button"
+                  className={`m-survey-pin ${pin.tags.includes('risk') ? 'm-survey-pin-risk' : ''} ${
+                    selectedPinId === pin.id ? 'm-survey-pin-selected' : ''
+                  }`}
                   style={{ left: `${pin.xNorm * 100}%`, top: `${pin.yNorm * 100}%` }}
+                  aria-label={`图钉 ${pin.number}`}
+                  onPointerDown={(ev) => {
+                    ev.stopPropagation();
+                    setSelectedPinId(pin.id);
+                    if (mode === 'pin' && anchorView) {
+                      ev.currentTarget.setPointerCapture(ev.pointerId);
+                      draggingPinRef.current = { pointerId: ev.pointerId, pinId: pin.id, moved: false };
+                      const pt = getNormCoords(ev.clientX, ev.clientY);
+                      if (pt) setLoupePoint({ ...pt, clientX: ev.clientX, clientY: ev.clientY });
+                    }
+                  }}
+                  onPointerMove={(ev) => {
+                    if (draggingPinRef.current && draggingPinRef.current.pointerId === ev.pointerId && anchorView) {
+                      ev.stopPropagation();
+                      const pt = getNormCoords(ev.clientX, ev.clientY);
+                      if (!pt) return;
+                      draggingPinRef.current.moved = true;
+                      onUpdatePin(anchorView.id, pin.id, { xNorm: pt.xNorm, yNorm: pt.yNorm });
+                      setLoupePoint({ ...pt, clientX: ev.clientX, clientY: ev.clientY });
+                    }
+                  }}
+                  onPointerUp={(ev) => {
+                    if (draggingPinRef.current && draggingPinRef.current.pointerId === ev.pointerId) {
+                      ev.stopPropagation();
+                      draggingPinRef.current = null;
+                      setLoupePoint(null);
+                    }
+                  }}
                 >
                   #{pin.number}
-                </span>
+                </button>
               ))}
             </div>
           ) : item.kind === 'video' ? (
             objectUrl ? (
-              <video src={objectUrl} controls playsInline className="m-survey-video" />
+              <video
+                ref={videoRef}
+                src={objectUrl}
+                controls
+                playsInline
+                className="m-survey-video"
+                onTimeUpdate={(e) => setVideoTimeSec(e.currentTarget.currentTime)}
+              />
             ) : (
               <div className="m-empty">正在加载视频…</div>
             )
+          ) : objectUrl ? (
+            <div style={{ width: '100%', padding: '20px 14px' }}>
+              <audio src={objectUrl} controls className="m-survey-audio-player" />
+            </div>
           ) : (
-            <div className="m-empty">音频素材</div>
+            <div className="m-empty">正在加载音频…</div>
           )}
         </div>
 
@@ -274,22 +633,38 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
           <div className="m-survey-mode-bar">
             <button
               type="button"
+              className={`m-chip ${mode === 'view' ? 'm-chip-active' : ''}`}
+              onClick={() => {
+                setMode('view');
+                setLoupePoint(null);
+              }}
+            >
+              看图缩放{zoomScale > 1.05 ? ` (${zoomScale.toFixed(1)}x)` : ''}
+            </button>
+            <button
+              type="button"
               className={`m-chip ${mode === 'dimension' ? 'm-chip-active' : ''}`}
               onClick={() => {
                 setMode('dimension');
+                setZoomScale(1);
+                setPan({ x: 0, y: 0 });
                 setDraftStart(null);
                 setDraftEnd(null);
               }}
             >
-              拉尺寸线（点起点→点终点）
+              拖拽拉尺寸线
             </button>
             {anchorView ? (
               <button
                 type="button"
                 className={`m-chip ${mode === 'pin' ? 'm-chip-active' : ''}`}
-                onClick={() => setMode('pin')}
+                onClick={() => {
+                  setMode('pin');
+                  setZoomScale(1);
+                  setPan({ x: 0, y: 0 });
+                }}
               >
-                打图钉（点击底图落 #号）
+                打/拖图钉
               </button>
             ) : (
               item.subjectId && (
@@ -308,7 +683,37 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
           </div>
         )}
 
-        {/* 尺寸输入抽屉（原生 inputmode="decimal"，字号 >= 16px 防 iOS 缩放） */}
+        {/* 视频进度条一键截帧操作 */}
+        {item.kind === 'video' && (
+          <section className="m-card">
+            <div className="m-survey-section-title">
+              视频截帧（当前 {formatVideoTime(videoTimeSec)}）
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="m-btn m-btn-primary"
+                disabled={capturingFrame || !objectUrl}
+                onClick={() => void handleVideoFrameExtract(true)}
+              >
+                {capturingFrame ? '截帧中…' : '截当前帧为全景底图'}
+              </button>
+              <button
+                type="button"
+                className="m-btn"
+                disabled={capturingFrame || !objectUrl}
+                onClick={() => void handleVideoFrameExtract(false)}
+              >
+                截当前帧为特写图
+              </button>
+            </div>
+            <div className="m-subtitle" style={{ marginTop: 6 }}>
+              拖动视频进度条停在关键画面后点击截帧，将自动继承拍摄时刻与定位，可直接打图钉或拉尺寸线。
+            </div>
+          </section>
+        )}
+
+        {/* 尺寸输入抽屉 */}
         {draftStart && draftEnd && (
           <section className="m-card m-survey-sheet">
             <div style={{ fontWeight: 600, marginBottom: 8 }}>填写尺寸标线</div>
@@ -372,6 +777,42 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
           </section>
         )}
 
+        {/* 选中图钉轻量编辑卡片 */}
+        {anchorView && selectedPin && (
+          <section className="m-card m-survey-sheet">
+            <div className="m-survey-section-title">编辑图钉 #{selectedPin.number}</div>
+            <input
+              type="text"
+              className="m-survey-input"
+              placeholder="测点名称，如 冷机排水管接头"
+              value={pinTitleDraft}
+              onChange={(e) => setPinTitleDraft(e.target.value)}
+              onBlur={() => onUpdatePin(anchorView.id, selectedPin.id, { title: pinTitleDraft })}
+            />
+            <input
+              type="text"
+              className="m-survey-input"
+              style={{ marginTop: 8 }}
+              placeholder="补充说明（可选）"
+              value={pinNoteDraft}
+              onChange={(e) => setPinNoteDraft(e.target.value)}
+              onBlur={() => onUpdatePin(anchorView.id, selectedPin.id, { note: pinNoteDraft })}
+            />
+            <div className="m-survey-chip-row" style={{ marginTop: 8 }}>
+              {TAG_META.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  className={`m-chip ${selectedPin.tags.includes(t.key) ? 'm-chip-active' : ''}`}
+                  onClick={() => togglePinTag(t.key)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* 已有尺寸列表 */}
         {item.dimensions.length > 0 && (
           <section className="m-card">
@@ -400,13 +841,21 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
             <div className="m-survey-section-title">全景图钉（{anchorView.pins.length}）</div>
             {anchorView.pins.map((p) => (
               <div key={p.id} className="m-survey-list-row">
-                <span>
-                  <strong>#{p.number}</strong> {p.title || '未命名测点'}（{p.mediaIds.length} 条素材）
-                </span>
                 <button
                   type="button"
                   className="m-btn m-btn-ghost"
-                  onClick={() => onDeletePin(anchorView.id, p.id)}
+                  style={{ padding: '2px 4px', textAlign: 'left' }}
+                  onClick={() => setSelectedPinId(p.id)}
+                >
+                  <strong>#{p.number}</strong> {p.title || '未命名测点'}（{p.mediaIds.length} 条素材）
+                </button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-ghost"
+                  onClick={() => {
+                    onDeletePin(anchorView.id, p.id);
+                    if (selectedPinId === p.id) setSelectedPinId(null);
+                  }}
                 >
                   移除
                 </button>
@@ -415,7 +864,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
           </section>
         )}
 
-        {/* 归属对象、图钉、标签与备注 */}
+        {/* 归属对象、图钉、短语音备注、标签与文字备注 */}
         <section className="m-card">
           <div className="m-survey-section-title">归属与标记</div>
           <label className="m-survey-field">
@@ -473,10 +922,22 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
             placeholder="简短备注（自动参与命名与 INDEX.md）"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
-            onBlur={handleSaveCaption}
+            onBlur={flushCaption}
           />
+
+          {item.kind !== 'audio' && (
+            <div style={{ marginTop: 10 }}>
+              <SurveyVoiceRecorder
+                onRecorded={(blob, dur, ext) => onAddVoiceNote(item, blob, dur, ext)}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
         </section>
       </div>
+
+      {/* 2.5x 悬浮放大镜准星 */}
+      <SurveyMagnifierLoupe imgEl={imgRef.current} point={loupePoint} />
     </div>
   );
 };
