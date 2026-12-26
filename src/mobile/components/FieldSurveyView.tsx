@@ -2,19 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   assignMediaBatchToSubject,
   attachRecordingAnchors,
-  blobToSliceable,
+  buildUnifiedTimeline,
   calibrateRecordingToPhoto,
-  computeContentFingerprint,
-  inferSurveyDate,
-  parseIsoBmffMetadata,
-  parsePhotoExifMetadata,
-  planIncrementalImport,
+  formatOffsetMMSS,
   promoteMediaToAnchorView,
   reorderTimelineMedia,
   splitSubjectAtTimelineIndex,
   suggestTimelineBreaks,
   updatePinMeta,
-  type MediaAssetMeta,
+  type RecordingMark,
   type RecordingTrackMeta,
   type SurveyFindingTag,
   type SurveyManifestV1,
@@ -22,7 +18,6 @@ import {
   type SurveySubject,
 } from '../../utils/fieldSurvey';
 import {
-  estimateProjectMediaBytes,
   generateThumbnailDataUrl,
   purgeProjectMediaCache,
   readMediaBlob,
@@ -38,17 +33,20 @@ import {
   removeSurveyManifest,
   upsertSurveyManifest,
 } from '../survey/surveyStore';
-import { getCurrentGeoPoint } from '../survey/haptics';
-import {
-  buildSurveyZipPackage,
-  formatBytesCompact,
-  type BuiltSurveyPackage,
-} from '../survey/exportPackager';
+import { useFieldRecorder, type FinalizedDirectRecording } from '../survey/useFieldRecorder';
+import { useSurveyExport } from '../survey/useSurveyExport';
+import { useSurveyImport } from '../survey/useSurveyImport';
+import { useSurveyMediaCapture } from '../survey/useSurveyMediaCapture';
+import { useWideLayout } from '../survey/useWideLayout';
 import SurveyAnnotatorModal from './SurveyAnnotatorModal';
+import SurveyCaptureMenu from './SurveyCaptureMenu';
+import SurveyLiveRecorderBar from './SurveyLiveRecorderBar';
+import SurveyProjectList from './SurveyProjectList';
+import SurveyQuickInspector from './SurveyQuickInspector';
 import SurveyTimelineTab from './SurveyTimelineTab';
 import SurveySubjectsTab from './SurveySubjectsTab';
 import SurveyExportTab from './SurveyExportTab';
-import { IconChevronLeft, IconPlus } from './Icons';
+import { IconChevronLeft, IconMic } from './Icons';
 
 interface FieldSurveyViewProps {
   onNotify: (msg: string) => void;
@@ -56,32 +54,21 @@ interface FieldSurveyViewProps {
 
 type DetailTab = 'timeline' | 'subjects' | 'export';
 
-function detectFileKind(file: File): 'photo' | 'video' | 'audio' {
-  const mime = (file.type || '').toLowerCase();
-  const name = file.name.toLowerCase();
-  if (mime.startsWith('video/') || /\.(mov|mp4|m4v|3gp)$/.test(name)) return 'video';
-  if (mime.startsWith('audio/') || /\.(m4a|mp3|wav|aac|ogg)$/.test(name)) return 'audio';
-  return 'photo';
-}
-
 const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
   const [projects, setProjects] = useState<SurveyManifestV1[]>(() => loadSurveyManifests());
   const [cacheClearedIds, setCacheClearedIds] = useState<Set<string>>(() => loadCacheClearedProjectIds());
   const [activeId, setActiveId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('timeline');
 
-  const [newTitle, setNewTitle] = useState('');
-  const [newLocation, setNewLocation] = useState('');
-  const [showCreateForm, setShowCreateForm] = useState(false);
-
-  const [importingStatus, setImportingStatus] = useState<string | null>(null);
-  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [thumbState, setThumbState] = useState<{ projectId: string | null; map: Record<string, string> }>({
+    projectId: null,
+    map: {},
+  });
+  const thumbs = thumbState.projectId === activeId ? thumbState.map : {};
   const [editingMediaId, setEditingMediaId] = useState<string | null>(null);
-
-  const [estimatedBytes, setEstimatedBytes] = useState<number>(0);
-  const [lightPack, setLightPack] = useState(false);
-  const [buildProgress, setBuildProgress] = useState<{ stage: string; pct: number } | null>(null);
-  const [stagedPkg, setStagedPkg] = useState<BuiltSurveyPackage | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const isWideLayout = useWideLayout();
+  const [matrix, setMatrix] = useState(true);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -107,42 +94,60 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     [projects, activeId],
   );
 
+  const {
+    estimatedBytes,
+    lightPack,
+    buildProgress,
+    stagedPkg,
+    clearStagedPkg,
+    toggleLightPack,
+    buildPackage,
+    shareStagedPackage,
+  } = useSurveyExport({
+    activeProject,
+    enabled: detailTab === 'export',
+    onManifestsUpdated: setProjects,
+    onNotify,
+  });
+
   const commitProject = useCallback(
     (updated: SurveyManifestV1) => {
       const res = upsertSurveyManifest(updated);
       setProjects(res.list);
-      setStagedPkg(null);
+      clearStagedPkg();
       if (!res.ok && res.error) {
         onNotify(res.error);
       }
     },
-    [onNotify],
+    [clearStagedPkg, onNotify],
   );
 
-  // 切换项目时清空旧缩略图与已处理集合
-  useEffect(() => {
-    setThumbs({});
-    processedThumbIdsRef.current.clear();
-  }, [activeId]);
-
-  // 增量生成 360px 缩略图（thumbs 不进依赖数组，单轮稳态收敛）
+  // 增量生成 360px 缩略图（按 projectId:mediaId 去重，避免同步 setState effect 与坏图重试）
   useEffect(() => {
     if (!activeProject) return;
     let cancelled = false;
+    const projectId = activeProject.id;
+    if (thumbState.projectId !== projectId) processedThumbIdsRef.current.clear();
     const pendingIds = Object.values(activeProject.media)
-      .filter((m) => m.kind === 'photo' && !processedThumbIdsRef.current.has(m.id))
+      .filter((m) => m.kind !== 'audio' && !processedThumbIdsRef.current.has(`${projectId}:${m.id}`))
       .map((m) => m.id);
     if (pendingIds.length === 0) return;
 
     void (async () => {
       for (const id of pendingIds) {
         if (cancelled) return;
-        processedThumbIdsRef.current.add(id);
-        const blob = await readMediaBlob(activeProject.id, id);
+
+        const blob = await readMediaBlob(projectId, id);
         if (!blob || cancelled) continue;
-        const dataUrl = await generateThumbnailDataUrl(blob, 360);
-        if (dataUrl && !cancelled) {
-          setThumbs((prev) => (prev[id] ? prev : { ...prev, [id]: dataUrl }));
+        const dataUrl = await generateThumbnailDataUrl(blob, 360, activeProject.media[id].kind === 'video');
+        if (cancelled) return;
+        processedThumbIdsRef.current.add(`${projectId}:${id}`);
+        if (dataUrl) {
+          setThumbState((prev) => {
+            const base = prev.projectId === projectId ? prev.map : {};
+            if (base[id]) return prev;
+            return { projectId, map: { ...base, [id]: dataUrl } };
+          });
         }
       }
     })();
@@ -150,35 +155,25 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     return () => {
       cancelled = true;
     };
-  }, [activeProject]);
+  }, [activeProject, thumbState.projectId]);
 
-  // 估算导出包体大小
-  useEffect(() => {
-    if (!activeProject || detailTab !== 'export') return;
-    let alive = true;
-    const keys = [
-      ...Object.values(activeProject.media)
-        .filter((m) => !m.excluded && !(lightPack && m.kind === 'video'))
-        .map((m) => m.id),
-      ...activeProject.recordings.map((r) => r.id),
-    ];
-    void estimateProjectMediaBytes(activeProject.id, keys).then((bytes) => {
-      if (alive) setEstimatedBytes(bytes);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [activeProject, detailTab, lightPack]);
+  const handleCacheRestored = useCallback((projectId: string) => {
+    setCacheClearedIds(markProjectCacheCleared(projectId, false));
+  }, []);
 
-  const handleCreateProject = () => {
-    const proj = createEmptySurveyProject(newTitle, newLocation);
+  const { importingStatus, importMediaFiles, importRecordings } = useSurveyImport({
+    activeProject,
+    commitProject,
+    onCacheRestored: handleCacheRestored,
+    onNotify,
+  });
+
+  const handleCreateProject = (title: string, location: string) => {
+    const proj = createEmptySurveyProject(title, location);
     const res = upsertSurveyManifest(proj);
     setProjects(res.list);
     setActiveId(proj.id);
     setDetailTab('timeline');
-    setNewTitle('');
-    setNewLocation('');
-    setShowCreateForm(false);
     onNotify(res.ok ? '已新建离线调研项目' : (res.error ?? '保存异常'));
   };
 
@@ -195,163 +190,6 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     setProjects(res.list);
     if (activeId === projectId) setActiveId(null);
     onNotify('已删除调研项目');
-  };
-
-  const handleImportMediaFiles = async (fileList: FileList | null, fromCamera = false) => {
-    if (!activeProject || !fileList || fileList.length === 0) return;
-    const files = Array.from(fileList);
-    setImportingStatus(`正在解析并读取 ${files.length} 个文件…`);
-
-    try {
-      const geoFallbackPromise = fromCamera ? getCurrentGeoPoint(4000) : Promise.resolve(undefined);
-      const incoming: MediaAssetMeta[] = [];
-      const blobByTempId = new Map<string, File>();
-      const baseOrder = Object.values(activeProject.media).reduce((m, x) => Math.max(m, x.orderIndex + 1), 0);
-
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setImportingStatus(`正在解析元数据 (${i + 1}/${files.length})：${file.name}`);
-        const kind = detectFileKind(file);
-        if (kind === 'audio') continue;
-
-        const sliceable = blobToSliceable(file);
-        const fingerprint = await computeContentFingerprint(sliceable);
-        const id = createId(kind === 'video' ? 'vid' : 'img');
-        blobByTempId.set(id, file);
-
-        if (kind === 'photo') {
-          const exif = await parsePhotoExifMetadata(file, {
-            fileLastModifiedMs: file.lastModified || Date.now(),
-          });
-          const fallbackGeo = !exif.geo && fromCamera ? await geoFallbackPromise : undefined;
-          incoming.push({
-            id,
-            kind: 'photo',
-            contentFingerprint: fingerprint,
-            originalRelPath: file.name || `${id}.jpg`,
-            capturedAtMs: fromCamera && exif.capturedTimeSource === 'file_mtime' ? Date.now() : exif.capturedAtMs,
-            capturedTimeSource: fromCamera && exif.capturedTimeSource === 'file_mtime' ? 'app_capture' : exif.capturedTimeSource,
-            width: exif.width,
-            height: exif.height,
-            focalLength35mm: exif.focalLength35mm,
-            geo: exif.geo ?? fallbackGeo,
-            role: 'unclassified',
-            tags: [],
-            dimensions: [],
-            orderIndex: baseOrder + i,
-          });
-        } else {
-          const bmff = await parseIsoBmffMetadata(sliceable, { isAudio: false });
-          const fallbackGeo = !bmff.geo && fromCamera ? await geoFallbackPromise : undefined;
-          incoming.push({
-            id,
-            kind: 'video',
-            contentFingerprint: fingerprint,
-            originalRelPath: file.name || `${id}.mov`,
-            capturedAtMs: bmff.startedAtMs ?? (fromCamera ? Date.now() : file.lastModified || Date.now()),
-            capturedTimeSource:
-              bmff.startedAtMs !== undefined ? 'quicktime' : fromCamera ? 'app_capture' : 'file_mtime',
-            durationSec: bmff.durationSec,
-            geo: bmff.geo ?? fallbackGeo,
-            role: 'video',
-            tags: [],
-            dimensions: [],
-            orderIndex: baseOrder + i,
-          });
-        }
-      }
-
-      const plan = planIncrementalImport(activeProject, incoming);
-      const accepted = incoming.filter((m) => !plan.skippedDuplicateIds.includes(m.id));
-
-      for (let i = 0; i < accepted.length; i++) {
-        const item = accepted[i];
-        setImportingStatus(`正在流式落盘至本机仓 (${i + 1}/${accepted.length})…`);
-        const file = blobByTempId.get(item.id);
-        if (file) {
-          await saveMediaBlob(activeProject.id, item.id, file);
-        }
-      }
-
-      const nextMedia: Record<string, MediaAssetMeta> = { ...activeProject.media };
-      const nextSubjects = activeProject.subjects.map((s) => ({
-        ...s,
-        looseMediaIds: [...s.looseMediaIds],
-      }));
-      const nextInbox = [...activeProject.inboxMediaIds];
-
-      for (const item of accepted) {
-        const suggestedSubId = plan.suggestedSubjectByMediaId[item.id];
-        if (suggestedSubId) {
-          nextMedia[item.id] = { ...item, subjectId: suggestedSubId };
-          const sub = nextSubjects.find((s) => s.id === suggestedSubId);
-          if (sub && !sub.looseMediaIds.includes(item.id)) sub.looseMediaIds.push(item.id);
-        } else {
-          nextMedia[item.id] = item;
-          if (!nextInbox.includes(item.id)) nextInbox.push(item.id);
-        }
-      }
-
-      const anchoredMedia = attachRecordingAnchors(nextMedia, activeProject.recordings);
-      const inferredDate = inferSurveyDate(anchoredMedia, activeProject.createdAtMs);
-      commitProject({
-        ...activeProject,
-        surveyDate: inferredDate,
-        subjects: nextSubjects,
-        inboxMediaIds: nextInbox,
-        media: anchoredMedia,
-      });
-      setCacheClearedIds(markProjectCacheCleared(activeProject.id, false));
-
-      const skipMsg = plan.skippedDuplicateIds.length > 0 ? `，自动跳过 ${plan.skippedDuplicateIds.length} 个重复项` : '';
-      onNotify(`已导入 ${accepted.length} 条素材${skipMsg}`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '导入失败');
-    } finally {
-      setImportingStatus(null);
-      if (cameraInputRef.current) cameraInputRef.current.value = '';
-      if (videoInputRef.current) videoInputRef.current.value = '';
-      if (galleryInputRef.current) galleryInputRef.current.value = '';
-    }
-  };
-
-  const handleImportRecordings = async (fileList: FileList | null) => {
-    if (!activeProject || !fileList || fileList.length === 0) return;
-    const files = Array.from(fileList);
-    setImportingStatus(`正在解析 ${files.length} 条长录音…`);
-    try {
-      const nextRecs: RecordingTrackMeta[] = [...activeProject.recordings];
-      for (const file of files) {
-        const id = createId('rec');
-        const sliceable = blobToSliceable(file);
-        const bmff = await parseIsoBmffMetadata(sliceable, { isAudio: true });
-        await saveMediaBlob(activeProject.id, id, file);
-
-        const dur = bmff.durationSec ?? 0;
-        const fallbackEnd = file.lastModified || Date.now();
-        nextRecs.push({
-          id,
-          originalRelPath: file.name,
-          title: file.name.replace(/\.[^.]+$/, ''),
-          startedAtMs: bmff.startedAtMs ?? Math.max(0, fallbackEnd - Math.round(dur * 1000)),
-          endedAtMs: bmff.endedAtMs ?? fallbackEnd,
-          durationSec: dur,
-          timeSource: bmff.startedAtMs !== undefined ? 'quicktime' : 'file_mtime',
-          needsCalibration: bmff.needsCalibration || bmff.startedAtMs === undefined,
-          geo: bmff.geo,
-        });
-      }
-
-      const anchoredMedia = attachRecordingAnchors(activeProject.media, nextRecs);
-      commitProject({ ...activeProject, recordings: nextRecs, media: anchoredMedia });
-      setCacheClearedIds(markProjectCacheCleared(activeProject.id, false));
-      onNotify(`已导入 ${files.length} 条长录音并刷新锚点`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '录音导入失败');
-    } finally {
-      setImportingStatus(null);
-      if (audioInputRef.current) audioInputRef.current.value = '';
-    }
   };
 
   const handleSplitFromIndex = (orderedIds: string[], startIdx: number) => {
@@ -446,98 +284,62 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     commitProject({ ...activeProject, subjects: nextSubjects, media: nextMedia });
   };
 
-  const handleCaptureVideoFrame = async (
-    videoItem: MediaAssetMeta,
-    frameBlob: Blob,
-    frameTimeSec: number,
-    asAnchorView: boolean,
-  ) => {
-    if (!activeProject) return;
-    const frameId = createId('frm');
-    await saveMediaBlob(activeProject.id, frameId, frameBlob);
-    const fingerprint = await computeContentFingerprint(blobToSliceable(frameBlob));
-    const maxOrder = Object.values(activeProject.media).reduce((m, x) => Math.max(m, x.orderIndex), 0);
+  const { captureVideoFrame: handleCaptureVideoFrame, addVoiceNote: handleAddVoiceNote } =
+    useSurveyMediaCapture({
+      activeProject,
+      commitProject,
+      onOpenEditor: setEditingMediaId,
+      onNotify,
+    });
 
-    const newFrame: MediaAssetMeta = {
-      id: frameId,
-      kind: 'photo',
-      contentFingerprint: fingerprint,
-      originalRelPath: `${videoItem.originalRelPath.replace(/\.[^.]+$/, '')}_f${Math.round(frameTimeSec)}s.jpg`,
-      capturedAtMs: videoItem.capturedAtMs + Math.round(frameTimeSec * 1000),
-      capturedTimeSource: videoItem.capturedTimeSource,
-      geo: videoItem.geo,
-      extractedFromVideo: { videoMediaId: videoItem.id, frameTimeSec: Math.round(frameTimeSec * 10) / 10 },
-      subjectId: videoItem.subjectId,
-      pinId: asAnchorView ? undefined : videoItem.pinId,
-      role: asAnchorView ? 'overview' : 'closeup',
-      caption: `视频截帧 ${Math.round(frameTimeSec)}s`,
-      tags: [],
-      dimensions: [],
-      orderIndex: maxOrder + 1,
-    };
-
-    let working: SurveyManifestV1 = {
-      ...activeProject,
-      media: attachRecordingAnchors({ ...activeProject.media, [frameId]: newFrame }, activeProject.recordings),
-    };
-    if (asAnchorView && videoItem.subjectId) {
-      working = promoteMediaToAnchorView(
-        working,
-        frameId,
-        videoItem.subjectId,
-        `截帧全景 ${Math.round(frameTimeSec)}s`,
-        () => createId('view'),
+  const handleFinalizeDirectRecording = useCallback(
+    async (payload: FinalizedDirectRecording): Promise<string | null> => {
+      if (!activeProject) return null;
+      const recId = createId('rec');
+      await saveMediaBlob(activeProject.id, recId, payload.blob);
+      const newRec: RecordingTrackMeta = {
+        id: recId,
+        originalRelPath: `direct_${Math.round(payload.startedAtMs / 1000)}.${payload.ext}`,
+        title: payload.title,
+        startedAtMs: payload.startedAtMs,
+        endedAtMs: payload.endedAtMs,
+        durationSec: payload.durationSec,
+        timeSource: 'app_capture',
+        needsCalibration: false,
+        marks: payload.marks.length > 0 ? payload.marks : undefined,
+        interruptedReason: payload.interruptedReason,
+      };
+      const nextRecs = [...activeProject.recordings, newRec];
+      const anchoredMedia = attachRecordingAnchors(activeProject.media, nextRecs);
+      commitProject({ ...activeProject, recordings: nextRecs, media: anchoredMedia });
+      handleCacheRestored(activeProject.id);
+      setSelectedKey(`rec:${recId}`);
+      onNotify(
+        payload.interruptedReason === 'background_auto_saved'
+          ? `切后台已自动封口保存「${newRec.title}」`
+          : payload.interruptedReason === 'crash_recovered'
+            ? `已恢复录音草稿「${newRec.title}」`
+            : `已保存直录「${newRec.title}」`,
       );
-    } else if (videoItem.subjectId) {
-      working = assignMediaBatchToSubject(working, [frameId], videoItem.subjectId, videoItem.pinId);
-    } else {
-      working = { ...working, inboxMediaIds: [...working.inboxMediaIds, frameId] };
-    }
-    commitProject(working);
-    setEditingMediaId(frameId);
-    onNotify(asAnchorView ? '已截帧并设为全景底图' : '已截取特写帧，可直接拉尺寸线');
-  };
+      return recId;
+    },
+    [activeProject, commitProject, handleCacheRestored, onNotify],
+  );
 
-  const handleAddVoiceNote = async (
-    parentItem: MediaAssetMeta,
-    audioBlob: Blob,
-    durationSec: number,
-    ext: string,
-  ) => {
-    if (!activeProject) return;
-    const voiceId = createId('voc');
-    await saveMediaBlob(activeProject.id, voiceId, audioBlob);
-    const fingerprint = await computeContentFingerprint(blobToSliceable(audioBlob));
-    const maxOrder = Object.values(activeProject.media).reduce((m, x) => Math.max(m, x.orderIndex), 0);
+  const recorder = useFieldRecorder({
+    projectId: activeProject?.id ?? null,
+    onFinalizeRecording: handleFinalizeDirectRecording,
+    onNotify,
+  });
 
-    const voiceItem: MediaAssetMeta = {
-      id: voiceId,
-      kind: 'audio',
-      contentFingerprint: fingerprint,
-      originalRelPath: `voice_${Math.round(Date.now() / 1000)}.${ext}`,
-      capturedAtMs: Date.now(),
-      capturedTimeSource: 'app_capture',
-      durationSec,
-      geo: parentItem.geo,
-      subjectId: parentItem.subjectId,
-      pinId: parentItem.pinId,
-      role: 'voice_note',
-      caption: parentItem.caption ? `${parentItem.caption} 语音备注` : '现场短语音备注',
-      tags: [],
-      dimensions: [],
-      orderIndex: maxOrder + 1,
-    };
-
-    const withMedia: SurveyManifestV1 = {
-      ...activeProject,
-      media: { ...activeProject.media, [voiceId]: voiceItem },
-    };
-    const nextManifest = parentItem.subjectId
-      ? assignMediaBatchToSubject(withMedia, [voiceId], parentItem.subjectId, parentItem.pinId)
-      : { ...withMedia, inboxMediaIds: [...withMedia.inboxMediaIds, voiceId] };
-    commitProject(nextManifest);
-    onNotify(`已保存 ${Math.round(durationSec)}s 短语音备注`);
-  };
+  const handleUpdateRecording = useCallback(
+    (recId: string, patch: { title?: string; marks?: RecordingMark[] }) => {
+      if (!activeProject) return;
+      const nextRecs = activeProject.recordings.map((r) => (r.id === recId ? { ...r, ...patch } : r));
+      commitProject({ ...activeProject, recordings: nextRecs });
+    },
+    [activeProject, commitProject],
+  );
 
   const handleCalibrateRecording = (recId: string, photoCapturedAtMs: number) => {
     if (!activeProject) return;
@@ -549,160 +351,21 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     onNotify('录音起点已对齐并重算全部锚点');
   };
 
-  const handleBuildPackage = async () => {
-    if (!activeProject) return;
-    setBuildProgress({ stage: '正在初始化打包…', pct: 2 });
-    setStagedPkg(null);
-    try {
-      const built = await buildSurveyZipPackage(activeProject, {
-        lightPack,
-        onProgress: (stage, pct) => setBuildProgress({ stage, pct }),
-      });
-      const res = upsertSurveyManifest(built.updatedManifest);
-      setProjects(res.list);
-      setStagedPkg(built);
-      onNotify(`调研包已生成（${formatBytesCompact(built.handle.sizeBytes)}），请点击分享按钮`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '打包失败');
-    } finally {
-      setBuildProgress(null);
-    }
-  };
-
-  const handleShareStagedPackage = async () => {
-    if (!stagedPkg) return;
-    try {
-      const file = await stagedPkg.handle.getFile();
-      if (
-        typeof navigator !== 'undefined' &&
-        typeof navigator.share === 'function' &&
-        (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] }))
-      ) {
-        await navigator.share({ files: [file], title: stagedPkg.handle.fileName });
-        onNotify('已调起系统分享面板');
-        return;
-      }
-      const url = URL.createObjectURL(file);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = file.name;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      onNotify('已开始下载调研包');
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      onNotify(err instanceof Error ? err.message : '分享失败，请重试');
-    }
-  };
-
   // ==================== 项目列表视图 ====================
   if (!activeProject) {
     return (
-      <>
-        <header className="m-header">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-            <div>
-              <h1 className="m-title">现场调研</h1>
-              <div className="m-subtitle">离线直进 · 本机落盘 · AirDrop / iCloud 导出</div>
-            </div>
-            <button type="button" className="m-btn m-btn-primary" onClick={() => setShowCreateForm((v) => !v)}>
-              <IconPlus size={14} /> 新建
-            </button>
-          </div>
-        </header>
-
-        <main className="m-content" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {showCreateForm && (
-            <section className="m-card">
-              <div className="m-survey-section-title">新建现场调研项目</div>
-              <input
-                type="text"
-                className="m-survey-input"
-                placeholder="调研标题，如 雪峰冷链深圳月台调研"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-              />
-              <input
-                type="text"
-                className="m-survey-input"
-                style={{ marginTop: 8 }}
-                placeholder="地点备注（可选）"
-                value={newLocation}
-                onChange={(e) => setNewLocation(e.target.value)}
-              />
-              <div className="m-survey-actions" style={{ marginTop: 10 }}>
-                <button type="button" className="m-btn m-btn-ghost" onClick={() => setShowCreateForm(false)}>
-                  取消
-                </button>
-                <button type="button" className="m-btn m-btn-primary" onClick={handleCreateProject}>
-                  创建并进入
-                </button>
-              </div>
-            </section>
-          )}
-
-          {projects.length === 0 ? (
-            <section className="m-card" style={{ textAlign: 'center', padding: '28px 16px' }}>
-              <div style={{ fontWeight: 600, marginBottom: 6 }}>还没有现场调研记录</div>
-              <p className="m-subtitle" style={{ margin: '0 0 14px' }}>
-                断网/冷库环境下也可直接新建项目、拍照片/视频或从相册批量回溯导入，打包后 AirDrop 给 Mac 桌面端。
-              </p>
-              <button type="button" className="m-btn m-btn-primary" onClick={() => setShowCreateForm(true)}>
-                <IconPlus size={14} /> 新建第一次调研
-              </button>
-            </section>
-          ) : (
-            projects.map((proj) => {
-              const activeCount = Object.values(proj.media).filter((m) => !m.excluded).length;
-              const isExported = Boolean(proj.exportedAtMs);
-              const isCleared = cacheClearedIds.has(proj.id);
-              return (
-                <section key={proj.id} className="m-card m-survey-project-card">
-                  <button
-                    type="button"
-                    className="m-survey-project-main"
-                    onClick={() => {
-                      setActiveId(proj.id);
-                      setDetailTab('timeline');
-                      setStagedPkg(null);
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontWeight: 600 }}>{proj.title}</span>
-                      {isExported && <span className="m-survey-badge m-survey-badge-ok">已导出</span>}
-                      {isCleared && <span className="m-survey-badge">已释缓存</span>}
-                    </div>
-                    <div className="m-subtitle" style={{ marginTop: 4 }}>
-                      {proj.surveyDate ?? '未定日期'}
-                      {proj.locationLabel ? ` · ${proj.locationLabel}` : ''} · {proj.subjects.length} 组 · {activeCount} 素材 · {proj.recordings.length} 录音
-                    </div>
-                  </button>
-                  <div className="m-survey-project-footer">
-                    {isExported && !isCleared && (
-                      <button type="button" className="m-btn m-btn-ghost" onClick={() => void handlePurgeCache(proj.id)}>
-                        释放本机缓存
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="m-btn m-btn-ghost"
-                      onClick={() => {
-                        if (window.confirm(`确定删除调研「${proj.title}」及其本机缓存吗？`)) {
-                          void handleDeleteProject(proj.id);
-                        }
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </section>
-              );
-            })
-          )}
-        </main>
-      </>
+      <SurveyProjectList
+        projects={projects}
+        cacheClearedIds={cacheClearedIds}
+        onCreateProject={handleCreateProject}
+        onSelectProject={(id) => {
+          setActiveId(id);
+          setDetailTab('timeline');
+          clearStagedPkg();
+        }}
+        onPurgeCache={(id) => void handlePurgeCache(id)}
+        onDeleteProject={(id) => void handleDeleteProject(id)}
+      />
     );
   }
 
@@ -711,6 +374,16 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     (a, b) => a.orderIndex - b.orderIndex || a.capturedAtMs - b.capturedAtMs,
   );
   const breaks = suggestTimelineBreaks(orderedMedia);
+  const unifiedEntries = buildUnifiedTimeline(
+    orderedMedia,
+    activeProject.recordings,
+    'all',
+    'all',
+  ).entries;
+  const selectedEntry =
+    unifiedEntries.find((e) => e.key === selectedKey) ?? unifiedEntries[0] ?? null;
+  const effectiveSelectedKey = selectedEntry?.key ?? null;
+
   const editingMedia = editingMediaId ? activeProject.media[editingMediaId] : undefined;
   const editingAnchorView = editingMedia
     ? activeProject.subjects.flatMap((s) => s.anchorViews).find((v) => v.mediaId === editingMedia.id)
@@ -718,45 +391,110 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
   const timestampedPhotos = orderedMedia.filter(
     (m) => !m.excluded && m.kind === 'photo' && m.capturedTimeSource !== 'file_mtime',
   );
+  const activeMediaCount = orderedMedia.filter((m) => !m.excluded).length;
+
+  const renderSegmentedTabs = (extraClass = '') => (
+    <div className={`m-survey-seg ${extraClass}`} role="tablist" aria-label="调研视图切换">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={detailTab === 'timeline'}
+        className={`m-survey-seg-btn ${detailTab === 'timeline' ? 'm-survey-seg-btn-active' : ''}`}
+        onClick={() => setDetailTab('timeline')}
+      >
+        时间轴
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={detailTab === 'subjects'}
+        className={`m-survey-seg-btn ${detailTab === 'subjects' ? 'm-survey-seg-btn-active' : ''}`}
+        onClick={() => setDetailTab('subjects')}
+      >
+        分组{activeProject.subjects.length > 0 && ' ' + activeProject.subjects.length}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={detailTab === 'export'}
+        className={`m-survey-seg-btn ${detailTab === 'export' ? 'm-survey-seg-btn-active' : ''}`}
+        onClick={() => setDetailTab('export')}
+      >
+        导出
+      </button>
+    </div>
+  );
 
   return (
     <>
-      <header className="m-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button
-            type="button"
-            className="m-btn m-btn-ghost"
-            style={{ padding: '4px 8px' }}
-            onClick={() => {
-              setActiveId(null);
-              setStagedPkg(null);
-            }}
-          >
-            <IconChevronLeft size={16} /> 列表
-          </button>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <h1 className="m-title m-survey-header-title">{activeProject.title}</h1>
-            <div className="m-subtitle">
-              {activeProject.surveyDate} · {orderedMedia.filter((m) => !m.excluded).length} 素材 · {activeProject.recordings.length} 录音
+      <header className="m-header m-survey-header">
+        <div className="m-survey-topbar">
+          <div className="m-survey-topbar-left">
+            <button
+              type="button"
+              className="m-btn m-btn-ghost m-survey-back-btn" aria-label="返回项目列表"
+              onClick={() => {
+                setActiveId(null);
+                setSelectedKey(null);
+                clearStagedPkg();
+              }}
+            >
+              <IconChevronLeft size={23} />
+            </button>
+            <div className="m-survey-heading">
+              <h1 className="m-title m-survey-header-title">{activeProject.title}</h1>
+              <div className="m-subtitle m-survey-header-meta">
+                {activeProject.surveyDate} · {activeMediaCount} 条素材{activeProject.recordings.length > 0 && ` · ${activeProject.recordings.length} 段录音`}
+              </div>
             </div>
+          </div>
+
+          {isWideLayout && renderSegmentedTabs('m-survey-seg-wide')}
+
+          <div className="m-survey-topbar-actions">
+            <button
+              type="button"
+              className={`m-btn m-survey-rec-trigger ${
+                recorder.status === 'recording' || recorder.status === 'paused'
+                  ? 'm-survey-rec-trigger-live'
+                  : ''
+              }`}
+              aria-label={
+                recorder.status === 'recording' || recorder.status === 'paused'
+                  ? '停止并保存录音'
+                  : '开始现场直录'
+              }
+              onClick={() => {
+                if (recorder.status === 'idle') void recorder.startRecording();
+                else recorder.stopRecording();
+              }}
+            >
+              {recorder.status === 'recording' || recorder.status === 'paused' ? (
+                <>
+                  <span
+                    className={`m-rec-live-dot ${recorder.status === 'paused' ? 'm-rec-live-dot-idle' : ''}`}
+                  />
+                  <span className="m-insp-mono">{formatOffsetMMSS(recorder.elapsedSec)}</span>
+                </>
+              ) : (
+                <>
+                  <IconMic size={15} />
+                  {isWideLayout && <span>录音</span>}
+                </>
+              )}
+            </button>
+
+            <SurveyCaptureMenu
+              onCapturePhoto={() => cameraInputRef.current?.click()}
+              onCaptureVideo={() => videoInputRef.current?.click()}
+              onStartRecording={() => void recorder.startRecording()}
+              onImportGallery={() => galleryInputRef.current?.click()}
+              onImportAudio={() => audioInputRef.current?.click()}
+            />
           </div>
         </div>
 
-        {/* 4 键快捷采集栏：拍照片 / 拍视频 / 相册导入 / 导长录音 */}
-        <div className="m-survey-capture-bar-4">
-          <button type="button" className="m-btn m-btn-primary" onClick={() => cameraInputRef.current?.click()}>
-            拍照片
-          </button>
-          <button type="button" className="m-btn" onClick={() => videoInputRef.current?.click()}>
-            拍视频
-          </button>
-          <button type="button" className="m-btn" onClick={() => galleryInputRef.current?.click()}>
-            相册导入
-          </button>
-          <button type="button" className="m-btn" onClick={() => audioInputRef.current?.click()}>
-            导录音
-          </button>
-        </div>
+        {!isWideLayout && renderSegmentedTabs('m-survey-seg-mobile')}
 
         <input
           ref={cameraInputRef}
@@ -764,7 +502,11 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
           accept="image/*"
           capture="environment"
           style={{ display: 'none' }}
-          onChange={(e) => void handleImportMediaFiles(e.target.files, true)}
+          onChange={(e) => {
+            void importMediaFiles(e.target.files, true).finally(() => {
+              if (cameraInputRef.current) cameraInputRef.current.value = '';
+            });
+          }}
         />
         <input
           ref={videoInputRef}
@@ -772,7 +514,11 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
           accept="video/*"
           capture="environment"
           style={{ display: 'none' }}
-          onChange={(e) => void handleImportMediaFiles(e.target.files, true)}
+          onChange={(e) => {
+            void importMediaFiles(e.target.files, true).finally(() => {
+              if (videoInputRef.current) videoInputRef.current.value = '';
+            });
+          }}
         />
         <input
           ref={galleryInputRef}
@@ -780,7 +526,11 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
           accept="image/*,video/*"
           multiple
           style={{ display: 'none' }}
-          onChange={(e) => void handleImportMediaFiles(e.target.files, false)}
+          onChange={(e) => {
+            void importMediaFiles(e.target.files, false).finally(() => {
+              if (galleryInputRef.current) galleryInputRef.current.value = '';
+            });
+          }}
         />
         <input
           ref={audioInputRef}
@@ -788,49 +538,96 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
           accept="audio/*,.m4a,.mp3,.wav"
           multiple
           style={{ display: 'none' }}
-          onChange={(e) => void handleImportRecordings(e.target.files)}
+          onChange={(e) => {
+            void importRecordings(e.target.files).finally(() => {
+              if (audioInputRef.current) audioInputRef.current.value = '';
+            });
+          }}
         />
-
-        <div className="m-survey-subtabs">
-          <button
-            type="button"
-            className={`m-chip ${detailTab === 'timeline' ? 'm-chip-active' : ''}`}
-            onClick={() => setDetailTab('timeline')}
-          >
-            时间轴 ({orderedMedia.length})
-          </button>
-          <button
-            type="button"
-            className={`m-chip ${detailTab === 'subjects' ? 'm-chip-active' : ''}`}
-            onClick={() => setDetailTab('subjects')}
-          >
-            分组 ({activeProject.subjects.length})
-          </button>
-          <button
-            type="button"
-            className={`m-chip ${detailTab === 'export' ? 'm-chip-active' : ''}`}
-            onClick={() => setDetailTab('export')}
-          >
-            录音与导出
-          </button>
-        </div>
       </header>
 
-      <main className="m-content" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <main
+        className={`m-content ${detailTab === 'timeline' ? matrix ? 'm-survey-workspace smx-full' : 'm-survey-workspace' : 'm-survey-single-main'}`}
+      >
         {importingStatus && <div className="m-card m-survey-importing">{importingStatus}</div>}
 
+        <SurveyLiveRecorderBar
+          status={recorder.status}
+          elapsedSec={recorder.elapsedSec}
+          levels={recorder.levels}
+          marks={recorder.marks}
+          wakeLockActive={recorder.wakeLockActive}
+          interruptedNotice={recorder.interruptedNotice}
+          pendingDraft={recorder.pendingDraft}
+          onTogglePause={recorder.togglePause}
+          onStop={recorder.stopRecording}
+          onAddMark={recorder.addMark}
+          onContinueRecording={() => void recorder.startRecording()}
+          onViewRecording={(recId) => {
+            setDetailTab('timeline');
+            setSelectedKey(`rec:${recId}`);
+            recorder.dismissInterruptedNotice();
+          }}
+          onDismissNotice={recorder.dismissInterruptedNotice}
+          onRecoverDraft={() => void recorder.recoverPendingDraft()}
+          onDiscardDraft={() => void recorder.discardPendingDraft()}
+        />
+
         {detailTab === 'timeline' && (
-          <SurveyTimelineTab
-            project={activeProject}
-            orderedMedia={orderedMedia}
-            thumbs={thumbs}
-            breaks={breaks}
-            onOpenMedia={setEditingMediaId}
-            onSplitFromIndex={handleSplitFromIndex}
-            onReorder={(ids, from, to) => commitProject(reorderTimelineMedia(activeProject, ids, from, to))}
-            onBatchAssign={handleAssignBatch}
-            onBatchExclude={handleBatchExclude}
-          />
+          <>
+            <SurveyTimelineTab
+              matrix={matrix} onMatrix={setMatrix}
+              project={activeProject}
+              orderedMedia={orderedMedia}
+              thumbs={thumbs}
+              breaks={breaks}
+              timestampedPhotos={timestampedPhotos}
+              selectedKey={effectiveSelectedKey}
+              isWideLayout={isWideLayout}
+              isRecordingActive={recorder.status !== 'idle'}
+              onSelectEntry={(entry) => setSelectedKey(entry.key)}
+              onOpenMedia={setEditingMediaId}
+              onStartRecording={() => void recorder.startRecording()}
+              onImportAudio={() => audioInputRef.current?.click()}
+              onSplitFromIndex={handleSplitFromIndex}
+              onReorder={(ids, from, to) => commitProject(reorderTimelineMedia(activeProject, ids, from, to))}
+              onNewGroup={ids => {
+                const order = activeProject.subjects.length+1;
+                const subject: SurveySubject = {id:createId('sub'),name:'分组 '+order,order,anchorViews:[],looseMediaIds:[]};
+                const next = {...activeProject, subjects:[...activeProject.subjects,subject]};
+                commitProject(assignMediaBatchToSubject(next, ids, subject.id));
+                onNotify('已移入'+subject.name+'，可在分组中改名');
+              }}
+              onBatchAssign={handleAssignBatch}
+              onBatchExclude={handleBatchExclude}
+              onCalibrateRecording={handleCalibrateRecording}
+              onNotify={onNotify}
+            />
+
+            {!matrix && isWideLayout && (
+              <SurveyQuickInspector
+                project={activeProject}
+                selectedEntry={selectedEntry}
+                thumbs={thumbs}
+                timestampedPhotos={timestampedPhotos}
+                onOpenFullAnnotator={setEditingMediaId}
+                onUpdateMedia={(updated) => {
+                  commitProject({
+                    ...activeProject,
+                    media: { ...activeProject.media, [updated.id]: updated },
+                  });
+                }}
+                onUpdateRecording={handleUpdateRecording}
+                onAssignSubject={(mid, sid, pid) =>
+                  commitProject(assignMediaBatchToSubject(activeProject, [mid], sid, pid))
+                }
+                onSetAsAnchorView={handleSetAsAnchorView}
+                onAddSubject={handleAddSubject}
+                onCalibrateRecording={handleCalibrateRecording}
+                onSelectMediaId={(mediaId) => setSelectedKey(`media:${mediaId}`)}
+              />
+            )}
+          </>
         )}
 
         {detailTab === 'subjects' && (
@@ -851,13 +648,10 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
             lightPack={lightPack}
             buildProgress={buildProgress}
             stagedPkg={stagedPkg}
-            onToggleLightPack={(next) => {
-              setLightPack(next);
-              setStagedPkg(null);
-            }}
+            onToggleLightPack={toggleLightPack}
             onCalibrateRecording={handleCalibrateRecording}
-            onBuildPackage={() => void handleBuildPackage()}
-            onShareStagedPackage={() => void handleShareStagedPackage()}
+            onBuildPackage={() => void buildPackage()}
+            onShareStagedPackage={() => void shareStagedPackage()}
           />
         )}
       </main>

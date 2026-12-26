@@ -48,12 +48,12 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
   return (
     <>
       <section className="m-card">
-        <div className="m-survey-section-title">新建被测对象 / 区域分组</div>
+        <div className="m-survey-section-title">新建分组</div>
         <div className="m-survey-input-row">
           <input
             type="text"
             className="m-survey-input"
-            placeholder="对象名，如 1号冷库月台"
+            placeholder="分组名称"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
           />
@@ -61,7 +61,7 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
             type="text"
             className="m-survey-input"
             style={{ maxWidth: 112 }}
-            placeholder="工况(空载)"
+            placeholder="场景（选填）"
             value={newCond}
             onChange={(e) => setNewCond(e.target.value)}
           />
@@ -79,16 +79,14 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
       {project.subjects.length === 0 ? (
         <section className="m-card" style={{ textAlign: 'center', padding: '20px 14px' }}>
           <div className="m-subtitle">
-            暂无分组。可在此手工创建，也可在「时间轴」中点击断档建议一键切段建组。
+            长按时间轴上的素材，即可新建分组。
           </div>
         </section>
       ) : (
         project.subjects.map((sub) => {
-          const pinCount = sub.anchorViews.reduce((s, v) => s + v.pins.length, 0);
-          const mediaCount =
-            sub.looseMediaIds.length +
-            sub.anchorViews.length +
-            sub.anchorViews.reduce((s, v) => s + v.pins.reduce((ps, p) => ps + p.mediaIds.length, 0), 0);
+          const views = sub.anchorViews.filter(v => !project.media[v.mediaId]?.excluded);
+          const pinCount = views.reduce((s, v) => s + v.pins.length, 0);
+          const mediaCount = Object.values(project.media).filter(m => !m.excluded && m.subjectId === sub.id).length;
           const isEditing = editingId === sub.id;
 
           return (
@@ -128,7 +126,7 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
                       {sub.conditionTag ? ` [${sub.conditionTag}]` : ''}
                     </div>
                     <div className="m-subtitle" style={{ marginTop: 4 }}>
-                      {sub.anchorViews.length} 张全景基准图 · {pinCount} 个图钉 · {mediaCount} 条素材
+                      {mediaCount} 条素材{views.length > 0 && ` · ${views.length} 张全景基准图 · ${pinCount} 个图钉`}
                     </div>
                   </div>
                   <button type="button" className="m-btn m-btn-ghost" onClick={() => startEdit(sub)}>
@@ -137,9 +135,9 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
                 </div>
               )}
 
-              {sub.anchorViews.length > 0 && (
+              {views.length > 0 && (
                 <div className="m-survey-anchor-strip">
-                  {sub.anchorViews.map((view) => (
+                  {views.map((view) => (
                     <button
                       key={view.id}
                       type="button"

@@ -135,3 +135,99 @@ export const IconSurvey: React.FC<IconProps> = ({ size = 20, className }) => (
     </svg>
 );
 
+export const IconCamera: React.FC<IconProps> = ({ size = 16, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M4 8a2 2 0 0 1 2-2h2.2l1.4-2h4.8l1.4 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z" />
+        <circle cx="12" cy="12.5" r="3.2" />
+    </svg>
+);
+
+export const IconVideo: React.FC<IconProps> = ({ size = 16, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="3" y="6" width="13" height="12" rx="2.2" />
+        <path d="m16 10 5-2.8v9.6L16 14" />
+    </svg>
+);
+
+export const IconPhoto: React.FC<IconProps> = ({ size = 16, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+        <circle cx="9" cy="9.5" r="1.6" />
+        <path d="m4 17 5.2-5 3.6 3.4 2.8-2.6L20 17" />
+    </svg>
+);
+
+export const IconMic: React.FC<IconProps> = ({ size = 16, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" />
+    </svg>
+);
+
+export const IconFolder: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10z" />
+    </svg>
+);
+
+export const IconPlay: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+        <path d="M7.5 5.4c0-.8.9-1.3 1.6-.9l9.7 6.1c.6.4.6 1.4 0 1.8l-9.7 6.1c-.7.4-1.6-.1-1.6-.9V5.4z" />
+    </svg>
+);
+
+export const IconPause: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+        <rect x="6.5" y="5" width="4" height="14" rx="1.2" />
+        <rect x="13.5" y="5" width="4" height="14" rx="1.2" />
+    </svg>
+);
+
+export const IconLayers: React.FC<IconProps> = ({ size = 14, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="m12 4 8.5 4.5L12 13 3.5 8.5 12 4z" />
+        <path d="m3.5 12.5 8.5 4.5 8.5-4.5" />
+        <path d="m3.5 16.5 8.5 4.5 8.5-4.5" />
+    </svg>
+);
+
+export const IconSliders: React.FC<IconProps> = ({ size = 14, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+    </svg>
+);
+
+export const IconFlag: React.FC<IconProps> = ({ size = 13, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M5 21V4h11l-1.5 4L16 12H5" />
+    </svg>
+);
+
+export const IconStop: React.FC<IconProps> = ({ size = 14, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+        <rect x="6" y="6" width="12" height="12" rx="2.4" />
+    </svg>
+);
+
+export const IconBookmark: React.FC<IconProps> = ({ size = 13, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M6.5 4.5h11v16l-5.5-3.6L6.5 20.5v-16z" />
+    </svg>
+);
+
+export const IconUpload: React.FC<IconProps> = ({ size = 14, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M12 15V4m0 0-4.2 4.2M12 4l4.2 4.2" />
+        <path d="M4.5 15.5v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" />
+    </svg>
+);
+
+export const IconLock: React.FC<IconProps> = ({ size = 12, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="5" y="10.5" width="14" height="9.5" rx="2.2" />
+        <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" />
+    </svg>
+);
+
