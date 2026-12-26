@@ -1,0 +1,102 @@
+[data-survey-media],
+[data-survey-recording] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.survey-held,
+.survey-drop {
+  outline: 3px solid var(--brand);
+  outline-offset: -3px;
+}
+.survey-held {
+  opacity: 0.68;
+}
+.survey-arrange {
+  position: fixed;
+  z-index: 48;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  right: 0;
+  margin: auto;
+  width: min(540px, calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  border-radius: 20px;
+  background: var(--m-surface-elevated);
+  box-shadow: var(--m-float-shadow);
+  border: 1px solid var(--m-border);
+  padding: 8px;
+}
+.survey-arrange div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.survey-arrange div + div {
+  border-top: 1px solid var(--m-border);
+  margin-top: 6px;
+  padding-top: 8px;
+}
+.survey-arrange strong {
+  flex: 1;
+  white-space: nowrap;
+  padding-left: 4px;
+}
+.survey-arrange img {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.survey-arrange button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--brand);
+  background: none;
+  border-radius: 13px;
+  font: inherit;
+  font-weight: 500;
+}
+.survey-arrange div + div button {
+  background: var(--m-brand-weak);
+  padding: 0 14px;
+}
+.survey-arrange button.discard {
+  color: var(--m-danger);
+  background: var(--m-danger-weak);
+}
+.survey-arrange button:disabled {
+  background: var(--m-bg);
+  color: var(--m-text-3);
+}
+.survey-arrange button:active,
+.survey-arrange div button.survey-drop {
+  color: var(--text-on-brand);
+  background: var(--brand-fill);
+}
+
+.survey-drag-preview:not([hidden]) {
+  display: grid;
+  place-items: center;
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  width: 58px;
+  height: 58px;
+  background: var(--m-surface-elevated);
+  box-shadow: var(--m-float-shadow);
+  border-radius: 13px;
+}
+.survey-arrange .survey-drag-preview img {
+  width: 54px;
+  height: 54px;
+}

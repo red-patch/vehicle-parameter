@@ -223,18 +223,26 @@ export async function createZipStageSink(
 }
 
 /** 生成 360px 缩略图 DataURL，加速时间轴列表渲染 */
-export async function generateThumbnailDataUrl(blob: Blob, maxEdge = 360): Promise<string | undefined> {
+export async function generateThumbnailDataUrl(blob: Blob, maxEdge = 360, isVideo = blob.type.startsWith('video/')): Promise<string | undefined> {
   if (typeof document === 'undefined') return undefined;
   const url = URL.createObjectURL(blob);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = isVideo ? await new Promise<HTMLVideoElement>((resolve,reject)=>{
+      const video=document.createElement('video');
+      video.muted=true;
+      video.playsInline=true;
+      const timeout=setTimeout(()=>{video.removeAttribute('src');reject(new Error('视频预览超时'));},4000);
+      video.onloadeddata=()=>{clearTimeout(timeout);resolve(video);};
+      video.onerror=()=>{clearTimeout(timeout);reject(new Error('无法读取视频'));};
+      video.src=url;
+    }) : await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('图片解码失败'));
       el.src = url;
     });
-    const w = img.naturalWidth || img.width;
-    const h = img.naturalHeight || img.height;
+    const w = img instanceof HTMLVideoElement ? img.videoWidth : img.naturalWidth || img.width;
+    const h = img instanceof HTMLVideoElement ? img.videoHeight : img.naturalHeight || img.height;
     if (w <= 0 || h <= 0) return undefined;
     const scale = Math.max(w, h) > maxEdge ? maxEdge / Math.max(w, h) : 1;
     const tw = Math.max(1, Math.round(w * scale));

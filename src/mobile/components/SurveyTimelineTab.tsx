@@ -1,53 +1,144 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  formatHHmmss,
-  formatOffsetMMSS,
+  buildUnifiedTimeline,
   type MediaAssetMeta,
   type SurveyManifestV1,
   type SurveyPin,
   type TimelineBreakSuggestion,
+  type TimelineMediaFilter,
+  type TimelineScopeFilter,
+  type UnifiedTimelineEntry,
 } from '../../utils/fieldSurvey';
+import { readMediaBlob } from '../survey/mediaVault';
 import { triggerHaptic } from '../survey/haptics';
+import SurveyTimelineMatrix from './SurveyTimelineMatrix';
+import SurveyTimelineRow from './SurveyTimelineRow';
+import { IconChevronDown, IconLock, IconMic, IconPause, IconSliders, IconSort, IconUpload } from './Icons';
 
-interface SurveyTimelineTabProps {
+import SurveyQuickArrange from './SurveyQuickArrange';
+
+export interface SurveyTimelineTabProps {
+  matrix: boolean;
+  onMatrix: (matrix: boolean) => void;
   project: SurveyManifestV1;
   orderedMedia: MediaAssetMeta[];
   thumbs: Record<string, string>;
   breaks: TimelineBreakSuggestion[];
+  timestampedPhotos: MediaAssetMeta[];
+  selectedKey: string | null;
+  isWideLayout: boolean;
+  isRecordingActive: boolean;
+  onSelectEntry: (entry: UnifiedTimelineEntry) => void;
   onOpenMedia: (mediaId: string) => void;
+  onStartRecording: () => void;
+  onImportAudio: () => void;
   onSplitFromIndex: (orderedIds: string[], startIdx: number) => void;
   onReorder: (orderedIds: string[], fromIdx: number, toIdx: number) => void;
+  onNewGroup: (ids: string[]) => void;
   onBatchAssign: (mediaIds: string[], subjectId: string | undefined, pinId?: string) => void;
   onBatchExclude: (mediaIds: string[], excluded: boolean) => void;
-}
-
-function formatClock(ms: number): string {
-  const raw = formatHHmmss(ms);
-  return `${raw.slice(0, 2)}:${raw.slice(2, 4)}:${raw.slice(4, 6)}`;
+  onCalibrateRecording: (recId: string, photoCapturedAtMs: number) => void;
+  onNotify?: (msg: string) => void;
 }
 
 const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
+  matrix,
+  onMatrix,
   project,
   orderedMedia,
   thumbs,
   breaks,
+  timestampedPhotos,
+  selectedKey,
+  isWideLayout,
+  isRecordingActive,
+  onSelectEntry,
   onOpenMedia,
+  onStartRecording,
+  onImportAudio,
   onSplitFromIndex,
   onReorder,
+  onNewGroup,
   onBatchAssign,
   onBatchExclude,
+  onCalibrateRecording,
+  onNotify,
 }) => {
+  const pane = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<'filter' | 'display' | null>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!panel) return;
+    const outside = (e: PointerEvent) => {
+      if (!controls.current?.contains(e.target as Node)) setPanel(null);
+    };
+    const close = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPanel(null);
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', close);
+    };
+  }, [panel]);
+  const [minutes, setMinutes] = useState<number | 'auto'>('auto');
+  const [category, setCategory] = useState<TimelineMediaFilter>('all');
+  const [scope, setScope] = useState<TimelineScopeFilter>('all');
   const [batchMode, setBatchMode] = useState(false);
   const [sortMode, setSortMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [targetSubjectId, setTargetSubjectId] = useState<string>('');
+  const [targetSubjectId, setTargetSubjectId] = useState<string>('new');
   const [targetPinId, setTargetPinId] = useState<string>('');
+  const [expandedCalibRecId, setExpandedCalibRecId] = useState<string | null>(null);
+
+  // 时间轴内联播放（单实例 audio 互斥播放，自动释放 objectURL）
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const request = useRef(0);
+
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const cancel = () => {
+      request.current += 1;
+    };
+    return () => {
+      cancel();
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+    };
+  }, [project.id]);
 
   const orderedIds = useMemo(() => orderedMedia.map((m) => m.id), [orderedMedia]);
-  const breakAfterId = useMemo(() => new Map(breaks.map((b) => [b.prevMediaId, b])), [breaks]);
+  const suggestions = useMemo(
+    () => breaks.filter((b) => !project.media[b.nextMediaId]?.subjectId),
+    [breaks, project.media],
+  );
+  const breakAfterId = useMemo(() => new Map(suggestions.map((b) => [b.prevMediaId, b])), [suggestions]);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const subjectById = useMemo(() => new Map(project.subjects.map((s) => [s.id, s])), [project.subjects]);
+  const anchorViewMediaIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of project.subjects) {
+      for (const v of s.anchorViews) set.add(v.mediaId);
+    }
+    return set;
+  }, [project.subjects]);
 
-  const targetSubject = project.subjects.find((s) => s.id === targetSubjectId);
+  const { entries, counts } = useMemo(
+    () => buildUnifiedTimeline(orderedMedia, project.recordings, category, scope),
+    [orderedMedia, project.recordings, category, scope],
+  );
+
+  const visibleIds = entries.flatMap((e) => (e.entryType === 'media' ? [e.id] : []));
+  const targetSubject = subjectById.get(targetSubjectId);
   const availablePins: Array<{ pin: SurveyPin; viewTitle: string }> = [];
   if (targetSubject) {
     for (const v of targetSubject.anchorViews) {
@@ -56,6 +147,47 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
       }
     }
   }
+
+  const togglePlayAudio = async (entryKey: string, blobKey: string, offset?: number) => {
+    const token = ++request.current;
+    if (playingKey === entryKey && audioRef.current && offset === undefined) {
+      audioRef.current.pause();
+      setPlayingKey(null);
+      return;
+    }
+    try {
+      if (audioRef.current?.dataset.key !== entryKey) {
+        audioRef.current?.pause();
+        setPlayingKey(null);
+        const blob = await readMediaBlob(project.id, blobKey);
+        if (request.current !== token) return;
+        if (!blob) {
+          onNotify?.('本机没有这段录音');
+          return;
+        }
+        if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = URL.createObjectURL(blob);
+        const el = new Audio(audioUrlRef.current);
+        el.dataset.key = entryKey;
+        audioRef.current = el;
+        el.onended = () => {
+          if (audioRef.current === el) setPlayingKey(null);
+        };
+        el.onerror = () => {
+          if (audioRef.current === el) setPlayingKey(null);
+        };
+      }
+      const el = audioRef.current;
+      if (offset !== undefined) el.currentTime = offset;
+      setPlayingKey(entryKey);
+      await el.play();
+    } catch {
+      if (request.current === token) {
+        setPlayingKey(null);
+        onNotify?.('无法播放，请检查录音文件后重试');
+      }
+    }
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -67,225 +199,389 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
     setSelectedIds([]);
   };
 
+  const handleToggleSortMode = () => {
+    if (batchMode) exitBatchMode();
+    if (!sortMode && (category !== 'all' || scope !== 'all')) {
+      setCategory('all');
+      setScope('all');
+    }
+    setSortMode((v) => !v);
+  };
+
   const handleApplyBatchAssign = () => {
     if (selectedIds.length === 0) return;
-    onBatchAssign(selectedIds, targetSubjectId || undefined, targetPinId || undefined);
+    if (selectedIds.some((id) => anchorViewMediaIds.has(id))) {
+      onNotify?.('请先取消选中全景基准图，以保留图钉关联');
+      return;
+    }
+    if (targetSubjectId === 'new') onNewGroup(selectedIds);
+    else onBatchAssign(selectedIds, targetSubjectId || undefined, targetPinId || undefined);
     triggerHaptic('medium');
     exitBatchMode();
   };
 
-  if (orderedMedia.length === 0) {
+  if (orderedMedia.length === 0 && project.recordings.length === 0) {
     return (
-      <section className="m-card" style={{ textAlign: 'center', padding: '26px 16px' }}>
-        <div style={{ fontWeight: 600, marginBottom: 6 }}>暂无素材</div>
-        <div className="m-subtitle">
-          点击上方「拍照片 / 拍视频」或「相册导入」批量选入现场素材，系统会自动按真实拍摄时间排轴并给出分段建议。
-        </div>
+      <section className="m-card m-tl-empty">
+        <div className="m-insp-title">还没有素材</div>
+        <div className="m-subtitle">点「采集」开始拍摄，或导入已有照片、视频和录音。</div>
       </section>
     );
   }
 
+  const canShowBreaks = !batchMode && !sortMode && category === 'all' && scope === 'all';
+
+  const types = { all: '全部素材', photo: '照片', video: '视频', audio: '录音' };
+  const scopes = { all: '全部', inbox: '待归位', risk: '风险', trash: '废片' };
+  const trash = orderedMedia.filter((m) => m.excluded);
+  const changeExcluded = (ids: string[], excluded: boolean) => {
+    onBatchExclude(ids, excluded);
+    if (ids.length === visibleIds.length && (scope !== 'all' || category !== 'all')) {
+      setScope('all');
+      setCategory('all');
+    }
+  };
+  const filterTitle =
+    scope === 'all' ? types[category] : scopes[scope] + (category === 'all' ? '' : types[category]);
   return (
-    <>
-      <div className="m-survey-mode-bar">
-        <button
-          type="button"
-          className={`m-chip ${batchMode ? 'm-chip-active' : ''}`}
-          onClick={() => {
-            setSortMode(false);
-            if (batchMode) exitBatchMode();
-            else setBatchMode(true);
-          }}
-        >
-          {batchMode ? `退出批量 (${selectedIds.length})` : '批量编排'}
-        </button>
-        <button
-          type="button"
-          className={`m-chip ${sortMode ? 'm-chip-active' : ''}`}
-          onClick={() => {
-            if (batchMode) exitBatchMode();
-            setSortMode((v) => !v);
-          }}
-        >
-          {sortMode ? '完成排序' : '调整顺序'}
-        </button>
-        {batchMode && (
-          <button
-            type="button"
-            className="m-chip"
-            onClick={() =>
-              setSelectedIds(selectedIds.length === orderedIds.length ? [] : [...orderedIds])
+    <div
+      ref={pane}
+      className="m-tl-pane"
+      style={{ paddingBottom: batchMode && selectedIds.length ? 146 : 0 }}
+    >
+      {!batchMode && !sortMode && (
+        <SurveyQuickArrange
+          key={project.id + scope + category}
+          pane={pane}
+          project={project}
+          orderedIds={orderedIds}
+          anchors={anchorViewMediaIds}
+          thumbs={thumbs}
+          onNewGroup={onNewGroup}
+          onBatchAssign={onBatchAssign}
+          onBatchExclude={changeExcluded}
+          onReorder={onReorder}
+          select={(ids) => {
+            setPanel(null);
+            if (ids.some((id) => !visibleIds.includes(id))) {
+              setScope('all');
+              setCategory('all');
             }
-          >
-            {selectedIds.length === orderedIds.length ? '全不选' : '全选'}
-          </button>
+            setSelectedIds(ids);
+            setBatchMode(true);
+          }}
+        />
+      )}
+      <div className="smx-controls" ref={controls}>
+        <div className="smx-toolbar">
+          {batchMode ? (
+            <>
+              <button
+                onClick={() => setSelectedIds(selectedIds.length === visibleIds.length ? [] : visibleIds)}
+              >
+                {selectedIds.length === visibleIds.length ? '全不选' : '全选'}
+              </button>
+              <strong>已选 {selectedIds.length} 项</strong>
+              <button onClick={exitBatchMode}>取消</button>
+            </>
+          ) : sortMode ? (
+            <>
+              <strong>调整顺序</strong>
+              <button onClick={handleToggleSortMode}>完成</button>
+            </>
+          ) : (
+            <>
+              <button
+                className="smx-filter"
+                aria-expanded={panel === 'filter'}
+                onClick={() => setPanel(panel === 'filter' ? null : 'filter')}
+              >
+                {filterTitle}
+                <span>{entries.length}</span>
+                <IconChevronDown size={15} />
+              </button>
+              <div className="smx-tools">
+                {playingKey && (
+                  <button
+                    aria-label="暂停播放"
+                    onClick={() => {
+                      audioRef.current?.pause();
+                      setPlayingKey(null);
+                    }}
+                  >
+                    <IconPause size={17} />
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setPanel(null);
+                    setBatchMode(true);
+                  }}
+                >
+                  选择
+                </button>
+                <button
+                  onClick={() => {
+                    setPanel(null);
+                    handleToggleSortMode();
+                  }}
+                >
+                  <IconSort size={17} />
+                  排序
+                </button>
+                <button
+                  aria-label="显示设置"
+                  aria-expanded={panel === 'display'}
+                  onClick={() => setPanel(panel === 'display' ? null : 'display')}
+                >
+                  <IconSliders size={20} />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        {panel === 'filter' && (
+          <div className="smx-options">
+            <div role="group" aria-label="素材类型">
+              {(Object.keys(types) as TimelineMediaFilter[]).map((key) => (
+                <button key={key} aria-pressed={category === key} onClick={() => setCategory(key)}>
+                  {key === 'all' ? '全部' : types[key]}{' '}
+                  <span>
+                    {scope === 'trash'
+                      ? trash.filter((m) => key === 'all' || m.kind === key).length
+                      : counts[key]}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div role="group" aria-label="素材状态">
+              {(Object.keys(scopes) as TimelineScopeFilter[]).map((key) => (
+                <button
+                  key={key}
+                  aria-pressed={scope === key}
+                  onClick={() => {
+                    setScope(key);
+                    setCategory('all');
+                    setPanel(null);
+                  }}
+                >
+                  {key === 'all' ? '所有状态' : scopes[key]}{' '}
+                  {key === 'trash' ? trash.length : key !== 'all' && counts[key]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {panel === 'display' && (
+          <div className="smx-options">
+            <div role="group" aria-label="视图">
+              <span>视图</span>
+              <button aria-pressed={matrix} onClick={() => onMatrix(true)}>
+                编排
+              </button>
+              <button aria-pressed={!matrix} onClick={() => onMatrix(false)}>
+                列表
+              </button>
+            </div>
+            {matrix && (
+              <div role="group" aria-label="时间分段">
+                <span>分段</span>
+                {(['auto', 1, 5, 15, 60] as const).map((n) => (
+                  <button key={n} aria-pressed={n === minutes} onClick={() => setMinutes(n)}>
+                    {n === 'auto' ? '自动' : n === 60 ? '1 小时' : n + ' 分钟'}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
-
-      <div className="m-survey-timeline">
-        {orderedMedia.map((item, idx) => {
-          const brk = breakAfterId.get(item.id);
-          const sub = project.subjects.find((s) => s.id === item.subjectId);
-          const isChecked = selectedSet.has(item.id);
-
-          return (
-            <React.Fragment key={item.id}>
-              <div className="m-survey-media-row">
-                {batchMode && (
-                  <button
-                    type="button"
-                    className={`m-survey-check-dot ${isChecked ? 'm-survey-check-dot-active' : ''}`}
-                    aria-label={isChecked ? '取消选中' : '选中'}
-                    onClick={() => toggleSelect(item.id)}
-                  >
-                    {isChecked ? '✓' : ''}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className={`m-card m-survey-media-card ${item.excluded ? 'm-survey-media-excluded' : ''}`}
-                  onClick={() => (batchMode ? toggleSelect(item.id) : onOpenMedia(item.id))}
-                >
-                  <div className="m-survey-thumb">
-                    {item.kind === 'photo' && thumbs[item.id] ? (
-                      <img src={thumbs[item.id]} alt="" />
-                    ) : (
-                      <span>
-                        {item.kind === 'video' ? '视频' : item.kind === 'audio' ? '语音' : '图'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="m-survey-media-info">
-                    <div className="m-survey-media-top">
-                      <span className="m-survey-time">
-                        {item.capturedTimeSource === 'file_mtime' ? '时间待考' : formatClock(item.capturedAtMs)}
-                      </span>
-                      {sub ? (
-                        <span className="m-survey-badge">{sub.name}</span>
-                      ) : (
-                        <span className="m-survey-badge">待归位</span>
-                      )}
-                      {item.role === 'overview' && <span className="m-survey-badge m-survey-badge-ok">全景</span>}
-                      {item.extractedFromVideo && <span className="m-survey-badge">截帧</span>}
-                      {item.dimensions.length > 0 && (
-                        <span className="m-survey-badge m-survey-badge-ok">{item.dimensions.length} 尺寸</span>
-                      )}
-                      {item.recordingAnchor && (
-                        <span className="m-survey-badge">
-                          🎙 {formatOffsetMMSS(item.recordingAnchor.offsetSec)}
-                        </span>
-                      )}
-                      {item.excluded && <span className="m-survey-badge m-survey-badge-warn">废片</span>}
-                    </div>
-                    <div className="m-subtitle" style={{ marginTop: 4 }}>
-                      {item.caption || item.originalRelPath}
-                    </div>
-                  </div>
-                </button>
-
-                {sortMode && (
-                  <div className="m-survey-sort-controls">
-                    <button
-                      type="button"
-                      className="m-survey-sort-btn"
-                      disabled={idx === 0}
-                      aria-label="上移"
-                      onClick={() => onReorder(orderedIds, idx, idx - 1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="m-survey-sort-btn"
-                      disabled={idx === orderedMedia.length - 1}
-                      aria-label="下移"
-                      onClick={() => onReorder(orderedIds, idx, idx + 1)}
-                    >
-                      ↓
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {!batchMode && !sortMode && brk && (
-                <div className="m-survey-break-card">
-                  <span>
-                    检测到
-                    {brk.reason === 'time_gap'
-                      ? `间隔 ${Math.round(brk.timeGapSec / 60)} 分钟`
-                      : brk.reason === 'geo_jump'
-                        ? `位移 ${brk.distanceMeters} 米`
-                        : `间隔 ${Math.round(brk.timeGapSec / 60)} 分钟且位移 ${brk.distanceMeters} 米`}
-                  </span>
-                  <button
-                    type="button"
-                    className="m-btn m-btn-ghost"
-                    onClick={() => onSplitFromIndex(orderedIds, idx + 1)}
-                  >
-                    在此切段建新组
-                  </button>
-                </div>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </div>
+      {category === 'audio' && !isRecordingActive && (
+        <div className="m-tl-audio-toolbar">
+          <div className="m-tl-audio-actions">
+            <button type="button" className="m-btn m-btn-sm m-btn-primary" onClick={onStartRecording}>
+              <IconMic size={13} />
+              <span>开始现场直录</span>
+            </button>
+            <button type="button" className="m-btn m-btn-sm" onClick={onImportAudio}>
+              <IconUpload size={13} />
+              <span>导入语音备忘录</span>
+            </button>
+          </div>
+          <div className="m-tl-audio-hint">
+            <IconLock size={11} />
+            <span>亮屏直录防丢自动存；锁屏/边拍边录请用系统语音备忘录后导入自动对齐照片</span>
+          </div>
+        </div>
+      )}
+      {/* 左侧时间轴 + 右侧分类排序卡片流 */}
+      {entries.length === 0 ? (
+        <section className="m-card m-tl-empty">
+          <div className="m-subtitle">没有符合条件的素材。</div>
+          <button
+            className="m-btn m-btn-ghost"
+            onClick={() => {
+              setScope('all');
+              setCategory('all');
+              setPanel(null);
+            }}
+          >
+            清除筛选
+          </button>
+        </section>
+      ) : matrix ? (
+        <SurveyTimelineMatrix
+          key={sortMode ? 'sort' : batchMode ? 'batch' : 'browse'}
+          entries={entries}
+          project={project}
+          thumbs={thumbs}
+          minutes={minutes}
+          breaks={category === 'all' && scope === 'all' ? suggestions : []}
+          batch={batchMode}
+          sorting={sortMode}
+          selected={selectedSet}
+          select={setSelectedIds}
+          move={(from, to) => onReorder(orderedIds, from, to)}
+          split={(i) => {
+            const remaining = orderedMedia
+              .slice(i)
+              .filter((m) => !m.subjectId && !m.excluded)
+              .map((m) => m.id);
+            if (!remaining.length) {
+              onNotify?.('此处之后没有待归位素材');
+              return;
+            }
+            if (project.subjects.length) onNewGroup(remaining);
+            else
+              onSplitFromIndex(
+                orderedIds.filter((id) => !project.media[id].excluded),
+                orderedMedia.slice(0, i).filter((m) => !m.excluded).length,
+              );
+          }}
+          open={onOpenMedia}
+          playing={playingKey}
+          play={togglePlayAudio}
+          photos={timestampedPhotos}
+          calibrate={onCalibrateRecording}
+        />
+      ) : (
+        <div className="m-tl" role="list" aria-label="现场调研时间轴">
+          {entries.map((entry, idx) => {
+            const mediaId = entry.entryType === 'media' ? entry.media.id : undefined;
+            const sub =
+              entry.entryType === 'media' && entry.media.subjectId
+                ? subjectById.get(entry.media.subjectId)
+                : undefined;
+            return (
+              <SurveyTimelineRow
+                key={entry.key}
+                entry={entry}
+                entryIndex={idx}
+                subject={sub}
+                isOverview={
+                  entry.entryType === 'media' &&
+                  (entry.media.role === 'overview' || anchorViewMediaIds.has(entry.media.id))
+                }
+                isSelected={isWideLayout && selectedKey === entry.key}
+                isWideLayout={isWideLayout}
+                batchMode={batchMode}
+                sortMode={sortMode}
+                totalMediaCount={orderedMedia.length}
+                isChecked={mediaId ? selectedSet.has(mediaId) : false}
+                isPlaying={playingKey === entry.key}
+                thumb={mediaId ? thumbs[mediaId] : undefined}
+                brk={canShowBreaks && mediaId ? breakAfterId.get(mediaId) : undefined}
+                expandedCalibRecId={expandedCalibRecId}
+                timestampedPhotos={timestampedPhotos}
+                orderedIds={orderedIds}
+                onSelectEntry={onSelectEntry}
+                onToggleCalibRec={(recId) =>
+                  setExpandedCalibRecId((prev) => (prev === recId ? null : recId))
+                }
+                onTogglePlayAudio={(ek, bk) => void togglePlayAudio(ek, bk)}
+                onToggleSelect={toggleSelect}
+                onOpenMedia={onOpenMedia}
+                onReorder={onReorder}
+                onSplitFromIndex={onSplitFromIndex}
+                onCalibrateRecording={(recId, ms) => {
+                  onCalibrateRecording(recId, ms);
+                  setExpandedCalibRecId(null);
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
 
       {/* 批量编排浮动底栏 */}
       {batchMode && selectedIds.length > 0 && (
         <div className="m-survey-batch-bar" role="region" aria-label="批量操作">
-          <div className="m-survey-input-row">
-            <select
-              className="m-survey-select"
-              style={{ flex: 1, width: 'auto' }}
-              value={targetSubjectId}
-              onChange={(e) => {
-                setTargetSubjectId(e.target.value);
-                setTargetPinId('');
-              }}
-            >
-              <option value="">移至：待归位槽</option>
-              {project.subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  移至：{String(s.order).padStart(2, '0')}_{s.name}
-                </option>
-              ))}
-            </select>
-            {availablePins.length > 0 && (
-              <select
-                className="m-survey-select"
-                style={{ width: 112 }}
-                value={targetPinId}
-                onChange={(e) => setTargetPinId(e.target.value)}
-              >
-                <option value="">不挂图钉</option>
-                {availablePins.map(({ pin }) => (
-                  <option key={pin.id} value={pin.id}>
-                    #{pin.number}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-          <div className="m-survey-actions">
+          {scope === 'trash' ? (
             <button
-              type="button"
-              className="m-btn m-btn-ghost"
+              className="m-btn m-btn-primary"
               onClick={() => {
-                onBatchExclude(selectedIds, true);
+                changeExcluded(selectedIds, false);
                 exitBatchMode();
               }}
             >
-              标废片 ({selectedIds.length})
+              恢复所选 ({selectedIds.length})
             </button>
-            <button type="button" className="m-btn m-btn-primary" onClick={handleApplyBatchAssign}>
-              应用归组 ({selectedIds.length})
-            </button>
-          </div>
+          ) : (
+            <>
+              <div className="m-survey-input-row">
+                <select
+                  className="m-survey-select"
+                  style={{ flex: 1, width: 'auto' }}
+                  value={targetSubjectId}
+                  onChange={(e) => {
+                    setTargetSubjectId(e.target.value);
+                    setTargetPinId('');
+                  }}
+                >
+                  <option value="new">新建分组</option>
+                  <option value="">移至待归位</option>
+                  {project.subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      移至：{String(s.order).padStart(2, '0')}_{s.name}
+                    </option>
+                  ))}
+                </select>
+                {availablePins.length > 0 && (
+                  <select
+                    className="m-survey-select"
+                    style={{ width: 112 }}
+                    value={targetPinId}
+                    onChange={(e) => setTargetPinId(e.target.value)}
+                  >
+                    <option value="">不挂图钉</option>
+                    {availablePins.map(({ pin, viewTitle }) => (
+                      <option key={pin.id} value={pin.id}>
+                        {viewTitle} · #{pin.number}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div className="m-survey-actions">
+                <button
+                  type="button"
+                  className="m-btn m-btn-ghost"
+                  onClick={() => {
+                    changeExcluded(selectedIds, true);
+                    exitBatchMode();
+                  }}
+                >
+                  移到废片 ({selectedIds.length})
+                </button>
+                <button type="button" className="m-btn m-btn-primary" onClick={handleApplyBatchAssign}>
+                  应用归组 ({selectedIds.length})
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
-    </>
+    </div>
   );
 };
 

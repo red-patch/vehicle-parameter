@@ -121,6 +121,15 @@ export interface SurveySubject {
   looseMediaIds: string[];
 }
 
+export interface RecordingMark {
+  id: string;
+  /** 距离录音起点的偏移秒数 */
+  offsetSec: number;
+  label: string;
+  tag?: SurveyFindingTag;
+  createdAtMs: number;
+}
+
 export interface RecordingTrackMeta {
   id: string;
   originalRelPath: string;
@@ -129,9 +138,11 @@ export interface RecordingTrackMeta {
   startedAtMs: number;
   endedAtMs: number;
   durationSec: number;
-  timeSource: 'quicktime' | 'file_mtime' | 'manual';
+  timeSource: 'quicktime' | 'file_mtime' | 'manual' | 'app_capture';
   /** iPhone 语音备忘录等 mvhd.ctime 为停录/导出时刻时标记为 true，提示一键校准 */
   needsCalibration?: boolean;
+  marks?: RecordingMark[];
+  interruptedReason?: 'background_auto_saved' | 'crash_recovered';
   geo?: GeoPoint;
 }
 

@@ -122,6 +122,8 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 - **共用底座**：`App.tsx` 负责 tab 分发与全局主题；`Layout/MainLayout.tsx` 挂全局搜索、设置、快捷键；`common/` 是列表页与控件的统一构件（见「UI 构件」）；车辆身份键与显示名统一走 `vehicleInstance` + `store/vehicleSelectors`，各页不要自己拼。
 - **改功能先找页**：先在上表定位入口组件，再顺着它的 import 找 utils / store；`src/components/AssetLibrary/` 只装筛选面板和弹窗抽屉，不是页面入口。
 
+- **移动端调研**：`src/mobile/components/FieldSurveyView.tsx` → `SurveyTimelineTab.tsx`（编排矩阵 `SurveyTimelineMatrix.tsx`、列表 `SurveyTimelineRow.tsx`）。长按归组、拖动及废片恢复见 `SurveyQuickArrange.tsx`，批量补录见 `src/mobile/survey/useSurveyImport.ts` 和 `src/utils/fieldSurvey/grouping.ts`，时间分段见 `src/utils/fieldSurvey/timelineMatrix.ts`。
+
 ## 目录地图
 
 | 路径 | 说明 |

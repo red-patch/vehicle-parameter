@@ -8,3 +8,4 @@ export * from './zipStoreWriter';
 export * from './annotator';
 export * from './manifestOps';
 export * from './agentPrompt';
+export * from './timelineView';

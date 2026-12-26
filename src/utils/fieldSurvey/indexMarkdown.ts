@@ -122,9 +122,27 @@ export function generateIndexMarkdown(
       const startClock = formatClock(rec.startedAtMs, tz);
       const endClock = formatClock(rec.endedAtMs, tz);
       const calibNote = rec.needsCalibration ? '（⚠ 起点为反推估计，建议复核校准）' : '';
+      const sourceNote =
+        rec.timeSource === 'app_capture'
+          ? rec.interruptedReason === 'background_auto_saved'
+            ? '（工具直录 · 切后台自动封口）'
+            : rec.interruptedReason === 'crash_recovered'
+              ? '（工具直录 · 中断草稿恢复）'
+              : '（工具直录）'
+          : '';
       lines.push(
-        `  - \`${rel}\`｜${rec.title || '现场录音'}｜${startClock} ~ ${endClock}（${formatDurationReadable(rec.durationSec)}）${calibNote}`,
+        `  - \`${rel}\`｜${rec.title || '现场录音'}｜${startClock} ~ ${endClock}（${formatDurationReadable(rec.durationSec)}）${sourceNote}${calibNote}`,
       );
+      if (rec.marks && rec.marks.length > 0) {
+        const sortedMarks = [...rec.marks].sort((a, b) => a.offsetSec - b.offsetSec);
+        const formatted = sortedMarks
+          .map((m) => {
+            const tagSuffix = m.tag ? ` [${TAG_LABELS[m.tag]}]` : '';
+            return `${formatOffsetMMSS(m.offsetSec)} ${m.label}${tagSuffix}`;
+          })
+          .join('；');
+        lines.push(`    - 重点标记：${formatted}`);
+      }
     }
   } else {
     lines.push('- **关联外部长录音**：无');

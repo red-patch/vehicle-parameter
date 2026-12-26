@@ -4,6 +4,7 @@ import type {
   RecordingTrackMeta,
   SliceableBinary,
   SurveyManifestV1,
+  SurveySubject,
   TimelineBreakSuggestion,
 } from './types';
 import { formatYYYYMMDD } from './naming';
@@ -177,7 +178,8 @@ export function inferSurveyDate(
 export interface IncrementalImportPlan {
   /** 因指纹重复而自动跳过的媒体 ID */
   skippedDuplicateIds: string[];
-  /** 建议直接归入已有被测对象的映射（mediaId -> subjectId） */
+  newSubjects: SurveySubject[];
+  /** 建议直接归入分组的映射（mediaId -> subjectId） */
   suggestedSubjectByMediaId: Record<string, string>;
   /** 建议放入待归位槽的媒体 ID（含无 EXIF 转发图与不在已有对象时间跨度内的新素材） */
   inboxMediaIds: string[];
@@ -192,6 +194,7 @@ export interface IncrementalImportPlan {
 export function planIncrementalImport(
   manifest: SurveyManifestV1,
   incoming: MediaAssetMeta[],
+  createSubjectId?: () => string,
 ): IncrementalImportPlan {
   const existingFingerprints = new Set(
     Object.values(manifest.media).map((m) => m.contentFingerprint),
@@ -246,7 +249,26 @@ export function planIncrementalImport(
     }
   }
 
+  const newSubjects: SurveySubject[] = [];
+  if (createSubjectId && incoming.length - skippedDuplicateIds.length > 1) {
+    const pending = new Set(inboxMediaIds);
+    const candidates = incoming.filter(m => pending.has(m.id) && !m.excluded &&
+      m.kind !== 'audio' && m.capturedTimeSource !== 'file_mtime').sort((a,b)=>a.capturedAtMs-b.capturedAtMs);
+    const starts = new Set(suggestTimelineBreaks(candidates).map(b=>b.nextMediaId));
+    let current: SurveySubject | undefined;
+    for (const item of candidates) {
+      if (!current || starts.has(item.id)) {
+        const order = manifest.subjects.length + newSubjects.length + 1;
+        current = {id:createSubjectId(), order, name:'分组 '+order, anchorViews:[], looseMediaIds:[]};
+        newSubjects.push(current);
+      }
+      suggestedSubjectByMediaId[item.id] = current.id;
+      pending.delete(item.id);
+    }
+    inboxMediaIds.splice(0, inboxMediaIds.length, ...pending);
+  }
   return {
+    newSubjects,
     skippedDuplicateIds,
     suggestedSubjectByMediaId,
     inboxMediaIds,
