@@ -1029,20 +1029,6 @@ button:active:not(:disabled) {
   box-shadow: var(--m-card-shadow);
 }
 
-.m-brand-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--m-brand);
-  color: var(--text-on-brand);
-  font-weight: 700;
-  font-size: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  letter-spacing: 0.04em;
-}
-
 .m-code-input {
   text-transform: uppercase;
   letter-spacing: 0.16em;

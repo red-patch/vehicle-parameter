@@ -3,7 +3,7 @@
 // 构建期自动注入带 hash 的全部静态资源清单，确保冷库/断网环境下离线直进「调研」Tab 不白屏。
 
 const CACHE_NAME = '__VPW_SW_CACHE__';
-const PRECACHE_ASSETS = /*__VPW_SW_PRECACHE__*/ ['./', './index.html', './manifest.webmanifest', './icon.svg'];
+const PRECACHE_ASSETS = /*__VPW_SW_PRECACHE__*/ ['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './maskable-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 静态资源（JS/CSS/图标）：缓存优先并后台补齐
-  if (url.pathname.includes('/assets/') || url.pathname.endsWith('.svg') || url.pathname.endsWith('.webmanifest')) {
+  if (url.pathname.includes('/assets/') || url.pathname.endsWith('.svg') || /\/(apple-touch-icon|icon-192|icon-512|maskable-512)\.png$/.test(url.pathname) || url.pathname.endsWith('.webmanifest')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

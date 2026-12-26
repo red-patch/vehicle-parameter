@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="enamel" cx=".32" cy="-.1" r="1.14">
+      <stop stop-color="#638BFF"/><stop offset=".43" stop-color="#2B42D6"/>
+      <stop offset=".8" stop-color="#102778"/><stop offset="1" stop-color="#081641"/>
+    </radialGradient>
+    <radialGradient id="reflection" cx=".74" cy="1.18" r=".58">
+      <stop stop-color="#276AFF"/><stop offset="1" stop-color="#1736A3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="silver" x2=".25" y2="1">
+      <stop stop-color="white"/><stop offset=".46" stop-color="#EFFAFF"/>
+      <stop offset="1" stop-color="#96B6E3"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2="1" y2=".42">
+      <stop stop-color="#BDD9FF"/><stop offset=".58" stop-color="#779BD3"/><stop offset="1" stop-color="#385894"/>
+    </linearGradient>
+    <linearGradient id="light" x2=".1" y2="1">
+      <stop stop-color="#D7FFFF"/><stop offset=".52" stop-color="#85F3FF"/><stop offset="1" stop-color="#24B8FF"/>
+    </linearGradient>
+    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.6">
+      <feGaussianBlur stdDeviation="23"/>
+    </filter>
+    <path id="wing" d="M151 269 Q143 256 159 259 L319 292 Q346 298 361 322 L512 562 663 322 Q678 298 705 292 L865 259 Q881 256 873 269 L551 756 Q512 815 473 756Z"/>
+  </defs>
+  <g id="base">
+    <rect width="1024" height="1024" fill="url(#enamel)"/>
+    <rect width="1024" height="1024" fill="url(#reflection)"/>
+  </g>
+  <g id="badge">
+    <use href="#wing" transform="translate(0 24)" fill="#020D3D" opacity=".72" filter="url(#shadow)"/>
+    <use href="#wing" fill="url(#silver)"/>
+    <clipPath id="cut"><use href="#wing"/></clipPath>
+    <g clip-path="url(#cut)">
+      <path d="M142 256 512 662V799H140Z" fill="url(#bevel)"/>
+      <path d="M882 256 512 662V799H884Z" fill="url(#silver)"/>
+      <path d="M882 256 512 662V562L680 260Z" fill="#FFFFFF" opacity=".52"/>
+      <path d="M149 263 512 662 875 263" stroke="#FFFFFF" stroke-opacity=".65" stroke-width="6" fill="none"/>
+    </g>
+    <path d="M390 309 Q382 297 397 300 L498 375 Q512 385 526 375 L627 300 Q642 297 634 309 L524 470 Q512 488 500 470Z" fill="url(#light)"/>
+    <path d="M390 304 512 412 634 304 524 470 Q512 488 500 470Z" fill="#00A5EE" opacity=".34"/>
+  </g>
+</svg>

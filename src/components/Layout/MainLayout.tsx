@@ -360,6 +360,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     </button>
                 </Tooltip>
 
+                <img src="/app-icon.png" alt="" draggable={false} className="hidden md:block w-5 h-5 shrink-0 pointer-events-none" />
                 <span
                     data-testid="app-title"
                     data-tauri-drag-region

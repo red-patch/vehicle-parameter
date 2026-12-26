@@ -60,7 +60,7 @@ const PairingView: React.FC<PairingViewProps> = ({ initialCode, reasonMessage, o
                         void submitPair(code, deviceName);
                     }}
                 >
-                    <div className="m-brand-mark">VPW</div>
+                    <img src="./icon.svg" width="44" height="44" alt="VPW" />
                     <div>
                         <h1 className="m-title">配对整车产品工作台</h1>
                         <p className="m-subtitle" style={{ marginTop: 6 }}>

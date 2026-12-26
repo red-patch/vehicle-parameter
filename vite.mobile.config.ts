@@ -310,7 +310,7 @@ function mobileMockApi(): Plugin {
  */
 function mobileSwPrecache(): Plugin {
     let resolvedOutDir = path.resolve(__dirname, 'src-tauri/mobile-dist');
-    const emittedAssets = new Set<string>(['./', './index.html', './manifest.webmanifest', './icon.svg']);
+    const emittedAssets = new Set<string>(['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './maskable-512.png']);
 
     return {
         name: 'vpw-mobile-sw-precache',
