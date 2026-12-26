@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import fs from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -304,15 +305,65 @@ function mobileMockApi(): Plugin {
 }
 
 /**
- * 移动端只读视图独立构建（设计：`docs/plans/2026-11-22-mobile-viewer-v2-design.md`）：
- * - 严格与桌面端解耦：零 antd / xlsx / three 依赖，首屏 gzip < 80 KB
+ * 构建期向 `sw.js` 注入带 hash 的静态资源 precache 清单与版本化 CACHE_NAME，
+ * 避免桌面端发版后手机离线冷启动出现 `index.html` 与旧 JS hash 错配白屏。
+ */
+function mobileSwPrecache(): Plugin {
+    let resolvedOutDir = path.resolve(__dirname, 'src-tauri/mobile-dist');
+    const emittedAssets = new Set<string>(['./', './index.html', './manifest.webmanifest', './icon.svg']);
+
+    return {
+        name: 'vpw-mobile-sw-precache',
+        apply: 'build',
+        configResolved(config) {
+            resolvedOutDir = path.resolve(config.root, config.build.outDir);
+        },
+        generateBundle(_options, bundle) {
+            for (const fileName of Object.keys(bundle)) {
+                if (fileName === 'sw.js' || fileName.endsWith('.map')) continue;
+                emittedAssets.add(`./${fileName.replace(/^\.?\//, '')}`);
+            }
+        },
+        closeBundle() {
+            const swPath = path.join(resolvedOutDir, 'sw.js');
+            if (!fs.existsSync(swPath)) return;
+            const assetsDir = path.join(resolvedOutDir, 'assets');
+            if (fs.existsSync(assetsDir)) {
+                for (const entry of fs.readdirSync(assetsDir)) {
+                    if (entry.endsWith('.map')) continue;
+                    emittedAssets.add(`./assets/${entry}`);
+                }
+            }
+            const precacheList = [...emittedAssets].sort();
+            const hashInput = precacheList.join('|');
+            let hash = 2166136261;
+            for (let i = 0; i < hashInput.length; i++) {
+                hash ^= hashInput.charCodeAt(i);
+                hash = Math.imul(hash, 16777619) >>> 0;
+            }
+            const cacheName = `vpw-mobile-shell-${hash.toString(16)}`;
+            const raw = fs.readFileSync(swPath, 'utf-8');
+            const updated = raw
+                .replace("'__VPW_SW_CACHE__'", JSON.stringify(cacheName))
+                .replace(
+                    /\/\*__VPW_SW_PRECACHE__\*\/\s*\[[^\]]*\]/,
+                    JSON.stringify(precacheList),
+                );
+            fs.writeFileSync(swPath, updated, 'utf-8');
+        },
+    };
+}
+
+/**
+ * 移动端只读视图 + 离线现场调研 PWA 独立构建：
+ * - 严格与桌面端解耦：零 antd / xlsx / three 依赖
  * - `base: './'` 确保相对路径天然兼容自建中继 `/c/<token>/` 前缀与根路径隧道
  * - 产物输出到 `src-tauri/mobile-dist/`，由 `src-tauri/build.rs` 编译期嵌入二进制
  */
 export default defineConfig({
     root: path.resolve(__dirname, 'src/mobile'),
     base: './',
-    plugins: [react(), mobileMockApi()],
+    plugins: [react(), mobileMockApi(), mobileSwPrecache()],
     server: {
         fs: {
             allow: [path.resolve(__dirname, 'src')],
