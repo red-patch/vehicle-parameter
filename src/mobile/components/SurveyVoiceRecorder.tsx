@@ -86,6 +86,10 @@ const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({ onRecorded, o
   };
 
   const startRecording = async () => {
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      onNotify?.('当前为 HTTP 非加密连接，手机浏览器已禁用麦克风，请换 HTTPS 地址访问');
+      return;
+    }
     if (!supported) {
       onNotify?.('当前环境不支持网页录音，请使用系统键盘听写或语音备忘录导入');
       return;

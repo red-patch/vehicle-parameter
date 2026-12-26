@@ -1,4 +1,10 @@
-import { blobToSliceable, type SliceableBinary } from '../../utils/fieldSurvey';
+import {
+  blobToSliceable,
+  ensurePlayableBlobMime,
+  inferKindHintFromVaultKey,
+  type MediaMimeKindHint,
+  type SliceableBinary,
+} from '../../utils/fieldSurvey';
 
 /**
  * 移动端现场调研本地媒体仓：
@@ -107,23 +113,32 @@ export async function saveMediaBlob(projectId: string, key: string, blob: Blob):
   await idbPut(idbKey(projectId, key), blob);
 }
 
-/** 读取本机媒体 Blob/File */
-export async function readMediaBlob(projectId: string, key: string): Promise<Blob | null> {
+/** 读取本机媒体 Blob/File（自动修复 OPFS 无后缀 File 的空 MIME，避免 iOS Safari 拒绝播放） */
+export async function readMediaBlob(
+  projectId: string,
+  key: string,
+  opts?: { hintPath?: string; kindHint?: MediaMimeKindHint },
+): Promise<Blob | null> {
+  let raw: Blob | null = null;
   const dir = await getOpfsProjectDir(projectId, false);
   if (dir) {
     try {
       const fileHandle = await dir.getFileHandle(safeSegment(key));
-      return await fileHandle.getFile();
+      raw = await fileHandle.getFile();
     } catch {
       // 尝试回退 IDB
     }
   }
-  if (typeof indexedDB === 'undefined') return null;
-  try {
-    return await idbGet(idbKey(projectId, key));
-  } catch {
-    return null;
+  if (!raw && typeof indexedDB !== 'undefined') {
+    try {
+      raw = await idbGet(idbKey(projectId, key));
+    } catch {
+      return null;
+    }
   }
+  if (!raw) return null;
+  const kindHint = opts?.kindHint ?? inferKindHintFromVaultKey(key);
+  return ensurePlayableBlobMime(raw, { hintPath: opts?.hintPath, kindHint });
 }
 
 /** 以 SliceableBinary 形式读取本机媒体，供流式 ZIP 打包使用 */
