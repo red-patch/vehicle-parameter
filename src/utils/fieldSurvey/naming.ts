@@ -244,6 +244,7 @@ export function buildExportPathPlan(
     }
 
     const activeItems = subjectMediaIds
+      .filter((id) => !assignedMediaIds.has(id))
       .map((id) => manifest.media[id])
       .filter((m): m is MediaAssetMeta => Boolean(m) && !m.excluded)
       .sort((a, b) => a.orderIndex - b.orderIndex || a.capturedAtMs - b.capturedAtMs);

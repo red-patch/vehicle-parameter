@@ -36,10 +36,14 @@ export interface MediaAssetMeta {
   kind: SurveyMediaKind;
   /** 基于文件大小 + 首尾 4KB 的快速内容指纹，用于增量后补导入自动防重 */
   contentFingerprint: string;
-  /** _originals/ 下的原始文件名（保留原始扩展名与无损字节） */
+  /** 原始导入文件名（或无烘焙时的原始相对路径） */
   originalRelPath: string;
+  /** 烘焙带标图导出后，无损原图实际写入 _originals/ 的相对路径 */
+  originalBackupRelPath?: string;
   /** 主分组目录下导出后的规范相对路径（如 "01_1号冷库月台/002_140538_#1_特写_325mm.jpg"） */
   exportedRelPath?: string;
+  /** 轻包导出时该大视频原片被跳过，避免 INDEX.md 生成断链 */
+  omittedInLightPack?: boolean;
   /** 全自动推导或工具直拍记录的精确时间戳（Unix ms） */
   capturedAtMs: number;
   capturedTimeSource: CapturedTimeSource;

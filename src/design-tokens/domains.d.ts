@@ -94,6 +94,19 @@ export declare const MOBILE_TOKEN_ALIASES: Readonly<Record<string, string>>;
 export declare const STATIC_LIGHT_CHART_PALETTE: DynamicsChartPalette;
 export declare const DARK_CHART_PALETTE: DynamicsChartPalette;
 export declare function getDynamicsChartPalette(isDark: boolean): DynamicsChartPalette;
+export interface FieldSurveyOverlayPalette {
+  readonly strokeOuter: string;
+  readonly pillBg: string;
+  readonly dimMeasured: string;
+  readonly dimPending: string;
+  readonly dimDraft: string;
+  readonly pinDefault: string;
+  readonly pinRisk: string;
+  readonly textLight: string;
+  readonly ringStroke: string;
+}
+
 export declare const LIGHT_CAD_PALETTE: CadPalette;
 export declare const DARK_CAD_PALETTE: CadPalette;
 export declare function getCadPalette(isDark: boolean): CadPalette;
+export declare const FIELD_SURVEY_OVERLAY_PALETTE: FieldSurveyOverlayPalette;

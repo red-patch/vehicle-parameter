@@ -149,7 +149,10 @@ export function generateIndexMarkdown(
         item.capturedTimeSource === 'file_mtime'
           ? '时间待考（无原始 EXIF）'
           : formatClock(item.capturedAtMs, tz);
-      const rel = getRelPath(item.id);
+      const itemMeta = item;
+      const fileCell = itemMeta.omittedInLightPack
+        ? `轻包已跳过大视频（原片：${escapeCell(itemMeta.originalRelPath)}，请单独 AirDrop）`
+        : `\`${escapeCell(getRelPath(itemMeta.id))}\``;
       const pinInfo = item.pinId ? pinMetaById.get(item.pinId) : undefined;
       const roleBase = ROLE_LABELS[item.role] ?? '未分类';
       const roleCol = pinInfo
@@ -176,7 +179,7 @@ export function generateIndexMarkdown(
       const noteCol = notes.length > 0 ? escapeCell(notes.join('｜')) : '-';
 
       lines.push(
-        `| ${seq} | ${escapeCell(timeStr)} | \`${escapeCell(rel)}\` | ${escapeCell(roleCol)} | ${escapeCell(anchorCol)} | ${noteCol} |`,
+        `| ${seq} | ${escapeCell(timeStr)} | ${fileCell} | ${escapeCell(roleCol)} | ${escapeCell(anchorCol)} | ${noteCol} |`,
       );
     });
     lines.push('');

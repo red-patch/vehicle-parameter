@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  assignMediaBatchToSubject,
   attachRecordingAnchors,
   buildExportPathPlan,
   buildZipStoreBuffer,
@@ -9,6 +10,7 @@ import {
   computeRecordingAnchor,
   computeWorkingDimensions,
   crc32Bytes,
+  detachMediaFromAllContainers,
   FIELD_SURVEY_SCHEMA_VERSION,
   formatDimensionPillLabel,
   formatMediaFilename,
@@ -23,10 +25,14 @@ import {
   parsePhotoExifMetadata,
   parseQuicktimeCreationDate,
   planIncrementalImport,
+  promoteMediaToAnchorView,
   QT_EPOCH_OFFSET_SEC,
   renderAnnotationsToCanvas,
+  reorderTimelineMedia,
   sanitizeFilenameSegment,
+  splitSubjectAtTimelineIndex,
   suggestTimelineBreaks,
+  updatePinMeta,
   WEBKIT_MAX_CANVAS_AREA,
   type Canvas2DLike,
   type MediaAssetMeta,
@@ -198,6 +204,203 @@ describe('exifReader', () => {
     expect(slice![0]).toBe(0x4d); // 'M'
     expect(slice![1]).toBe(0x4d); // 'M'
     expect(slice![3]).toBe(0x2a); // 42
+  });
+
+  it('回归锁：parsePhotoExifMetadata 必须按 OffsetTimeOriginal 精确解析真实 TIFF EXIF 时间与 GPS', async () => {
+    // 构造小端 TIFF: IFD0 -> ExifIFD (0x8769) + GPSIFD (0x8825)
+    // IFD0 at 8: 2 entries -> 2 + 24 + 4 = 30B (ends at 38)
+    // ExifIFD at 38: 2 entries (DateTimeOriginal 0x9003, OffsetTimeOriginal 0x9011) -> 30B (ends at 68)
+    // GPSIFD at 68: 4 entries (LatRef 1, Lat 2, LngRef 3, Lng 4) -> 2 + 48 + 4 = 54B (ends at 122)
+    // Data area starts at 122
+    const buf = new Uint8Array(256);
+    const dv = new DataView(buf.buffer);
+    const enc = new TextEncoder();
+
+    buf.set([0x49, 0x49, 0x2a, 0x00], 0);
+    dv.setUint32(4, 8, true);
+
+    const writeEntry = (pos: number, tag: number, type: number, count: number, val: number) => {
+      dv.setUint16(pos, tag, true);
+      dv.setUint16(pos + 2, type, true);
+      dv.setUint32(pos + 4, count, true);
+      dv.setUint32(pos + 8, val, true);
+    };
+
+    const writeRational = (pos: number, num: number, den: number) => {
+      dv.setUint32(pos, num, true);
+      dv.setUint32(pos + 4, den, true);
+    };
+
+    // IFD0 at 8
+    dv.setUint16(8, 2, true);
+    writeEntry(10, 0x8769, 4, 1, 38); // ExifIFDPointer
+    writeEntry(22, 0x8825, 4, 1, 68); // GPSInfoIFDPointer
+    dv.setUint32(34, 0, true);
+
+    // ExifIFD at 38
+    dv.setUint16(38, 2, true);
+    writeEntry(40, 0x9003, 2, 20, 122); // DateTimeOriginal
+    writeEntry(52, 0x9011, 2, 7, 142);  // OffsetTimeOriginal
+    dv.setUint32(64, 0, true);
+
+    buf.set(enc.encode('2026:12:23 18:49:11\0'), 122);
+    buf.set(enc.encode('+09:00\0'), 142);
+
+    // GPSIFD at 68 (22°45'48" N, 114°01'38" E)
+    dv.setUint16(68, 4, true);
+    dv.setUint16(70, 0x0001, true); dv.setUint16(72, 2, true); dv.setUint32(74, 2, true); buf[78] = 0x4e; // 'N'
+    writeEntry(82, 0x0002, 5, 3, 150);
+    dv.setUint16(94, 0x0003, true); dv.setUint16(96, 2, true); dv.setUint32(98, 2, true); buf[102] = 0x45; // 'E'
+    writeEntry(106, 0x0004, 5, 3, 174);
+    dv.setUint32(118, 0, true);
+
+    writeRational(150, 22, 1);
+    writeRational(158, 45, 1);
+    writeRational(166, 48, 1);
+    writeRational(174, 114, 1);
+    writeRational(182, 1, 1);
+    writeRational(190, 38, 1);
+
+    const parsed = await parsePhotoExifMetadata(buf, {
+      fileLastModifiedMs: Date.parse('2026-12-25T00:00:00Z'),
+      fallbackTimezoneOffsetMin: 480,
+    });
+    expect(parsed.capturedTimeSource).toBe('exif');
+    expect(parsed.capturedAtMs).toBe(Date.parse('2026-12-23T18:49:11+09:00'));
+    expect(parsed.geo?.lat).toBeCloseTo(22 + 45 / 60 + 48 / 3600, 5);
+    expect(parsed.geo?.lng).toBeCloseTo(114 + 1 / 60 + 38 / 3600, 5);
+  });
+});
+
+describe('manifestOps & lightPack', () => {
+  it('严格维持单归属不变式（切段、移动底图、晋升底图、重排、更新图钉）', () => {
+    const t0 = Date.parse('2026-12-25T14:00:00+08:00');
+    const mk = (id: string, idx: number, role: MediaAssetMeta['role'] = 'unclassified'): MediaAssetMeta => ({
+      id,
+      kind: 'photo',
+      contentFingerprint: `fp_${id}`,
+      originalRelPath: `${id}.jpg`,
+      capturedAtMs: t0 + idx * 60_000,
+      capturedTimeSource: 'exif',
+      role,
+      tags: [],
+      dimensions: [],
+      orderIndex: idx,
+    });
+
+    const initial: SurveyManifestV1 = {
+      schemaVersion: FIELD_SURVEY_SCHEMA_VERSION,
+      id: 'srv_ops',
+      title: '单归属测试',
+      createdAtMs: t0,
+      updatedAtMs: t0,
+      subjects: [],
+      inboxMediaIds: ['m1', 'm2', 'm3'],
+      recordings: [],
+      media: { m1: mk('m1', 0), m2: mk('m2', 1), m3: mk('m3', 2) },
+    };
+
+    // 1. 初始无分组切段：自动拆为分组 1 (m1) 与分组 2 (m2, m3)
+    const split = splitSubjectAtTimelineIndex(initial, ['m1', 'm2', 'm3'], 1);
+    expect(split.createdSubjectIds).toHaveLength(2);
+    expect(split.manifest.subjects[0].looseMediaIds).toEqual(['m1']);
+    expect(split.manifest.subjects[1].looseMediaIds).toEqual(['m2', 'm3']);
+    expect(split.manifest.inboxMediaIds).toEqual([]);
+
+    const [s1, s2] = split.manifest.subjects;
+
+    // 2. 把 m2 晋升为 s2 全景底图，打图钉并挂 m3
+    let m = promoteMediaToAnchorView(split.manifest, 'm2', s2.id, '主视角', () => 'v_m2');
+    m = {
+      ...m,
+      subjects: m.subjects.map((s) =>
+        s.id === s2.id
+          ? {
+              ...s,
+              anchorViews: s.anchorViews.map((v) =>
+                v.id === 'v_m2'
+                  ? { ...v, pins: [{ id: 'p1', number: 1, xNorm: 0.2, yNorm: 0.3, tags: [], mediaIds: [] }] }
+                  : v,
+              ),
+            }
+          : s,
+      ),
+    };
+    m = assignMediaBatchToSubject(m, ['m3'], s2.id, 'p1');
+    expect(m.subjects.find((s) => s.id === s2.id)!.anchorViews[0].pins[0].mediaIds).toEqual(['m3']);
+
+    // 3. 更新图钉坐标与标签（越界坐标自动钳制到 [0, 1]）
+    m = updatePinMeta(m, 'v_m2', 'p1', { title: '排水管', tags: ['risk'], xNorm: 1.5, yNorm: -0.2 });
+    const pin = m.subjects.find((s) => s.id === s2.id)!.anchorViews[0].pins[0];
+    expect(pin.title).toBe('排水管');
+    expect(pin.tags).toEqual(['risk']);
+    expect(pin.xNorm).toBe(1);
+    expect(pin.yNorm).toBe(0);
+
+    // 4. 把挂在图钉 p1 下的 m3 晋升为 s2 底图：必须从 p1.mediaIds 摘除
+    m = promoteMediaToAnchorView(m, 'm3', s2.id, '副视角', () => 'v_m3');
+    expect(m.subjects.find((s) => s.id === s2.id)!.anchorViews[0].pins[0].mediaIds).toEqual([]);
+
+    // 5. 把作为底图的 m2 移动至 s1：必须从 s2.anchorViews 摘除，防止跨组重复导出
+    m = assignMediaBatchToSubject(m, ['m2'], s1.id);
+    expect(m.subjects.find((s) => s.id === s2.id)!.anchorViews.some((v) => v.mediaId === 'm2')).toBe(false);
+    expect(m.subjects.find((s) => s.id === s1.id)!.looseMediaIds).toContain('m2');
+
+    // 6. 直接摘除底图 m3 时应安全保持容器干净
+    m = detachMediaFromAllContainers(m, ['m3']);
+    expect(m.subjects.find((s) => s.id === s2.id)!.anchorViews).toHaveLength(0);
+
+    // 7. 顺序重排
+    m = reorderTimelineMedia(m, ['m1', 'm2', 'm3'], 2, 0);
+    expect(m.media.m3.orderIndex).toBe(0);
+    expect(m.media.m1.orderIndex).toBe(1);
+    expect(m.media.m2.orderIndex).toBe(2);
+
+    // 8. buildExportPathPlan 跨分组去重双重保护
+    const dupPlan = buildExportPathPlan({
+      ...m,
+      subjects: [
+        { id: 'sa', order: 1, name: 'A', anchorViews: [], looseMediaIds: ['m1'] },
+        { id: 'sb', order: 2, name: 'B', anchorViews: [], looseMediaIds: ['m1'] },
+      ],
+    }, 480);
+    expect(dupPlan.mediaExportedPaths.m1.startsWith('01_A/')).toBe(true);
+  });
+
+  it('轻包导出跳过视频时 INDEX.md 输出明确说明且不生成断链', () => {
+    const t0 = Date.parse('2026-12-25T14:00:00+08:00');
+    const md = generateIndexMarkdown(
+      {
+        schemaVersion: FIELD_SURVEY_SCHEMA_VERSION,
+        id: 'srv_lp',
+        title: '轻包测试',
+        surveyDate: '2026-12-25',
+        createdAtMs: t0,
+        updatedAtMs: t0,
+        subjects: [{ id: 's1', order: 1, name: '冷库', anchorViews: [], looseMediaIds: ['v1'] }],
+        inboxMediaIds: [],
+        recordings: [],
+        media: {
+          v1: {
+            id: 'v1',
+            kind: 'video',
+            contentFingerprint: 'fpv1',
+            originalRelPath: 'IMG_9999.MOV',
+            capturedAtMs: t0,
+            capturedTimeSource: 'quicktime',
+            durationSec: 42,
+            role: 'video',
+            tags: [],
+            dimensions: [],
+            orderIndex: 0,
+            omittedInLightPack: true,
+          },
+        },
+      },
+      { timezoneOffsetMin: 480 },
+    );
+    expect(md).toContain('轻包已跳过大视频（原片：IMG_9999.MOV，请单独 AirDrop）');
+    expect(md).not.toContain('`01_冷库/');
   });
 });
 

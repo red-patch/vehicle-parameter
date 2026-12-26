@@ -98,13 +98,23 @@ export async function buildSurveyZipPackage(
     }
   }
 
-  // 生成写入导出路径后的 manifest 快照
+  // 生成写入导出路径后的 manifest 快照（轻包跳过大视频时不写 exportedRelPath，避免 INDEX.md 出现死链）
   const updatedMedia: SurveyManifestV1['media'] = {};
   for (const [id, item] of Object.entries(manifest.media)) {
-    updatedMedia[id] = {
-      ...item,
-      exportedRelPath: plan.mediaExportedPaths[id],
-    };
+    if (lightPack && item.kind === 'video' && !item.excluded) {
+      updatedMedia[id] = {
+        ...item,
+        exportedRelPath: undefined,
+        originalBackupRelPath: undefined,
+        omittedInLightPack: true,
+      };
+    } else {
+      updatedMedia[id] = {
+        ...item,
+        exportedRelPath: plan.mediaExportedPaths[id],
+        omittedInLightPack: undefined,
+      };
+    }
   }
   const updatedRecordings = manifest.recordings.map((r) => ({
     ...r,
@@ -158,6 +168,10 @@ export async function buildSurveyZipPackage(
             data: origSliceable,
             mtimeMs: item.capturedAtMs,
           });
+          updatedMedia[mediaId] = {
+            ...updatedMedia[mediaId],
+            originalBackupRelPath: origBackupPath,
+          };
         }
       }
     } else {

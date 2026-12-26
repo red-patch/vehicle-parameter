@@ -68,13 +68,21 @@ interface ExifrRawOutput {
   ExifImageHeight?: number;
   latitude?: number;
   longitude?: number;
+  GPSLatitude?: number[] | Float64Array;
+  GPSLongitude?: number[] | Float64Array;
+  GPSLatitudeRef?: string;
+  GPSLongitudeRef?: string;
   GPSAltitude?: number;
   GPSAltitudeRef?: number | Uint8Array;
 }
 
+/**
+ * 保持 reviveValues: false，确保 DateTimeOriginal / CreateDate 以原始 EXIF 字符串返回，
+ * 避免 exifr 提前按本机时区转成 Date 导致 OffsetTimeOriginal 与 fallbackTimezoneOffsetMin 失效。
+ */
 const EXIFR_PICK_OPTIONS = {
   gps: true,
-  reviveValues: true,
+  reviveValues: false,
   translateValues: false,
   pick: [
     'DateTimeOriginal',
@@ -92,6 +100,18 @@ const EXIFR_PICK_OPTIONS = {
     'GPSAltitudeRef',
   ],
 };
+
+function dmsToDecimal(dms: number[] | Float64Array | undefined, ref: string | undefined): number | undefined {
+  if (!dms || dms.length < 3) return undefined;
+  const deg = Number(dms[0]);
+  const min = Number(dms[1]);
+  const sec = Number(dms[2]);
+  if (!Number.isFinite(deg) || !Number.isFinite(min) || !Number.isFinite(sec)) return undefined;
+  let dec = deg + min / 60 + sec / 3600;
+  const normRef = (ref ?? '').trim().toUpperCase();
+  if (normRef === 'S' || normRef === 'W') dec = -dec;
+  return Number.isFinite(dec) ? dec : undefined;
+}
 
 // "Exif\0\0MM\0*" (big-endian TIFF) & "Exif\0\0II*\0" (little-endian TIFF)
 const EXIF_TIFF_BE = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a];
@@ -183,11 +203,22 @@ export async function parsePhotoExifMetadata(
     parseExifDateTime(raw.CreateDate, raw.OffsetTimeOriginal, options.fallbackTimezoneOffsetMin);
 
   let geo: GeoPoint | undefined;
+  const lat =
+    typeof raw.latitude === 'number' && Number.isFinite(raw.latitude)
+      ? raw.latitude
+      : dmsToDecimal(raw.GPSLatitude, raw.GPSLatitudeRef);
+  const lng =
+    typeof raw.longitude === 'number' && Number.isFinite(raw.longitude)
+      ? raw.longitude
+      : dmsToDecimal(raw.GPSLongitude, raw.GPSLongitudeRef);
+
   if (
-    typeof raw.latitude === 'number' &&
-    typeof raw.longitude === 'number' &&
-    Number.isFinite(raw.latitude) &&
-    Number.isFinite(raw.longitude)
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
   ) {
     let altM: number | undefined;
     if (typeof raw.GPSAltitude === 'number' && Number.isFinite(raw.GPSAltitude)) {
@@ -197,8 +228,8 @@ export async function parsePhotoExifMetadata(
       altM = isBelowSea ? -raw.GPSAltitude : raw.GPSAltitude;
     }
     geo = {
-      lat: raw.latitude,
-      lng: raw.longitude,
+      lat,
+      lng,
       altM,
       source: 'exif',
     };

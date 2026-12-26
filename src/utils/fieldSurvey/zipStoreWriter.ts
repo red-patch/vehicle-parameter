@@ -83,19 +83,29 @@ function isSliceable(data: Uint8Array | string | SliceableBinary): data is Slice
   return typeof data === 'object' && !(data instanceof Uint8Array) && typeof data.slice === 'function';
 }
 
+const MAX_UINT32 = 0xffffffff;
+const MAX_UINT16 = 0xffff;
+
 /**
  * 流式写出标准 ZIP（STORE 模式）到指定 sink，返回总字节数。
+ * 若条目数超 65,535 或总字节/单文件超 4 GiB（32-bit ZIP 格式上限），抛出明确中文错误避免静默截断回绕。
  */
 export async function writeZipStoreStream(
   entries: ZipStoreEntryInput[],
   sink: ZipChunkSink,
 ): Promise<number> {
+  if (entries.length > MAX_UINT16) {
+    throw new Error(`ZIP 条目数超出标准上限（${entries.length} > ${MAX_UINT16}），请拆分为多个调研包`);
+  }
   const encoder = new TextEncoder();
   const records: CentralDirRecord[] = [];
   let offset = 0;
 
   const emit = async (chunk: Uint8Array) => {
     if (chunk.byteLength === 0) return;
+    if (offset + chunk.byteLength > MAX_UINT32) {
+      throw new Error('调研包体积超出标准 32-bit ZIP 上限（4 GB），请开启轻包导出或分段归档');
+    }
     await sink(chunk);
     offset += chunk.byteLength;
   };
@@ -111,6 +121,9 @@ export async function writeZipStoreStream(
 
     if (isSliceable(entry.data)) {
       size = entry.data.size;
+      if (size > MAX_UINT32) {
+        throw new Error(`单文件「${safePath}」超出 4 GB ZIP 上限，请开启轻包导出`);
+      }
       // 第一遍流式计算 CRC32（不占大内存），确保 Local File Header 携带真实 CRC/Size（兼容所有解压器）
       for (let pos = 0; pos < size; pos += CHUNK_SIZE_BYTES) {
         const chunk = await entry.data.slice(pos, Math.min(size, pos + CHUNK_SIZE_BYTES));

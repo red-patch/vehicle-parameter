@@ -1,3 +1,4 @@
+import { FIELD_SURVEY_OVERLAY_PALETTE } from '../../design-tokens/domains.js';
 import type { DimensionAnnotation, SurveyPin } from './types';
 
 /** 工作图默认长边上限（兼顾清晰度与体积） */
@@ -142,12 +143,13 @@ export function renderAnnotationsToCanvas(
       ctx.restore();
     };
 
-    // 深色外描边 + 高亮安全黄内线
-    strokeLine('rgba(15, 23, 42, 0.92)', Math.max(4, baseUnit * 0.34));
-    strokeLine(
-      dim.confidence === 'pending_scale_read' ? '#FF9F0A' : '#00E676',
-      Math.max(2, baseUnit * 0.16),
-    );
+    // 深色外描边 + 高亮安全内线（待看尺读数用琥珀色提醒）
+    const accentColor =
+      dim.confidence === 'pending_scale_read'
+        ? FIELD_SURVEY_OVERLAY_PALETTE.dimPending
+        : FIELD_SURVEY_OVERLAY_PALETTE.dimMeasured;
+    strokeLine(FIELD_SURVEY_OVERLAY_PALETTE.strokeOuter, Math.max(4, baseUnit * 0.34));
+    strokeLine(accentColor, Math.max(2, baseUnit * 0.16));
 
     // 居中胶囊文字
     const label = formatDimensionPillLabel(dim);
@@ -165,13 +167,13 @@ export function renderAnnotationsToCanvas(
     const my = Math.max(pillH / 2 + 6, Math.min(height - pillH / 2 - 6, (y1 + y2) / 2));
 
     drawRoundedRectPath(ctx, mx - pillW / 2, my - pillH / 2, pillW, pillH, pillH / 2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillStyle = FIELD_SURVEY_OVERLAY_PALETTE.pillBg;
     ctx.fill();
-    ctx.strokeStyle = dim.confidence === 'pending_scale_read' ? '#FF9F0A' : '#00E676';
+    ctx.strokeStyle = accentColor;
     ctx.lineWidth = Math.max(1.5, baseUnit * 0.1);
     ctx.stroke();
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = FIELD_SURVEY_OVERLAY_PALETTE.textLight;
     ctx.fillText(label, mx, my);
     ctx.restore();
   }
@@ -182,13 +184,13 @@ export function renderAnnotationsToCanvas(
     const cy = pin.yNorm * height;
     const radius = Math.max(14, baseUnit * 0.95);
     const isRisk = pin.tags.includes('risk');
-    const fillColor = isRisk ? '#EF4444' : '#00BC70';
+    const fillColor = isRisk ? FIELD_SURVEY_OVERLAY_PALETTE.pinRisk : FIELD_SURVEY_OVERLAY_PALETTE.pinDefault;
 
     ctx.save();
     // 暗色外环
     ctx.beginPath();
     ctx.arc(cx, cy, radius + Math.max(2, baseUnit * 0.16), 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fillStyle = FIELD_SURVEY_OVERLAY_PALETTE.strokeOuter;
     ctx.fill();
 
     // 白色中环 + 彩色内核
@@ -196,13 +198,13 @@ export function renderAnnotationsToCanvas(
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.fillStyle = fillColor;
     ctx.fill();
-    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeStyle = FIELD_SURVEY_OVERLAY_PALETTE.ringStroke;
     ctx.lineWidth = Math.max(2, baseUnit * 0.12);
     ctx.stroke();
 
     const fontSize = Math.round(radius * 1.05);
     ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = FIELD_SURVEY_OVERLAY_PALETTE.textLight;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(`#${pin.number}`, cx, cy + 0.5);

@@ -6,3 +6,4 @@ export * from './naming';
 export * from './indexMarkdown';
 export * from './zipStoreWriter';
 export * from './annotator';
+export * from './manifestOps';
