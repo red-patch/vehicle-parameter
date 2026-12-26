@@ -427,11 +427,22 @@ export interface BatchChangeImpact {
     suggestedVariant: string | null;
 }
 
+/** 从字段合并方案中提取命中核心硬件关键词的冲突字段名（不含公告批次本身） */
+export const findCoreHardwareConflicts = (plan: FieldMergePlan): string[] =>
+    plan.items
+        .filter(item =>
+            item.category === 'conflict'
+            && !ANNOUNCEMENT_BATCH_PARAM_NAMES.includes(item.fieldName.trim())
+            && isCoreHardwareField(item.fieldName),
+        )
+        .map(item => item.fieldName);
+
 /**
- * 评估跨公告批次导入的变更影响：
- * - 同一车型跨批次（如 399 → 410）且命中关键零部件变更或实质冲突 ≥ 10 项时，
- *   建议默认按「新批次独立款」入库（携带 `<批次>批` 版型标识），避免历史配置被静默覆盖；
- * - 若跨批次但核心件完全一致且冲突 < 10 项，维持合并路径并提示批次演进。
+ * 评估跨公告批次导入的变更影响（与存量治理规则 100% 对齐）：
+ * - 同一车型跨公告批次（双方均有明确批次且不同，如 399 → 410）：
+ *   统一默认按「新批次独立款」保留活体（携带 `<批次>批` 版型标识），
+ *   确保「存量治理」与「重复导入」完全幂等；用户仍可在预览中手动改为合并原活体。
+ * - 同时输出 coreHardwareConflicts 与 totalConflicts 供界面展示差异说明及同批次核心件防误合拦截。
  */
 export const analyzeBatchChangeImpact = (
     liveParams: VehicleParameter[],
@@ -446,12 +457,9 @@ export const analyzeBatchChangeImpact = (
         item => item.category === 'conflict' && !ANNOUNCEMENT_BATCH_PARAM_NAMES.includes(item.fieldName.trim()),
     );
     const totalConflicts = conflictItems.length;
-    const coreHardwareConflicts = conflictItems
-        .filter(item => isCoreHardwareField(item.fieldName))
-        .map(item => item.fieldName);
+    const coreHardwareConflicts = findCoreHardwareConflicts(plan);
 
-    const recommendNewAsset = batchChanged
-        && (coreHardwareConflicts.length > 0 || totalConflicts >= CROSS_BATCH_CONFLICT_THRESHOLD);
+    const recommendNewAsset = batchChanged;
     const suggestedVariant = batchChanged && incomingBatch ? `${incomingBatch}批` : null;
 
     return {

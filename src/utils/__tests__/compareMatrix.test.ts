@@ -179,3 +179,70 @@ describe('buildCompareRows — 按字段名合并', () => {
     expect(rows[0].key).not.toContain('::');
   });
 });
+
+describe('buildCompareRows — 忽略空/无/占位差异', () => {
+  it('开启后：空、无、0、0.0、/、-、—、--、N/A 互相视为一致，但保留各自原始值且不影响 hasAnyValue', () => {
+    const rows = buildCompareRows(
+      [
+        input('carA', [
+          param({ group: '基础信息', name: '紧急报警装置', value: '' }),
+          param({ group: '基础信息', name: '冷机最大功率', value: '0' }),
+          param({ group: '基础信息', name: '选装件', value: '/' }),
+          param({ group: '基础信息', name: '备胎数量', value: '0.0' }),
+          param({ group: '基础信息', name: '电池电量', value: '55.7' }),
+        ]),
+        input('carB', [
+          param({ group: '基础信息', name: '紧急报警装置', value: '无' }),
+          param({ group: '基础信息', name: '冷机最大功率', value: '无' }),
+          param({ group: '基础信息', name: '选装件', value: '—' }),
+          param({ group: '基础信息', name: '备胎数量', value: '-' }),
+          param({ group: '基础信息', name: '电池电量', value: '无' }),
+        ]),
+      ],
+      { ignoreEmptyEquivalents: true }
+    );
+
+    const byName = new Map(rows.map((r) => [r.name, r]));
+    expect(byName.get('紧急报警装置')?.hasDiff).toBe(false);
+    expect(byName.get('紧急报警装置')?.carA).toBe('');
+    expect(byName.get('紧急报警装置')?.carB).toBe('无');
+    expect(byName.get('紧急报警装置')?.hasAnyValue).toBe(true);
+
+    expect(byName.get('冷机最大功率')?.hasDiff).toBe(false);
+    expect(byName.get('选装件')?.hasDiff).toBe(false);
+    expect(byName.get('备胎数量')?.hasDiff).toBe(false);
+    // 有真实有效值 vs 无：仍必须判为差异
+    expect(byName.get('电池电量')?.hasDiff).toBe(true);
+  });
+
+  it('关闭时保持严格原始字符串对比（空 vs 无 判为差异）', () => {
+    const rows = buildCompareRows(
+      [
+        input('carA', [param({ group: '基础信息', name: '紧急报警装置', value: '' })]),
+        input('carB', [param({ group: '基础信息', name: '紧急报警装置', value: '无' })]),
+      ],
+      { ignoreEmptyEquivalents: false }
+    );
+
+    expect(rows[0].hasDiff).toBe(true);
+  });
+
+  it('一方有真实值、另一方缺失该字段时判为差异；一方为无/0、另一方缺失时在开启忽略后判为一致', () => {
+    const rows = buildCompareRows(
+      [
+        input('carA', [
+          param({ group: '准入信息', name: '产品等级标准', value: 'III1' }),
+          param({ group: '准入信息', name: '冷机功率', value: '无' }),
+          param({ group: '准入信息', name: '备胎数', value: '0' }),
+        ]),
+        input('carB', []),
+      ],
+      { ignoreEmptyEquivalents: true }
+    );
+
+    const byName = new Map(rows.map((r) => [r.name, r]));
+    expect(byName.get('产品等级标准')?.hasDiff).toBe(true);
+    expect(byName.get('冷机功率')?.hasDiff).toBe(false);
+    expect(byName.get('备胎数')?.hasDiff).toBe(false);
+  });
+});

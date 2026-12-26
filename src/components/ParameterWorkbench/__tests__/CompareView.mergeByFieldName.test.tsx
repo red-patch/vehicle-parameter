@@ -78,13 +78,21 @@ describe('CompareView 按字段名合并', () => {
     const toggle = await screen.findByText('按字段名合并');
     fireEvent.click(toggle);
 
-    // 合并成一行，分组显示为「多组」
+    // 值一致 → 差异计数归零
+    await waitFor(() => {
+      const diff = [...document.querySelectorAll('.ant-segmented-item-label')].find(el =>
+        el.textContent?.startsWith('差异'),
+      );
+      expect(diff?.textContent).toBe('差异0');
+    });
+
+    // 切回「全部」查看已合并行，分组显示为「多组」
+    const allSeg = [...document.querySelectorAll('.ant-segmented-item-label')].find(el =>
+      el.textContent?.startsWith('全部'),
+    );
+    expect(allSeg).toBeTruthy();
+    fireEvent.click(allSeg!);
     await waitFor(() => expect(screen.getAllByText('迎风面积 (m²)').length).toBe(1));
     expect(screen.getByText('多组')).toBeInTheDocument();
-    // 值一致 → 差异计数归零
-    const diff = [...document.querySelectorAll('.ant-segmented-item-label')].find(el =>
-      el.textContent?.startsWith('差异'),
-    );
-    expect(diff?.textContent).toBe('差异0');
   }, 15000);
 });

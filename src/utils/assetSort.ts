@@ -1,4 +1,5 @@
 import type { AssetFileInfo } from './assetManager';
+import { normalizeAnnouncementBatch } from './assetIdentity';
 
 // ============================================================
 // 资产列表排序与同车型聚拢（设计文档 2026-10-14-asset-pool-sort-group-design）
@@ -6,7 +7,7 @@ import type { AssetFileInfo } from './assetManager';
 // ============================================================
 
 /** 排序维度 */
-export type AssetSortDim = 'name' | 'fillRate' | 'paramCount' | 'updatedAt';
+export type AssetSortDim = 'name' | 'fillRate' | 'paramCount' | 'updatedAt' | 'announcementBatch';
 /** 排序方向 */
 export type AssetSortDir = 'asc' | 'desc';
 
@@ -35,8 +36,16 @@ const timeOf = (v: string | null): number => {
 const fillRateOf = (info: AssetFileInfo): number =>
     info.totalParams > 0 ? info.filledParams / info.totalParams : 0;
 
+const batchNumOf = (info: AssetFileInfo): number | null => {
+    const norm = normalizeAnnouncementBatch(info.announcementBatchRaw)
+        ?? normalizeAnnouncementBatch(info.variant);
+    if (!norm) return null;
+    const num = Number.parseInt(norm, 10);
+    return Number.isFinite(num) ? num : null;
+};
+
 /**
- * 单行的排序键比较（**不含方向**，方向由 applyDir 施加于主判据）。
+ * 单行的排序键比较（**不含方向**，方向由 compareRows 施加于主判据）。
  * 返回 <0 / 0 / >0。方向不作用于末尾的文件名兜底——兜底恒定升序，
  * 保证"同值行"的次序与方向无关、且不随输入顺序抖动。
  */
@@ -52,11 +61,23 @@ const compareByDim = (a: AssetSortRow, b: AssetSortRow, dim: AssetSortDim): numb
                 || (b.info.totalParams - b.info.filledParams) - (a.info.totalParams - a.info.filledParams);
         case 'updatedAt':
             return timeOf(a.info.updatedAt) - timeOf(b.info.updatedAt);
+        case 'announcementBatch':
+            return (batchNumOf(a.info) ?? -1) - (batchNumOf(b.info) ?? -1);
     }
 };
 
-/** 方向只作用于主判据；同值（主判据相等）时按文件名升序兜底，与方向无关。 */
+/** 方向只作用于主判据；公告批次缺失项无论升降序均垫底；同值按文件名升序兜底。 */
 const compareRows = (a: AssetSortRow, b: AssetSortRow, spec: AssetSortSpec): number => {
+    if (spec.dim === 'announcementBatch') {
+        const aBatch = batchNumOf(a.info);
+        const bBatch = batchNumOf(b.info);
+        if (aBatch === null && bBatch !== null) return 1;
+        if (aBatch !== null && bBatch === null) return -1;
+        if (aBatch !== null && bBatch !== null && aBatch !== bBatch) {
+            return spec.dir === 'asc' ? aBatch - bBatch : bBatch - aBatch;
+        }
+        return a.info.fileName.localeCompare(b.info.fileName);
+    }
     const primary = compareByDim(a, b, spec.dim);
     if (primary !== 0) return spec.dir === 'asc' ? primary : -primary;
     return a.info.fileName.localeCompare(b.info.fileName);
@@ -106,6 +127,7 @@ export const sortAssetRowsByMode = (
 /** 排序维度中文标签（列表头下拉用） */
 export const ASSET_SORT_LABELS: Record<AssetSortDim, string> = {
     name: '名称',
+    announcementBatch: '公告批次',
     fillRate: '完成率',
     paramCount: '参数数',
     updatedAt: '时间',
@@ -114,6 +136,7 @@ export const ASSET_SORT_LABELS: Record<AssetSortDim, string> = {
 /** 各维度的默认方向（推荐起点；用户可改） */
 export const ASSET_SORT_DEFAULT_DIR: Record<AssetSortDim, AssetSortDir> = {
     name: 'asc',
+    announcementBatch: 'desc',
     fillRate: 'desc',
     paramCount: 'desc',
     updatedAt: 'desc',

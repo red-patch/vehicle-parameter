@@ -448,6 +448,7 @@ export type MatchKind =
     | 'promote_upgrade'    // ② 初准转正 / 补齐槽位（库空 → 导有，单活体原地升级）
     | 'supplier_attach'    // ④a 供应商无槽位回导，库内唯一活体高置信归属
     | 'multi_slot_attach'  // ④b 供应商无槽位回导，库内存在多个等级/年款活体待选
+    | 'cross_batch_new'    // ⑤ 同硬件跨公告批次 → 默认新批次独立款入库（保留旧批次活体，支持手动改为合并）
     | 'suspect_partial'    // 维度残缺 / 电量近似 / 词表外电池差异 → 疑似归属
     | 'distinct_new';      // ③ 跨等级/跨年款/不同硬件 → 确定新款车
 
@@ -458,7 +459,7 @@ export interface LiveAssetIndexEntry {
 
 export interface IdentityMatchResult {
     kind: MatchKind;
-    /** 命中的活体文件列表（按推荐优先级排序；distinct_new 时为空） */
+    /** 命中的活体文件列表（按推荐优先级排序；distinct_new 时为空；cross_batch_new 时指向同配置旧批次活体） */
     matchedFiles: string[];
     /** 人类可读的判定说明 */
     reason: string;
@@ -466,6 +467,8 @@ export interface IdentityMatchResult {
     promotedSlots?: { admissionLevel?: string; modelYear?: string };
     /** 产品名发生变化时的非阻断提示 */
     productNameChanged?: boolean;
+    /** 跨公告批次独立入库时的建议版型标识（如 '410批'） */
+    suggestedVariant?: string | null;
 }
 
 type SlotCompare = 'same' | 'conflict' | 'live_empty' | 'cand_empty';
@@ -612,11 +615,33 @@ export const matchCandidateAgainstLive = (
     }
 
     if (exactHardwareHits.length > 0) {
-        // 同公告批次活体优先：库内并存多批次版本时，先锁同批次再做双槽位判定
+        // 同公告批次活体优先；若导入带明确公告批次且库内同硬件活体均为其他明确批次，
+        // 按统一治理规则（存量 ≡ 批量导入）默认作为「新批次独立款」保留活体。
         const sameBatchHits = cand.announcementBatch
             ? exactHardwareHits.filter(e => e.identity.announcementBatch === cand.announcementBatch)
             : [];
-        const effectiveHits = sameBatchHits.length > 0 ? sameBatchHits : exactHardwareHits;
+        const unbatchedHits = cand.announcementBatch
+            ? exactHardwareHits.filter(e => !e.identity.announcementBatch)
+            : [];
+        if (cand.announcementBatch && sameBatchHits.length === 0 && unbatchedHits.length === 0) {
+            const liveBatches = Array.from(new Set(
+                exactHardwareHits
+                    .map(e => e.identity.announcementBatch)
+                    .filter((b): b is string => Boolean(b)),
+            ));
+            const batchFrom = liveBatches.length > 0 ? `${liveBatches.join('/')}批` : '历史批次';
+            return {
+                kind: 'cross_batch_new',
+                matchedFiles: exactHardwareHits.map(e => e.info.fileName),
+                reason: `跨公告批次（${batchFrom} → ${cand.announcementBatch}批），默认按新批次独立款入库`,
+                suggestedVariant: `${cand.announcementBatch}批`,
+            };
+        }
+        const effectiveHits = sameBatchHits.length > 0
+            ? sameBatchHits
+            : unbatchedHits.length > 0
+                ? unbatchedHits
+                : exactHardwareHits;
 
         // 对命中同一物理硬件基础键的所有活体，评估双可选槽位（年款 + 准入等级）
         const exactSlotMatches: LiveAssetIndexEntry[] = [];
@@ -768,6 +793,7 @@ export interface ImportClassifyResultV2 {
     reason: string;
     promotedSlots?: { admissionLevel?: string; modelYear?: string };
     productNameChanged?: boolean;
+    suggestedVariant?: string | null;
 }
 
 /**
@@ -858,7 +884,7 @@ export const classifyImportCandidatesV2 = (
             } else {
                 verdict = 'updated';
             }
-        } else if (match.kind === 'distinct_new') {
+        } else if (match.kind === 'distinct_new' || match.kind === 'cross_batch_new') {
             verdict = 'new';
         } else {
             verdict = 'suspect';
@@ -873,6 +899,7 @@ export const classifyImportCandidatesV2 = (
             reason: verdict === 'unchanged' ? '内容指纹与现有活体完全一致，自动跳过' : match.reason,
             promotedSlots: match.promotedSlots,
             productNameChanged: match.productNameChanged,
+            suggestedVariant: match.suggestedVariant,
         };
 
         // 批内互查：仅当同一批次内两条候选的完整两段式身份键（含公告批次）完全一致时判批内重复

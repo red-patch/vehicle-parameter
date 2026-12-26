@@ -84,6 +84,7 @@ describe('MainLayout navigation', () => {
     expect(screen.getByRole('menuitem', { name: /动力制动/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /电池续航/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /转弯半径/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /月台适配/ })).toBeInTheDocument();
     expect(screen.queryByText('参数工作台')).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /多车型管理/ })).not.toBeInTheDocument();
     expect(screen.getByTestId('active-module-title')).toHaveTextContent('车型资产');

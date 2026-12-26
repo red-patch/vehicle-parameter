@@ -204,6 +204,13 @@ const FileManager: React.FC<FileManagerProps> = () => {
             : verdict === 'new'
               ? 'save'
               : 'merge';
+          const baseTargetName = (r.matchedFiles[0] || '').replace(/\.json$/i, '').trim();
+          const needBatchSuffix = Boolean(
+            r.matchKind === 'cross_batch_new'
+            && r.suggestedVariant
+            && !p.name.includes(r.suggestedVariant)
+            && p.name.trim() === baseTargetName,
+          );
           return {
             ...p,
             checked: verdict !== 'unchanged',
@@ -215,6 +222,8 @@ const FileManager: React.FC<FileManagerProps> = () => {
             decision,
             promotedSlots: r.promotedSlots,
             productNameChanged: r.productNameChanged,
+            variant: r.suggestedVariant ?? undefined,
+            customName: needBatchSuffix ? `${p.name} (${r.suggestedVariant})` : p.customName,
           };
         });
       } catch (e) {
@@ -576,7 +585,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
             reason: '字段内容无实质差异（仅空模板列或空白差异），已自动跳过',
           };
         }
-        // 跨公告批次且命中核心零部件变更（或总冲突 >= 10）：默认转为「新批次独立款」防误覆盖
+        // 跨公告批次：统一默认转为「新批次独立款」保留活体（与存量治理 100% 一致，可手动改为合并原活体）
         if (impact.recommendNewAsset) {
           const baseTargetName = (p.matchedFiles[0] || '').replace(/\.json$/i, '').trim();
           const needBatchSuffix = Boolean(
@@ -588,7 +597,9 @@ const FileManager: React.FC<FileManagerProps> = () => {
           const batchRange = `${impact.liveBatch}批 → ${impact.incomingBatch}批`;
           const detailNote = coreSample
             ? `含 ${coreSample} 等 ${impact.totalConflicts} 项冲突`
-            : `共 ${impact.totalConflicts} 项变更冲突`;
+            : impact.totalConflicts > 0
+              ? `共 ${impact.totalConflicts} 项变更差异`
+              : '核心件一致';
           return {
             ...p,
             verdict: 'new',
@@ -598,12 +609,21 @@ const FileManager: React.FC<FileManagerProps> = () => {
             customName: needBatchSuffix ? `${p.name} (${impact.suggestedVariant})` : p.customName,
             batchChangeHint: batchRange,
             mergePlan: plan,
-            reason: `跨公告批次且核心配置变更（${batchRange}，${detailNote}），默认新批次独立入库`,
+            reason: `跨公告批次（${batchRange}，${detailNote}），默认新批次独立入库`,
           };
         }
-        const batchPrefix = impact.batchChanged
-          ? `公告批次 ${impact.liveBatch} → ${impact.incomingBatch}（核心件一致）；`
-          : '';
+        // 同批次（或无批次）但命中核心硬件冲突：禁止默认自动合并，拦截待人工裁定
+        if (!impact.batchChanged && impact.coreHardwareConflicts.length > 0) {
+          const coreSample = impact.coreHardwareConflicts.slice(0, 3).join('、');
+          return {
+            ...p,
+            verdict: 'conflict',
+            decision: 'skip',
+            checked: false,
+            mergePlan: plan,
+            reason: `同批次核心硬件冲突（${coreSample}${impact.coreHardwareConflicts.length > 3 ? '等' : ''}，共 ${impact.totalConflicts} 项），已拦截请人工裁定`,
+          };
+        }
         if (plan.category === 'conflict') {
           const { sourceConflict, manualConflict, fillEmpty, newField } = plan.summary;
           const desc = [
@@ -615,9 +635,8 @@ const FileManager: React.FC<FileManagerProps> = () => {
             ...p,
             verdict: 'conflict',
             decision: 'merge',
-            batchChangeHint: impact.batchChanged ? `${impact.liveBatch}→${impact.incomingBatch}` : undefined,
             mergePlan: plan,
-            reason: `${batchPrefix}${p.reason ? `${p.reason}；` : ''}${desc}`,
+            reason: `${p.reason ? `${p.reason}；` : ''}${desc}`,
           };
         }
         const inc = plan.summary.fillEmpty + plan.summary.newField;
@@ -626,7 +645,7 @@ const FileManager: React.FC<FileManagerProps> = () => {
           verdict: 'safe_increment',
           decision: 'merge',
           mergePlan: plan,
-          reason: `${batchPrefix}${p.reason ? `${p.reason}；` : ''}纯安全增量（+${inc} 项）`,
+          reason: `${p.reason ? `${p.reason}；` : ''}纯安全增量（+${inc} 项）`,
         };
       }));
       if (autoSkipped > 0) {

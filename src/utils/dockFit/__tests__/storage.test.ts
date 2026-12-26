@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import {
+  assertDockSubPath,
+  deleteDockFitScenario,
+  listDockFitScenarios,
+  saveDockFitScenario,
+  type DockFitFsDriver,
+} from '../storage';
+import { createScenarioAPreset } from '../presets';
+
+function createMemoryDriver(): { driver: DockFitFsDriver; files: Map<string, string> } {
+  const files = new Map<string, string>();
+  const dirs = new Set<string>();
+  const driver: DockFitFsDriver = {
+    join: (...parts) => parts.join('/').replace(/\/+/g, '/'),
+    exists: async (p) => dirs.has(p) || files.has(p),
+    mkdir: async (p) => {
+      dirs.add(p);
+    },
+    readDir: async (dir) => {
+      const out: Array<{ name: string; isFile: boolean }> = [];
+      for (const k of files.keys()) {
+        if (k.startsWith(`${dir}/`)) {
+          const rest = k.slice(dir.length + 1);
+          if (!rest.includes('/')) out.push({ name: rest, isFile: true });
+        }
+      }
+      return out;
+    },
+    readTextFile: async (p) => {
+      const val = files.get(p);
+      if (val === undefined) throw new Error(`ENOENT: ${p}`);
+      return val;
+    },
+    writeTextFile: async (p, content) => {
+      files.set(p, content);
+    },
+    rename: async (oldP, newP) => {
+      const val = files.get(oldP);
+      if (val === undefined) throw new Error(`ENOENT: ${oldP}`);
+      files.set(newP, val);
+      files.delete(oldP);
+    },
+    remove: async (p) => {
+      files.delete(p);
+    },
+  };
+  return { driver, files };
+}
+
+describe('dockFit storage driver', () => {
+  it('原子保存、重开读取与删除场景，保留 schemaVersion', async () => {
+    const { driver } = createMemoryDriver();
+    const dir = '/mock-lib/dock-fit';
+    const scenario = { ...createScenarioAPreset(), id: 'site-alpha-01', name: '测试泊位 A1' };
+
+    const saved = await saveDockFitScenario(scenario, { driver, dir });
+    expect(saved.schemaVersion).toBe(1);
+    expect(saved.id).toBe('site-alpha-01');
+
+    const loaded = await listDockFitScenarios({ driver, dir });
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].name).toBe('测试泊位 A1');
+    expect(loaded[0].bay.dockHeightMm).toBe(scenario.bay.dockHeightMm);
+
+    await deleteDockFitScenario('site-alpha-01', { driver, dir });
+    expect(await listDockFitScenarios({ driver, dir })).toHaveLength(0);
+  });
+
+  it('拦截路径穿越访问', () => {
+    expect(() => assertDockSubPath('/root/dock-fit', '/root/dock-fit/../secret.json')).toThrow();
+    expect(() => assertDockSubPath('/root/dock-fit', '/root/dock-fit2/a.json')).toThrow();
+    expect(() => assertDockSubPath('/root/dock-fit', '/root/dock-fit/ok.json')).not.toThrow();
+  });
+});

@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef, useDeferredValue } from 'react';
-import { message, Button, Popover } from 'antd';
-import { ClearOutlined, ClusterOutlined } from '@ant-design/icons';
+import { message, Button, Popover, Tooltip } from 'antd';
+import { ClearOutlined, ClusterOutlined, HistoryOutlined } from '@ant-design/icons';
 import { useShallow } from 'zustand/react/shallow';
 import AssetSidebar from './AssetSidebar';
 import AssetFilterBar from './AssetFilterBar';
@@ -40,6 +40,9 @@ import {
     VISIBLE_ASSET_GROUP_DIMS,
     type AssetGroupDim, type AssetGroupDimContext,
 } from '../../../utils/assetGrouping';
+import {
+    buildMaxBatchByAnnounce, formatAssetBatchLabel, getPrimaryAnnounceNo, isFoldedOldBatchAsset,
+} from '../../../utils/assetBatchFold';
 import AssetGroupTree from './AssetGroupTree';
 import ViewDropdown from './ViewDropdown';
 import { Modal, Input } from 'antd';
@@ -658,6 +661,24 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
         setColumnMode(next);
         try { localStorage.setItem('asset-pool-column-mode', String(next)); } catch (e) { console.warn(e); }
     }, []);
+
+    // ===== 折叠老批次（同主公告号仅展示最新批次；不删文件、保留活体、支持逐组展开） =====
+    const [foldOldBatches, setFoldOldBatches] = useState<boolean>(() => {
+        try { return localStorage.getItem('asset-pool-fold-old-batches') === '1'; } catch { return false; }
+    });
+    const [expandedFoldedGroups, setExpandedFoldedGroups] = useState<Set<string>>(() => new Set());
+    const updateFoldOldBatches = useCallback((next: boolean) => {
+        setFoldOldBatches(next);
+        setExpandedFoldedGroups(new Set());
+        try { localStorage.setItem('asset-pool-fold-old-batches', next ? '1' : '0'); } catch (e) { console.warn(e); }
+    }, []);
+    const toggleFoldedGroup = useCallback((pathKey: string) => {
+        setExpandedFoldedGroups(prev => {
+            const next = new Set(prev);
+            if (next.has(pathKey)) next.delete(pathKey); else next.add(pathKey);
+            return next;
+        });
+    }, []);
     /** 网格列模板：自动=按容器宽铺（最小 320px）；固定=N 等分 */
     const gridTemplateColumns = columnMode === 'auto'
         ? 'repeat(auto-fill, minmax(320px, 1fr))'
@@ -707,8 +728,8 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
     // 当前面板状态快照（用于「已修改」判定与保存）
     const currentViewState = useMemo<AssetViewState>(() => ({
         searchKeyword, facetSelection, selectedTags, statusSelection,
-        governanceView, groupDims, sortSpec, columnMode,
-    }), [searchKeyword, facetSelection, selectedTags, statusSelection, governanceView, groupDims, sortSpec, columnMode]);
+        governanceView, groupDims, sortSpec, columnMode, foldOldBatches,
+    }), [searchKeyword, facetSelection, selectedTags, statusSelection, governanceView, groupDims, sortSpec, columnMode, foldOldBatches]);
 
     const activeView = useMemo(() => views.find(v => v.id === activeViewId) ?? null, [views, activeViewId]);
     const viewModified = useMemo(
@@ -727,9 +748,10 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
         setGroupDims(normalizeVisibleGroupDims(s.groupDims));
         setSortSpec(s.sortSpec);
         setColumnMode(s.columnMode);
+        updateFoldOldBatches(Boolean(s.foldOldBatches));
         setActiveViewId(view.id);
         try { localStorage.setItem('asset-pool-active-view', view.id); } catch (e) { console.warn(e); }
-    }, [normalizeVisibleGroupDims]);
+    }, [normalizeVisibleGroupDims, updateFoldOldBatches]);
 
     /** 保存当前状态为视图（seed 有值 = 另存为；否则新建或用 activeView 名） */
     const saveView = useCallback(async (name: string) => {
@@ -807,6 +829,21 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
         }));
         return buildAssetGroupsMulti(rows, groupDims, groupCtx);
     }, [displayInfos, groupDims, groupCtx, cardDisplayName, snapshot.meta, brandNames]);
+
+    /** 各主公告号下的最新批次号与被折叠老批次总数 */
+    const maxBatchByAnnounce = useMemo(
+        () => buildMaxBatchByAnnounce(displayInfos, fileFacets),
+        [displayInfos, fileFacets],
+    );
+    const foldedOldBatchCount = useMemo(() => {
+        if (!foldOldBatches) return 0;
+        let count = 0;
+        for (const info of displayInfos) {
+            if (isFoldedOldBatchAsset(info, maxBatchByAnnounce, fileFacets, activeFileNames)) count += 1;
+        }
+        return count;
+    }, [foldOldBatches, displayInfos, maxBatchByAnnounce, fileFacets, activeFileNames]);
+    const showAnnounceOnCard = !groupDims.includes('announceNo');
 
     const handleClearFilters = useCallback(() => {
         setSearchKeyword('');
@@ -955,9 +992,9 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
         onGoCompare?.();
     }, [snapshot.infos, activeFileNames, addActiveAsset, selectedProductNames, setCompareProducts, onGoCompare]);
 
-    // ===== 打开存量治理瘦身向导 =====
-    const handleOpenMigrationWizard = useCallback(() => {
-        const plan = buildStockMigrationPlan(
+    // ===== 打开存量治理瘦身向导（按需加载候选同批次归并组参数以拦截核心硬件冲突） =====
+    const handleOpenMigrationWizard = useCallback(async () => {
+        const basePlan = buildStockMigrationPlan(
             snapshot.infos,
             snapshot.meta,
             snapshot.tags,
@@ -965,10 +1002,33 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
             facetValues,
             brandNames,
         );
-        setMigrationPlan(plan);
+        let finalPlan = basePlan;
+        if (assetLibraryPath && basePlan.mergeClusters.length > 0) {
+            const candidateFiles = Array.from(new Set(
+                basePlan.mergeClusters.flatMap(c => [c.winner.fileName, ...c.siblings.map(s => s.fileName)]),
+            ));
+            const loadedPairs = await Promise.all(candidateFiles.map(async fn => {
+                const sheet = await loadAssetFile(assetLibraryPath, fn);
+                return sheet ? [fn, sheet.data] as const : null;
+            }));
+            const paramsByFile: Record<string, VehicleParameter[]> = {};
+            for (const pair of loadedPairs) {
+                if (pair) paramsByFile[pair[0]] = pair[1];
+            }
+            finalPlan = buildStockMigrationPlan(
+                snapshot.infos,
+                snapshot.meta,
+                snapshot.tags,
+                facetVocab,
+                facetValues,
+                brandNames,
+                paramsByFile,
+            );
+        }
+        setMigrationPlan(finalPlan);
         setGovernanceOpen(false);
         setMigrationWizardOpen(true);
-    }, [snapshot, facetVocab, facetValues, brandNames]);
+    }, [assetLibraryPath, snapshot, facetVocab, facetValues, brandNames]);
 
     // ===== 一键批量归档已废弃资产至 _archive/ =====
     const handleBatchArchiveDeprecated = useCallback(() => {
@@ -1460,6 +1520,26 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
                             </div>
                         </Popover>
 
+                        {/* 折叠老批次开关 */}
+                        <Tooltip title="同公告号仅显示最新批次，历史批次可逐组展开" mouseEnterDelay={0.5}>
+                            <button
+                                type="button"
+                                className={`flex items-center gap-1 px-2 py-1 rounded-md border cursor-pointer transition-colors duration-150 ${
+                                    foldOldBatches
+                                        ? 'bg-brand-weak border-brand text-brand font-medium'
+                                        : 'surface-container border-line text-2 hover:border-brand hover:text-brand'
+                                }`}
+                                style={{ transitionTimingFunction: 'var(--ease-ui)' }}
+                                onClick={() => updateFoldOldBatches(!foldOldBatches)}
+                            >
+                                <HistoryOutlined className="text-[11px]" />
+                                <span>折叠老批次</span>
+                                {foldOldBatches && foldedOldBatchCount > 0 && (
+                                    <span className="text-caption tabular-nums">({foldedOldBatchCount})</span>
+                                )}
+                            </button>
+                        </Tooltip>
+
                         {governanceView === 'deprecated' && governanceCounts.deprecated > 0 && (
                             <Button
                                 size="small"
@@ -1492,6 +1572,12 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
                             onBulkEditGroup={handleBulkEditGroup}
                             onCompareGroup={handleCompareGroup}
                             gridTemplateColumns={gridTemplateColumns}
+                            foldOldBatches={foldOldBatches}
+                            maxBatchByAnnounce={maxBatchByAnnounce}
+                            facets={fileFacets}
+                            activeFileNames={activeFileNames}
+                            expandedFoldedGroups={expandedFoldedGroups}
+                            onToggleFoldedGroup={toggleFoldedGroup}
                             renderCard={info => (
                                 <AssetCard
                                     key={info.fileName}
@@ -1507,6 +1593,8 @@ const AssetPoolLayout: React.FC<AssetPoolLayoutProps> = ({ active = true, onGoCo
                                     onBatchCheck={checked => toggleBatchSelected(info.fileName, checked)}
                                     displayName={cardDisplayName(info)}
                                     requiredMissingCount={requiredMissingByFile.get(info.fileName) ?? 0}
+                                    batchLabel={formatAssetBatchLabel(info)}
+                                    announceLabel={showAnnounceOnCard ? getPrimaryAnnounceNo(info, fileFacets) : null}
                                     onFocus={() => setFocusedFile(info.fileName)}
                                     onToggleActive={() => handleToggleActive(info)}
                                     onOpenInspector={() => handleOpenInspector(info, 'detail')}
