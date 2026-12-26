@@ -25,6 +25,7 @@ import {
     AccountBookOutlined,
     ToolOutlined,
     NodeIndexOutlined,
+    BorderBottomOutlined,
 } from '@ant-design/icons';
 import { ENABLE_PROCESS_GUIDE } from '../../constants/featureFlags';
 import { useThemeStore } from '../../store/themeStore';
@@ -92,6 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
             { key: 'dynamics', icon: <LineChartOutlined />, label: '动力制动', description: '分析驱动爬坡、制动距离、可行域与反向选型' },
             { key: 'battery', icon: <ThunderboltOutlined />, label: '电池续航', description: '多工况续航估算、低压功耗与反向电量选型' },
             { key: 'turning', icon: <CompassOutlined />, label: '转弯半径', description: '转向运动学画板、掉头转弯场景与法规校核' },
+            { key: 'dock-fit', icon: <BorderBottomOutlined />, label: '月台适配', description: '液压尾板与月台搭接、动态干涉与通行仿真' },
             { key: 'adas-scenario', icon: <NodeIndexOutlined />, label: '智驾场景', description: '参数化智驾场景图谱、多变体对比与方案导出' },
         ],
     },

@@ -40,6 +40,10 @@ export interface AssetCardProps {
     onBatchCheck?: (checked: boolean) => void;
     /** 布局：card=竖排卡片（默认）；row=横向列表行（1 列模式） */
     layout?: 'card' | 'row';
+    /** 公告批次胶囊（如 '406批'；缺失不显示） */
+    batchLabel?: string | null;
+    /** 主公告号轻量标注（未按公告号分组时展示） */
+    announceLabel?: string | null;
 }
 
 const MAX_VISIBLE_TAGS = 3;
@@ -74,6 +78,8 @@ const AssetCard: React.FC<AssetCardProps> = React.memo(({
     batchChecked,
     onBatchCheck,
     layout = 'card',
+    batchLabel,
+    announceLabel,
 }) => {
     const displayName = displayNameProp ?? getAssetDisplayName(info.fileName, info.productName);
     const isKeyVehicle = tags.includes(KEY_VEHICLE_TAG);
@@ -110,13 +116,18 @@ const AssetCard: React.FC<AssetCardProps> = React.memo(({
         </Tooltip>
     );
 
-    // 共用：信号图标（资产治理 2.0：移除最新版圆点、历史标与命名噪音，新增轻量版本角标）
+    // 共用：信号图标（资产治理 2.0：移除最新版圆点、历史标与命名噪音，展示公告批次与轻量版本角标）
     const signals = (
         <>
             {isKeyVehicle && (
                 <Tooltip title="关键车型">
                     <StarOutlined className="text-[12px] text-warning flex-shrink-0" />
                 </Tooltip>
+            )}
+            {batchLabel && (
+                <span className="px-1.5 py-0 rounded text-[11px] leading-[16px] surface-inset border border-default text-2 tabular-nums flex-shrink-0">
+                    {batchLabel}
+                </span>
             )}
             {revisionCount > 1 && (
                 <Tooltip title={`累计 ${revisionCount} 个版本，点击查看历史与对比`}>
@@ -186,6 +197,14 @@ const AssetCard: React.FC<AssetCardProps> = React.memo(({
                     <span className={`truncate text-title ${isFocused ? 'font-semibold' : 'font-medium'} text-1`} title={displayName}>
                         {displayName}
                     </span>
+                    {announceLabel && (
+                        <span
+                            className="text-caption text-3 tabular-nums flex-shrink-0 hidden @[900px]:inline"
+                            title={`主公告号：${announceLabel}`}
+                        >
+                            {announceLabel}
+                        </span>
+                    )}
                 </div>
 
                 {/* 指标（定宽 240px：三段各定宽 + tabular-nums → 数字与分隔符跨行对齐） */}
@@ -274,8 +293,16 @@ const AssetCard: React.FC<AssetCardProps> = React.memo(({
                 {activateButton}
             </div>
 
-            {/* 第二行：指标带（参数总数/完成率/空值）+ 缺必填 chip（行动信号） */}
+            {/* 第二行：主公告号（未按公告号分组时）+ 指标带（参数总数/完成率/空值）+ 缺必填 chip */}
             <div className="flex items-center gap-2 mt-1.5 text-aux text-3 flex-wrap">
+                {announceLabel && (
+                    <span
+                        className="text-caption text-3 tabular-nums truncate max-w-[148px]"
+                        title={`主公告号：${announceLabel}`}
+                    >
+                        {announceLabel}
+                    </span>
+                )}
                 <Tooltip title="完成率 = 非空值参数 ÷ 参数总数（与待分析列表口径一致）">
                     <span className="tabular-nums cursor-help">
                         <span className="hidden @[300px]:inline mr-1">参数</span>

@@ -76,6 +76,8 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
     })));
     const fieldGroupFilter = requiredBaselineGroupId ?? 'all';
     const [hideEmpty, setHideEmpty] = useState(true);
+    // 忽略空/无/0/占位符差异：默认勾选，避免「— vs 无 / 0 / / / -」制造大量假差异
+    const [ignoreEmptyEquivalents, setIgnoreEmptyEquivalents] = useState(true);
     // 按字段名合并（忽略分组）：解决同字段因导入归属总成不同被拆成两行、显出假差异
     const [mergeByFieldName, setMergeByFieldName] = useState(false);
 
@@ -113,9 +115,9 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                 instanceKey,
                 params: selectionStates.get(instanceKey)?.data || [],
             })),
-            { mergeByFieldName }
+            { mergeByFieldName, ignoreEmptyEquivalents }
         );
-    }, [localSelection, selectionStates, mergeByFieldName]);
+    }, [localSelection, selectionStates, mergeByFieldName, ignoreEmptyEquivalents]);
 
     const pendingSelectionCount = useMemo(() => {
         return Array.from(selectionStates.values()).filter((state) => state.status === 'pending').length;
@@ -670,7 +672,15 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                         >
                             <CountLabel label="隐藏无值字段" count={emptyHideableCount > 0 ? emptyHideableCount : undefined} />
                         </Checkbox>
-                        <Tooltip title="忽略分组，只按参数名配对；同名字段在任一车型内取值冲突时不合并">
+                        <Tooltip title="空、无、0、/、-、— 等视为一致，不计入差异" mouseEnterDelay={0.5}>
+                            <Checkbox
+                                checked={ignoreEmptyEquivalents}
+                                onChange={e => setIgnoreEmptyEquivalents(e.target.checked)}
+                            >
+                                忽略空/无/占位差异
+                            </Checkbox>
+                        </Tooltip>
+                        <Tooltip title="忽略分组，只按参数名配对；同名字段在任一车型内取值冲突时不合并" mouseEnterDelay={0.5}>
                             <Checkbox
                                 checked={mergeByFieldName}
                                 onChange={e => setMergeByFieldName(e.target.checked)}
@@ -702,7 +712,7 @@ const CompareView: React.FC<CompareViewProps> = ({ onGoRepair, onGoPool }) => {
                                 scrollX={tableScrollX}
                                 rowClassName={(record: CompareRow) => (isMixedDiffView && record.hasDiff ? 'compare-diff-row' : '')}
                                 scrollY={tableBodyHeight}
-                                resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${mergeByFieldName}|${deferredSearchText}`}
+                                resetPageKey={`${diffFilter}|${fieldGroupFilter}|${hideEmpty}|${ignoreEmptyEquivalents}|${mergeByFieldName}|${deferredSearchText}`}
                             />
                         )}
                     </div>

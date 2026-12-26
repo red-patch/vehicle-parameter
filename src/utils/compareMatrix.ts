@@ -24,7 +24,31 @@ export interface BuildCompareRowsOptions {
      * 就跨总成合并成一行；任一车冲突则整体退回「分组::参数名」。
      */
     mergeByFieldName?: boolean;
+    /**
+     * 忽略空/无/占位差异。默认 false（调用方按需开启，对比页默认勾选）。
+     * 开启后，空值、无、0（含 0.0）、/、-、—、--、N/A 等互相视为等价，不计入 hasDiff；
+     * 单元格原始显示文本与 hasAnyValue 均保持不变。
+     */
+    ignoreEmptyEquivalents?: boolean;
 }
+
+const EMPTY_EQUIVALENT_TOKENS: ReadonlySet<string> = new Set([
+    '', '无', '/', '-', '—', '--', '——', 'n/a', 'na', 'null', 'none',
+]);
+
+const ZERO_NUMERIC_RE = /^[+-]?0+(?:\.0+)?$/;
+
+/** 判断参数值是否属于「空 / 无 / 零 / 占位符」等价集合 */
+export const isEmptyEquivalentCompareValue = (value: unknown): boolean => {
+    const trimmed = String(value ?? '').trim();
+    if (EMPTY_EQUIVALENT_TOKENS.has(trimmed.toLowerCase())) return true;
+    return ZERO_NUMERIC_RE.test(trimmed);
+};
+
+const normalizeDiffToken = (value: string, ignoreEmptyEquivalents: boolean): string => {
+    if (!ignoreEmptyEquivalents) return value;
+    return isEmptyEquivalentCompareValue(value) ? '' : value.trim();
+};
 
 const GROUPS_LABEL = '多组';
 /** 合并键前缀：与「分组::名」键强制区分，避免碰撞 */
@@ -64,6 +88,7 @@ export const buildCompareRows = (
     options: BuildCompareRowsOptions = {}
 ): CompareRow[] => {
     const mergeByFieldName = options.mergeByFieldName ?? false;
+    const ignoreEmptyEquivalents = options.ignoreEmptyEquivalents ?? false;
 
     // 每台车各自按「分组::名」聚合，保留原有空值语义
     const perCar = inputs.map(input => ({
@@ -144,14 +169,15 @@ export const buildCompareRows = (
     }
 
     return Array.from(rows.values()).map(row => {
-        const values = Array.from(row.values.values());
-        const allSame = values.every(v => v === values[0]);
+        const allCarValues = inputs.map(input => row.values.get(input.instanceKey) ?? '');
+        const comparable = allCarValues.map(v => normalizeDiffToken(v, ignoreEmptyEquivalents));
+        const allSame = comparable.every(v => v === comparable[0]);
         return {
             key: row.key,
             group: row.group,
             name: row.name,
             hasDiff: inputs.length > 1 ? !allSame : false,
-            hasAnyValue: values.some(v => v.trim() !== ''),
+            hasAnyValue: allCarValues.some(v => v.trim() !== ''),
             groups: row.groups.length > 0 ? row.groups : undefined,
             ...Object.fromEntries(row.values),
         };

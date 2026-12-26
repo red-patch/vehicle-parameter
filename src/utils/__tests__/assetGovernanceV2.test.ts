@@ -68,6 +68,7 @@ import {
     applyConflictStrategyToPlan,
     applyFieldMergePlan,
     buildFieldMergePlan,
+    findCoreHardwareConflicts,
     mergeComplementaryFields,
     normalizeComparableParamValue,
 } from '../assetMerge';
@@ -685,7 +686,7 @@ describe('导入冲突与跨公告批次智能决策（4 条防误合规则）',
         expect(impact.suggestedVariant).toBe('410批');
     });
 
-    it('规则 1b：跨公告批次（399 → 410）仅改少数非核心文案且冲突 < 10 → 维持合并更新不拆新车', () => {
+    it('规则 1b：跨公告批次（399 → 410）即使核心件一致且冲突 < 10，也统一默认按新批次独立款保留活体（存量 ≡ 导入幂等）', () => {
         const liveParams = [
             p('公告号', 'SH5047XXYZFEVMZA'),
             p('公告批次', '399'),
@@ -706,7 +707,176 @@ describe('导入冲突与跨公告批次智能决策（4 条防误合规则）',
         expect(impact.batchChanged).toBe(true);
         expect(impact.coreHardwareConflicts).toEqual([]);
         expect(impact.totalConflicts).toBe(2);
-        expect(impact.recommendNewAsset).toBe(false);
+        expect(impact.recommendNewAsset).toBe(true);
+        expect(impact.suggestedVariant).toBe('410批');
+    });
+
+    it('规则 1d：matchCandidateAgainstLive 跨批次返回 cross_batch_new，双批次并存后重复全量导入 100% 幂等跳过', () => {
+        const params399 = [
+            p('公告号', 'SH5047XXYZFEVMZA'),
+            p('公告批次', '399'),
+            p('动力电池包电量（kWh）', '81.12'),
+            p('动力电池包厂商', '宁德时代'),
+        ];
+        const params410 = [
+            p('公告号', 'SH5047XXYZFEVMZA'),
+            p('公告批次', '410'),
+            p('动力电池包电量（kWh）', '81.12'),
+            p('动力电池包厂商', '宁德时代'),
+        ];
+        const existing399Only: AssetFileInfo[] = [
+            mkInfo({
+                fileName: '大拿T2-399.json',
+                productName: '大拿T2 399',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '399',
+                contentHash: computeParamsContentHash(params399),
+            }),
+        ];
+
+        // 仅有 399 活体时导入 410：判定为 cross_batch_new（新批次独立入库），且保留旧批次引用供手动改为合并
+        const firstImport = classifyImportCandidatesV2(
+            [{ fileName: '大拿T2 410', productName: '大拿T2 410', params: params410, groupKey: 'T2' }],
+            existing399Only,
+            {},
+            () => 'T2',
+        );
+        expect(firstImport[0].verdict).toBe('new');
+        expect(firstImport[0].matchKind).toBe('cross_batch_new');
+        expect(firstImport[0].matchedFiles).toEqual(['大拿T2-399.json']);
+        expect(firstImport[0].suggestedVariant).toBe('410批');
+
+        // 399 与 410 均作为活体入库后，再次全量导入同一份含 399 + 410 的表：100% 幂等全部 unchanged
+        const existingBoth: AssetFileInfo[] = [
+            ...existing399Only,
+            mkInfo({
+                fileName: '大拿T2-410.json',
+                productName: '大拿T2 410',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '410',
+                variant: '410批',
+                contentHash: computeParamsContentHash(params410),
+            }),
+        ];
+        const reImport = classifyImportCandidatesV2(
+            [
+                { fileName: '大拿T2 399', productName: '大拿T2 399', params: params399, groupKey: 'T2' },
+                { fileName: '大拿T2 410', productName: '大拿T2 410', params: params410, groupKey: 'T2' },
+            ],
+            existingBoth,
+            {},
+            () => 'T2',
+        );
+        expect(reImport.map(r => r.verdict)).toEqual(['unchanged', 'unchanged']);
+        expect(reImport[0].matchedFiles).toEqual(['大拿T2-399.json']);
+        expect(reImport[1].matchedFiles).toEqual(['大拿T2-410.json']);
+    });
+
+    it('规则 5：存量瘦身与导入规则 100% 同源（【废弃】前缀归档、跨批次不合并、同批次车型代号/核心件冲突拦截）', () => {
+        const infos: AssetFileInfo[] = [
+            // 【废弃】前缀直接归档，不参与归并
+            mkInfo({
+                fileName: '【废弃】T2_old.json',
+                productName: 'T2',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '399',
+            }),
+            // 跨批次（399 vs 410）必须保留双活体，不进 mergeClusters 也不进 suspectClusters
+            mkInfo({
+                fileName: 'T2_399.json',
+                productName: '大拿T2 399',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '399',
+            }),
+            mkInfo({
+                fileName: 'T2_410.json',
+                productName: '大拿T2 410',
+                announceNos: ['SH5047XXYZFEVMZA'],
+                capacityRaw: '81.12',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '410',
+            }),
+            // 同公告同批次但主车型代号不同（H8E vs H9E）→ 拦截进 suspectClusters
+            mkInfo({
+                fileName: 'H8E_400.json',
+                productName: 'H8E 50.23',
+                announceNos: ['HZK5030XXYBEV'],
+                capacityRaw: '50.23',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '400',
+            }),
+            mkInfo({
+                fileName: 'H9E_400.json',
+                productName: 'H9E 50.23',
+                announceNos: ['HZK5030XXYBEV'],
+                capacityRaw: '50.23',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '400',
+            }),
+            // 同公告同批次但核心硬件冲突（电机厂商不同）→ 拦截进 suspectClusters
+            mkInfo({
+                fileName: 'V8E_405_a.json',
+                productName: 'V8E 50.23 A',
+                announceNos: ['DNC5037XXYBEVGR5'],
+                capacityRaw: '50.23',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '405',
+            }),
+            mkInfo({
+                fileName: 'V8E_405_b.json',
+                productName: 'V8E 50.23 B',
+                announceNos: ['DNC5037XXYBEVGR5'],
+                capacityRaw: '50.23',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '405',
+            }),
+            // 同公告同批次且零核心硬件冲突 → 正常进 mergeClusters
+            mkInfo({
+                fileName: 'V6E_406_a.json',
+                productName: 'V6E 41.86 A',
+                announceNos: ['DNC5031XXYBEV'],
+                capacityRaw: '41.86',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '406',
+                updatedAt: '2026-10-01T00:00:00.000Z',
+            }),
+            mkInfo({
+                fileName: 'V6E_406_b.json',
+                productName: 'V6E 41.86 B',
+                announceNos: ['DNC5031XXYBEV'],
+                capacityRaw: '41.86',
+                batteryBrandRaw: '宁德时代',
+                announcementBatchRaw: '406',
+                updatedAt: '2026-10-10T00:00:00.000Z',
+            }),
+        ];
+
+        const paramsByFile: Record<string, VehicleParameter[]> = {
+            'V8E_405_a.json': [p('电机厂商', '苏州汇川'), p('续航里程', '280')],
+            'V8E_405_b.json': [p('电机厂商', '卧龙采埃孚'), p('续航里程', '280')],
+            'V6E_406_a.json': [p('电机厂商', '苏州汇川'), p('备注说明', '初版')],
+            'V6E_406_b.json': [p('电机厂商', '苏州汇川'), p('备注说明', '修订版')],
+        };
+
+        expect(findCoreHardwareConflicts(buildFieldMergePlan(paramsByFile['V8E_405_a.json'], paramsByFile['V8E_405_b.json']))).toEqual(['电机厂商']);
+
+        const plan = buildStockMigrationPlan(infos, {}, {}, undefined, undefined, undefined, paramsByFile);
+        expect(plan.archiveCandidates.map(c => c.info.fileName)).toEqual(['【废弃】T2_old.json']);
+        expect(plan.mergeClusters).toHaveLength(1);
+        expect(plan.mergeClusters[0].winner.fileName).toBe('V6E_406_b.json');
+        expect(plan.mergeClusters[0].siblings.map(s => s.fileName)).toEqual(['V6E_406_a.json']);
+        expect(plan.suspectClusters.some(s => s.reason.includes('H8E') && s.reason.includes('H9E'))).toBe(true);
+        expect(plan.suspectClusters.some(s => s.reason.includes('电机厂商'))).toBe(true);
+        // 跨批次 399 vs 410 不出现在任何归并或疑似簇中
+        expect(plan.suspectClusters.some(s => s.files.some(f => f.fileName === 'T2_399.json'))).toBe(false);
     });
 
     it('规则 1c：库内同时存在 399 批与 410批（variant=410批）活体时，再次导入 410 批精准命中 410 批', () => {

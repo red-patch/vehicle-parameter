@@ -1,6 +1,7 @@
 import { Badge, Button, Dropdown, Popconfirm, Segmented, Tooltip } from 'antd';
 import {
   AppstoreOutlined,
+  BorderBottomOutlined,
   CompassOutlined,
   CopyOutlined,
   DatabaseOutlined,
@@ -37,6 +38,7 @@ interface TopBarProps {
   onSaveAsAsset: () => void;
   onSendToDynamics: () => void;
   onSendToTurning: () => void;
+  onSendToDockFit: () => void;
   onUndo: () => void;
   onRedo: () => void;
   canUndo: boolean;
@@ -66,6 +68,7 @@ const TopBar = ({
   onSaveAsAsset,
   onSendToDynamics,
   onSendToTurning,
+  onSendToDockFit,
   onUndo,
   onRedo,
   canUndo,
@@ -206,6 +209,12 @@ const TopBar = ({
         <Tooltip title="将当前轴距、轮距、前后悬与转角参数发送至转弯半径研究工作台">
           <Button size="small" icon={<CompassOutlined />} onClick={onSendToTurning}>
             转弯半径研究
+          </Button>
+        </Tooltip>
+
+        <Tooltip title="将当前货台离地高度、车宽、后悬与离地间隙发送至月台适配仿真工作台（不回写原设计）">
+          <Button size="small" icon={<BorderBottomOutlined />} onClick={onSendToDockFit}>
+            月台适配
           </Button>
         </Tooltip>
 

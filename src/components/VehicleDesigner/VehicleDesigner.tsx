@@ -16,6 +16,7 @@ import SaveAssetModal from '../AssetLibrary/SaveAssetModal';
 import BottomBar from './BottomBar';
 import { FrontView, SideView, TopView } from './Canvas';
 import { buildAssetParametersFromDesign } from './engine/assetBridge';
+import { buildDockFitTransferFromDesigner } from '../../utils/dockFit/assetBridge';
 import { exportDesignHtmlReport, exportDesignMarkdownReport } from './engine/designReport';
 import { evaluateHealth } from './engine/healthChecks';
 import { mapDesignerToDynamics, resolveDesignerTransferPatch } from '../DynamicsSelection/engine/designerBridge';
@@ -113,6 +114,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
     setLatestDesignerSnapshot,
     setPendingTurningTransfer,
     setLatestTurningSnapshot,
+    setPendingDockFitTransfer,
+    setLatestDockFitSnapshot,
   } = useVehicleStore(
     useShallow(s => ({
       assetLibraryPath: s.assetLibraryPath,
@@ -124,6 +127,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       setLatestDesignerSnapshot: s.setLatestDesignerSnapshot,
       setPendingTurningTransfer: s.setPendingTurningTransfer,
       setLatestTurningSnapshot: s.setLatestTurningSnapshot,
+      setPendingDockFitTransfer: s.setPendingDockFitTransfer,
+      setLatestDockFitSnapshot: s.setLatestDockFitSnapshot,
     })),
   );
 
@@ -210,7 +215,14 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       maxSteerAngleDeg: params.maxSteerAngleDeg,
       isFourWheelSteer: params.isFourWheelSteer,
     });
-  }, [params, effectiveDerived, setLatestDesignerSnapshot, setLatestTurningSnapshot]);
+    setLatestDockFitSnapshot(
+      buildDockFitTransferFromDesigner(
+        params,
+        effectiveDerived,
+        `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
+      ),
+    );
+  }, [params, effectiveDerived, setLatestDesignerSnapshot, setLatestTurningSnapshot, setLatestDockFitSnapshot]);
 
   useEffect(() => {
     if (!pendingDesignerTransfer) return;
@@ -249,6 +261,16 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       isFourWheelSteer: params.isFourWheelSteer,
     });
   }, [params, derived, setPendingTurningTransfer]);
+
+  const handleSendToDockFit = useCallback(() => {
+    setPendingDockFitTransfer(
+      buildDockFitTransferFromDesigner(
+        params,
+        effectiveDerived,
+        `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
+      ),
+    );
+  }, [params, effectiveDerived, setPendingDockFitTransfer]);
 
   const groundY = Math.min(viewDimensions.height * 0.78, viewDimensions.height - 112);
 
@@ -358,6 +380,7 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
         onSaveAsAsset={handleTriggerSaveAsset}
         onSendToDynamics={handleSendToDynamics}
         onSendToTurning={handleSendToTurning}
+        onSendToDockFit={handleSendToDockFit}
         onUndo={undo}
         onRedo={redo}
         canUndo={canUndo}

@@ -1,0 +1,77 @@
+.dock-workspace {
+  container-type: inline-size;
+}
+.dock-tabs {
+  display: none;
+}
+.dock-pane {
+  display: contents;
+}
+.dock-joint {
+  height: clamp(140px, 20vh, 210px);
+}
+.dock-side .dock-joint {
+  height: 41%;
+}
+@container (max-width: 1080px) {
+  .dock-tabs {
+    display: flex;
+    justify-content: center;
+    padding: 4px;
+    border-bottom: 1px solid var(--border-default);
+  }
+  .dock-pane {
+    display: none;
+  }
+  .dock-3d, .dock-top, .dock-side { isolation: isolate; }
+  .dock-pane.open {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-sticky);
+    background: var(--surface-2);
+  }
+  .dock-pane.right {
+    justify-content: flex-end;
+  }
+  .dock-pane.open > div {
+    width: 100%;
+  }
+  .dock-pane.open > div > div.overflow-y-auto {
+    padding-inline: max(10px, (100% - 540px)/2);
+  }
+}
+@container (max-width: 730px) {
+  .dock-clock {
+    display: none;
+  }
+}
+@media (max-height: 680px) {
+  .dock-joint {
+    height: 130px;
+  }
+}
+.dock-callout {
+  position: relative;
+  bottom: 54px;
+  white-space: nowrap;
+  background: var(--surface-elevated);
+  border: 1px solid currentColor;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+.dock-callout::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  height: 40px;
+  border-left: 1px solid currentColor;
+}
+@container (max-width: 630px) {
+  .dock-workspace .dock-play-controls {
+    flex-wrap: wrap;
+  }
+}

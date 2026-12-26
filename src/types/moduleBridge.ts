@@ -83,3 +83,16 @@ export interface ProcessGuideTransferPayload {
   /** 可选检索关键词 */
   keyword?: string;
 }
+
+/** 整车设计 -> 月台适配仿真单向传输载荷（永不回写原设计） */
+export interface DockFitTransferPayload {
+  sourceLabel: string;
+  platformHeightMm?: number;
+  cargoWidthMm?: number;
+  overallWidthMm?: number;
+  cargoLengthMm?: number;
+  cargoHeightMm?: number;
+  rearOverhangMm?: number;
+  rearMinGroundClearanceMm?: number;
+  wheelRadiusMm?: number;
+}

@@ -8,7 +8,7 @@ import type { AssetSortRow } from './assetSort';
 // ============================================================
 
 /** 分组维度 */
-export type AssetGroupDim = 'none' | 'vehicle' | 'manufacturer' | 'vehicleFamily' | 'admissionLevel' | 'batteryBrand' | 'status';
+export type AssetGroupDim = 'none' | 'vehicle' | 'announceNo' | 'manufacturer' | 'vehicleFamily' | 'admissionLevel' | 'batteryBrand' | 'status';
 
 /** 缺值组的哨兵键 */
 export const GROUP_NONE_KEY = '__none__';
@@ -45,6 +45,10 @@ const keyOf = (row: AssetSortRow, dim: AssetGroupDim, ctx: AssetGroupDimContext)
         case 'vehicle': {
             const key = ctx.vehicleGroupKey(fn);
             return { key, label: ctx.vehicleGroupLabel(fn), vehicleGroupKey: key };
+        }
+        case 'announceNo': {
+            const v = ctx.facets.get(fn)?.announceNos[0] ?? row.info.announceNos?.[0] ?? null;
+            return v ? { key: v, label: v } : { key: GROUP_NONE_KEY, label: GROUP_NONE_LABEL };
         }
         case 'manufacturer': {
             const v = ctx.facets.get(fn)?.manufacturer ?? null;
@@ -144,6 +148,7 @@ export const buildAssetGroups = (
 export const ASSET_GROUP_LABELS: Record<AssetGroupDim, string> = {
     none: '不分组',
     vehicle: '车型',
+    announceNo: '公告号',
     manufacturer: '主机厂',
     vehicleFamily: '车型族群',
     admissionLevel: '准入等级',
@@ -154,6 +159,7 @@ export const ASSET_GROUP_LABELS: Record<AssetGroupDim, string> = {
 /** 界面分组下拉展示的客观维度（资产治理 2.0：移除人造「车型组」，仅保留客观受控属性与状态） */
 export const VISIBLE_ASSET_GROUP_DIMS: AssetGroupDim[] = [
     'vehicleFamily',
+    'announceNo',
     'manufacturer',
     'batteryBrand',
     'admissionLevel',

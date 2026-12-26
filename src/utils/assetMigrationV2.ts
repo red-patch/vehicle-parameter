@@ -1,5 +1,6 @@
 import { exists, readTextFile, remove } from '@tauri-apps/plugin-fs';
 import { join } from '@tauri-apps/api/path';
+import type { VehicleParameter } from '../types';
 import {
     batchArchiveAssetFiles,
     invalidateAssetScanCache,
@@ -22,7 +23,13 @@ import {
     type FacetVocab,
 } from './assetFacets';
 import { DEFAULT_BRAND_NAMES, KEY_VEHICLE_TAG, resolveVehicleGroupKey } from './assetGovernance';
-import { buildAssetIdentityFromInfo, areCapacitiesNear, type AssetIdentity } from './assetIdentity';
+import {
+    areCapacitiesNear,
+    buildAssetIdentityFromInfo,
+    detectModelNameConflict,
+    isDeprecatedAssetFileName,
+    type AssetIdentity,
+} from './assetIdentity';
 import {
     createSnapshotId,
     loadHistoryIndex,
@@ -30,7 +37,7 @@ import {
     writeRawHistorySnapshot,
     type HistorySnapshotEntry,
 } from './assetHistory';
-import { mergeComplementaryFields } from './assetMerge';
+import { buildFieldMergePlan, findCoreHardwareConflicts, mergeComplementaryFields } from './assetMerge';
 import { commitSingleAsset } from './assetCommit';
 import { ASSET_SOURCE_TAGS } from './assetSourceTags';
 import { getAssetTagGroupsSync, saveCustomAssetTagGroups } from './assetTagGroups';
@@ -124,6 +131,7 @@ const formatIdentityLabel = (id: AssetIdentity, fallbackName: string): string =>
     const parts: string[] = [];
     if (id.primaryAnnounceKey) parts.push(id.primaryAnnounceKey);
     else parts.push(id.groupKey);
+    if (id.announcementBatch) parts.push(`${id.announcementBatch}批`);
     if (id.modelYear) parts.push(`${id.modelYear}款`);
     if (id.capacityKwh !== null) parts.push(`${id.capacityKwh}kWh`);
     if (id.batteryBrand) parts.push(id.batteryBrand.slice(0, 8));
@@ -131,11 +139,19 @@ const formatIdentityLabel = (id: AssetIdentity, fallbackName: string): string =>
     return parts.length > 0 ? parts.join(' · ') : fallbackName;
 };
 
+/** 存量归并聚簇键：将公告批次纳入键，确保跨公告批次永不自动归并（与批量导入 100% 同源） */
+const migrationClusterKey = (id: AssetIdentity): string =>
+    id.announcementBatch ? `${id.fullKey}|B:${id.announcementBatch}` : id.fullKey;
+
+const areBatchesDistinct = (a: AssetIdentity, b: AssetIdentity): boolean =>
+    Boolean(a.announcementBatch && b.announcementBatch && a.announcementBatch !== b.announcementBatch);
+
 /** 退役的系统来源标签集合 */
 const RETIRED_SOURCE_TAG_SET = new Set<string>(Object.values(ASSET_SOURCE_TAGS));
 
 /**
  * 全库扫描预演（纯函数，零 IO）：生成完整版存量瘦身迁移方案。
+ * 可选传入 paramsByFile 以在 L2 归并前拦截「同公告同批次但核心硬件冲突」的候选组。
  */
 export const buildStockMigrationPlan = (
     infos: AssetFileInfo[],
@@ -144,13 +160,14 @@ export const buildStockMigrationPlan = (
     facetVocab: FacetVocab = DEFAULT_FACET_VOCAB,
     facetValues: FacetValues = { groupLevel: {}, assetLevel: {} },
     brandNames: string[] = DEFAULT_BRAND_NAMES,
+    paramsByFile?: Record<string, VehicleParameter[]>,
 ): StockMigrationPlan => {
     const archiveCandidates: StockMigrationPlan['archiveCandidates'] = [];
     const archiveSet = new Set<string>();
 
-    // 1. 废弃件 & 驳回件 → 批量归档候选
+    // 1. 废弃件（含【废弃】前缀文件名）& 驳回件 → 批量归档候选
     for (const info of infos) {
-        if (metaMap[info.fileName]?.status === 'deprecated') {
+        if (metaMap[info.fileName]?.status === 'deprecated' || isDeprecatedAssetFileName(info.fileName)) {
             archiveCandidates.push({ info, reason: 'deprecated' });
             archiveSet.add(info.fileName);
         } else if (info.approvalStatus === '驳回') {
@@ -159,7 +176,7 @@ export const buildStockMigrationPlan = (
         }
     }
 
-    // 2. 其余文件按新两段式身份键归组
+    // 2. 其余文件按新两段式身份键（含公告批次）归组
     const nonArchived = infos.filter(i => !archiveSet.has(i.fileName));
     const entries = nonArchived.map(info => {
         const groupKey = resolveVehicleGroupKey(info, metaMap[info.fileName], brandNames);
@@ -167,21 +184,23 @@ export const buildStockMigrationPlan = (
         return { info, identity, groupKey };
     });
 
-    // 先按精确 fullKey 聚簇
+    // 先按精确 fullKey + announcementBatch 聚簇（跨批次绝不归并）
     const byFullKey = new Map<string, typeof entries>();
     for (const entry of entries) {
-        const bucket = byFullKey.get(entry.identity.fullKey);
+        const cKey = migrationClusterKey(entry.identity);
+        const bucket = byFullKey.get(cKey);
         if (bucket) bucket.push(entry);
-        else byFullKey.set(entry.identity.fullKey, [entry]);
+        else byFullKey.set(cKey, [entry]);
     }
 
-    // 检查「初准转正」：同 baseKey 下若存在「无等级空槽位簇」且恰有 1 个带等级簇，并入同车归并
-    const byBaseKey = new Map<string, string[]>(); // baseKey -> fullKeys[]
-    for (const [fullKey, members] of byFullKey.entries()) {
-        const base = members[0].identity.baseKey;
+    // 检查「初准转正」：同 baseKey + 同批次下若存在「无等级空槽位簇」且恰有 1 个带等级簇，并入同车归并
+    const byBaseKey = new Map<string, string[]>();
+    for (const [clusterKey, members] of byFullKey.entries()) {
+        const id = members[0].identity;
+        const base = id.announcementBatch ? `${id.baseKey}|B:${id.announcementBatch}` : id.baseKey;
         const list = byBaseKey.get(base);
-        if (list) list.push(fullKey);
-        else byBaseKey.set(base, [fullKey]);
+        if (list) list.push(clusterKey);
+        else byBaseKey.set(base, [clusterKey]);
     }
 
     for (const [, fullKeys] of byBaseKey.entries()) {
@@ -206,15 +225,69 @@ export const buildStockMigrationPlan = (
     }
 
     const mergeClusters: MergeClusterPlan[] = [];
+    const clusterSuspects: SuspectClusterPlan[] = [];
     const mergedFileSet = new Set<string>();
 
     for (const [fullKey, members] of byFullKey.entries()) {
         if (members.length < 2) continue;
         const winnerEntry = pickClusterWinner(members, metaMap);
-        const siblings = members.filter(m => m.info.fileName !== winnerEntry.info.fileName).map(m => m.info);
-        if (siblings.length === 0) continue;
+        const rawSiblings = members.filter(m => m.info.fileName !== winnerEntry.info.fileName);
+        if (rawSiblings.length === 0) continue;
 
         const winnerName = winnerEntry.info.fileName;
+        const winnerParams = paramsByFile?.[winnerName];
+        const safeSiblings: AssetFileInfo[] = [];
+        const nameConflictFiles: AssetFileInfo[] = [];
+        const nameConflictReasons = new Set<string>();
+        const coreConflictFiles: AssetFileInfo[] = [];
+        const coreConflictFields = new Set<string>();
+
+        for (const sibEntry of rawSiblings) {
+            const nameConflict = detectModelNameConflict(
+                sibEntry.identity.productNameNorm,
+                winnerEntry.identity.productNameNorm,
+            );
+            if (nameConflict) {
+                nameConflictFiles.push(sibEntry.info);
+                nameConflictReasons.add(nameConflict);
+                continue;
+            }
+            const sibParams = paramsByFile?.[sibEntry.info.fileName];
+            if (winnerParams && sibParams) {
+                const fieldPlan = buildFieldMergePlan(winnerParams, sibParams);
+                const coreConflicts = findCoreHardwareConflicts(fieldPlan);
+                if (coreConflicts.length > 0) {
+                    coreConflictFiles.push(sibEntry.info);
+                    coreConflicts.forEach(f => coreConflictFields.add(f));
+                    continue;
+                }
+            }
+            safeSiblings.push(sibEntry.info);
+        }
+
+        const label = formatIdentityLabel(winnerEntry.identity, winnerEntry.info.productName);
+        if (nameConflictFiles.length > 0) {
+            clusterSuspects.push({
+                id: `suspect:name:${fullKey}`,
+                label,
+                reason: `同公告号但${Array.from(nameConflictReasons).slice(0, 2).join('、')}，请人工裁定`,
+                files: [winnerEntry.info, ...nameConflictFiles].sort((a, b) => a.fileName.localeCompare(b.fileName)),
+                suggestedWinner: winnerName,
+            });
+        }
+        if (coreConflictFiles.length > 0) {
+            const fieldsSample = Array.from(coreConflictFields).slice(0, 3).join('、');
+            clusterSuspects.push({
+                id: `suspect:core:${fullKey}`,
+                label,
+                reason: `同公告同批次存在核心硬件冲突（${fieldsSample}${coreConflictFields.size > 3 ? '等' : ''}），禁止自动合并`,
+                files: [winnerEntry.info, ...coreConflictFiles].sort((a, b) => a.fileName.localeCompare(b.fileName)),
+                suggestedWinner: winnerName,
+            });
+        }
+
+        if (safeSiblings.length === 0) continue;
+
         const winnerTags = new Set(tagsMap[winnerName] || []);
         const rescuedTagsSet = new Set<string>();
         let rescuedAlias: string | null = null;
@@ -223,7 +296,7 @@ export const buildStockMigrationPlan = (
         const winnerFacet = facetValues.assetLevel[winnerName] || {};
         const rescuedFacetDimSet = new Set<string>();
 
-        for (const sib of siblings) {
+        for (const sib of safeSiblings) {
             (tagsMap[sib.fileName] || []).forEach(t => {
                 if (!winnerTags.has(t) && !RETIRED_SOURCE_TAG_SET.has(t)) rescuedTagsSet.add(t);
             });
@@ -238,7 +311,7 @@ export const buildStockMigrationPlan = (
             }
         }
 
-        const hasSuperseded = siblings.some(s => metaMap[s.fileName]?.status === 'superseded');
+        const hasSuperseded = safeSiblings.some(s => metaMap[s.fileName]?.status === 'superseded');
         const hasPromote = members.some(m => !m.identity.admissionLevel) && Boolean(winnerEntry.identity.admissionLevel);
         const reasonParts: string[] = [];
         if (hasSuperseded) reasonParts.push('含已标历史版本');
@@ -247,20 +320,20 @@ export const buildStockMigrationPlan = (
 
         mergeClusters.push({
             id: fullKey,
-            identityLabel: formatIdentityLabel(winnerEntry.identity, winnerEntry.info.productName),
+            identityLabel: label,
             winner: winnerEntry.info,
-            siblings,
+            siblings: safeSiblings,
             rescuedTags: Array.from(rescuedTagsSet),
             rescuedAlias,
             rescuedGroupName,
             rescuedFacetDims: Array.from(rescuedFacetDimSet),
             reason: reasonParts.join('、'),
         });
-        siblings.forEach(s => mergedFileSet.add(s.fileName));
+        safeSiblings.forEach(s => mergedFileSet.add(s.fileName));
     }
     mergeClusters.sort((a, b) => b.siblings.length - a.siblings.length || a.identityLabel.localeCompare(b.identityLabel));
 
-    // 3. 真实疑似重复簇：对归并后的剩余活体代表，检查「同公告号但缺电量/缺电池/电量近似」
+    // 3. 真实疑似重复簇：对归并后的剩余活体代表，检查「同公告号同批次但缺电量/缺电池/电量近似」
     const survivingReps = entries.filter(e => !mergedFileSet.has(e.info.fileName));
     const byAnnounce = new Map<string, typeof survivingReps>();
     for (const rep of survivingReps) {
@@ -271,17 +344,18 @@ export const buildStockMigrationPlan = (
         else byAnnounce.set(k, [rep]);
     }
 
-    const suspectClusters: SuspectClusterPlan[] = [];
+    const suspectClusters: SuspectClusterPlan[] = [...clusterSuspects];
     for (const [announceNo, reps] of byAnnounce.entries()) {
         if (reps.length < 2) continue;
-        // 仅检出彼此间存在「缺核心维」或「电量近似」的配对，排除合法多电量/多电池/跨等级/跨年款
+        // 仅检出彼此间存在「缺核心维」或「电量近似」的配对，排除合法多电量/多电池/跨等级/跨年款/跨批次
         const suspectFiles = new Map<string, typeof reps[number]>();
         const reasons = new Set<string>();
         for (let i = 0; i < reps.length; i++) {
             for (let j = i + 1; j < reps.length; j++) {
                 const a = reps[i].identity;
                 const b = reps[j].identity;
-                // 若双方都有明确且不同的等级/年款/电池品牌/明显不同电量 → 合法不同车，绝不判疑似
+                // 若双方都有明确且不同的批次/等级/年款/电池品牌/明显不同电量 → 合法不同车，绝不判疑似
+                if (areBatchesDistinct(a, b)) continue;
                 if (a.admissionLevel && b.admissionLevel && a.admissionLevel !== b.admissionLevel) continue;
                 if (a.modelYear && b.modelYear && a.modelYear !== b.modelYear) continue;
                 if (a.batteryBrand && b.batteryBrand && !a.batteryBrandUnmapped && !b.batteryBrandUnmapped && a.batteryBrand !== b.batteryBrand) continue;

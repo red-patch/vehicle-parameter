@@ -31,6 +31,8 @@ export interface AssetViewState {
     groupDims: AssetGroupDim[];
     sortSpec: AssetSortSpec;
     columnMode: ColumnMode;
+    /** 同公告号下是否默认折叠历史老批次（默认 false，兼容旧视图文件） */
+    foldOldBatches?: boolean;
 }
 
 export interface AssetView {
@@ -50,6 +52,7 @@ export const EMPTY_VIEW_STATE: AssetViewState = {
     groupDims: [DEFAULT_ASSET_GROUP],
     sortSpec: DEFAULT_ASSET_SORT,
     columnMode: 'auto',
+    foldOldBatches: false,
 };
 
 /** 内置默认视图（3 个，开箱即用） */
@@ -104,6 +107,7 @@ const normalizeView = (raw: unknown): AssetView | null => {
             ...v.state,
             facetSelection: { ...EMPTY_FACET_SELECTION, ...(v.state.facetSelection ?? {}) },
             sortSpec: { ...DEFAULT_ASSET_SORT, ...(v.state.sortSpec ?? {}) },
+            foldOldBatches: Boolean(v.state.foldOldBatches),
         },
     };
 };

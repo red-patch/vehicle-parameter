@@ -30,6 +30,7 @@ const VehicleDesigner = React.lazy(() => import('./components/VehicleDesigner/Ve
 const DynamicsSelection = React.lazy(() => import('./components/DynamicsSelection/DynamicsSelection'));
 const BatteryRangeLab = React.lazy(() => import('./components/BatteryRangeLab/BatteryRangeLab'));
 const TurningRadiusLab = React.lazy(() => import('./components/TurningRadiusLab/TurningRadiusLab'));
+const DockFitLab = React.lazy(() => import('./components/DockFitLab/DockFitLab'));
 const AdasScenarioLab = React.lazy(() => import('./components/AdasScenarioLab/AdasScenarioLab'));
 const BomCostLab = React.lazy(() => import('./components/BomCostLab/BomCostLab'));
 const StructureProcessLab = React.lazy(() => import('./components/StructureProcessLab/StructureProcessLab'));
@@ -59,6 +60,7 @@ const MemoVehicleDesigner = React.memo(({ active }: { active: boolean }) => <Veh
 const MemoDynamicsSelection = React.memo(({ active }: { active: boolean }) => <DynamicsSelection active={active} />);
 const MemoBatteryRangeLab = React.memo(({ active }: { active: boolean }) => <BatteryRangeLab active={active} />);
 const MemoTurningRadiusLab = React.memo(({ active }: { active: boolean }) => <TurningRadiusLab active={active} />);
+const MemoDockFitLab = React.memo(({ active }: { active: boolean }) => <DockFitLab active={active} />);
 const MemoAdasScenarioLab = React.memo(({ active }: { active: boolean }) => <AdasScenarioLab active={active} />);
 const MemoBomCostLab = React.memo(({ active }: { active: boolean }) => <BomCostLab active={active} />);
 const MemoStructureProcessLab = React.memo(({ active, onJumpToBom }: { active: boolean; onJumpToBom: () => void }) => (
@@ -81,6 +83,7 @@ const App: React.FC = () => {
     pendingDynamicsTransfer,
     pendingDesignerTransfer,
     pendingTurningTransfer,
+    pendingDockFitTransfer,
     pendingBatteryTransfer,
     pendingProcessGuideTransfer,
   } = useVehicleStore(useShallow(state => ({
@@ -92,6 +95,7 @@ const App: React.FC = () => {
     pendingDynamicsTransfer: state.pendingDynamicsTransfer,
     pendingDesignerTransfer: state.pendingDesignerTransfer,
     pendingTurningTransfer: state.pendingTurningTransfer,
+    pendingDockFitTransfer: state.pendingDockFitTransfer,
     pendingBatteryTransfer: state.pendingBatteryTransfer,
     pendingProcessGuideTransfer: state.pendingProcessGuideTransfer,
   })));
@@ -160,6 +164,12 @@ const App: React.FC = () => {
       handleTabChange('turning');
     }
   }, [pendingTurningTransfer, handleTabChange]);
+
+  React.useEffect(() => {
+    if (pendingDockFitTransfer) {
+      handleTabChange('dock-fit');
+    }
+  }, [pendingDockFitTransfer, handleTabChange]);
 
   React.useEffect(() => {
     if (pendingBatteryTransfer) {
@@ -295,6 +305,16 @@ const App: React.FC = () => {
               <ModuleActiveContext.Provider value={activeTab === 'turning'}>
                 <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'turning' ? undefined : 'none' }}>
                   <MemoTurningRadiusLab active={activeTab === 'turning'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('dock-fit') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'dock-fit'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'dock-fit' ? undefined : 'none' }}>
+                  <MemoDockFitLab active={activeTab === 'dock-fit'} />
                 </div>
               </ModuleActiveContext.Provider>
             </React.Suspense>
