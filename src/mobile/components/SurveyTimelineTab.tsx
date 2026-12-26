@@ -92,27 +92,72 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
   const [targetPinId, setTargetPinId] = useState<string>('');
   const [expandedCalibRecId, setExpandedCalibRecId] = useState<string | null>(null);
 
-  // 时间轴内联播放（单实例 audio 互斥播放，自动释放 objectURL）
+  // 时间轴内联播放（预缓存 ObjectURL 保持 iOS Safari 同步手势激活 + 单实例 audio 互斥播放）
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
+  const audioUrlsRef = useRef<Map<string, string>>(new Map());
+  const pendingSeekRef = useRef<{ listener: () => void } | null>(null);
   const request = useRef(0);
 
   const [playingKey, setPlayingKey] = useState<string | null>(null);
 
+  const audioTargets = useMemo(() => {
+    const list: Array<{ key: string; hintPath: string }> = [];
+    for (const r of project.recordings) {
+      list.push({ key: r.id, hintPath: r.originalRelPath });
+    }
+    for (const m of orderedMedia) {
+      if (m.kind === 'audio') {
+        list.push({ key: m.id, hintPath: m.originalRelPath });
+      }
+    }
+    return list;
+  }, [project.recordings, orderedMedia]);
+
+  // 预读取当前项目所有音频 ObjectURL，避免点击播放时跨越 await 丢失 iOS 用户手势
   useEffect(() => {
-    const cancel = () => {
-      request.current += 1;
-    };
+    let alive = true;
+    const validKeys = new Set(audioTargets.map((t) => t.key));
+    const urlMap = audioUrlsRef.current;
+
+    for (const [k, url] of urlMap.entries()) {
+      if (!validKeys.has(k)) {
+        URL.revokeObjectURL(url);
+        urlMap.delete(k);
+      }
+    }
+
+    for (const target of audioTargets) {
+      if (urlMap.has(target.key)) continue;
+      void readMediaBlob(project.id, target.key, {
+        hintPath: target.hintPath,
+        kindHint: 'audio',
+      }).then((blob) => {
+        if (!alive || !blob || urlMap.has(target.key)) return;
+        urlMap.set(target.key, URL.createObjectURL(blob));
+      });
+    }
+
     return () => {
-      cancel();
+      alive = false;
+    };
+  }, [project.id, audioTargets]);
+
+  useEffect(() => {
+    const urlMap = audioUrlsRef.current;
+    return () => {
+      request.current += 1;
       if (audioRef.current) {
+        if (pendingSeekRef.current) {
+          audioRef.current.removeEventListener('loadedmetadata', pendingSeekRef.current.listener);
+          pendingSeekRef.current = null;
+        }
         audioRef.current.pause();
         audioRef.current = null;
       }
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-        audioUrlRef.current = null;
+      for (const url of urlMap.values()) {
+        URL.revokeObjectURL(url);
       }
+      urlMap.clear();
     };
   }, [project.id]);
 
@@ -150,26 +195,64 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
 
   const togglePlayAudio = async (entryKey: string, blobKey: string, offset?: number) => {
     const token = ++request.current;
-    if (playingKey === entryKey && audioRef.current && offset === undefined) {
-      audioRef.current.pause();
+    // 在同步点击手势内立刻创建/复用持久 audio 元素，防止 iOS Safari 拒绝跨 await 的播放
+    let el = audioRef.current;
+    if (!el) {
+      el = new Audio();
+      el.setAttribute('playsinline', '');
+      audioRef.current = el;
+    }
+
+    if (playingKey === entryKey && offset === undefined) {
+      el.pause();
       setPlayingKey(null);
       return;
     }
+
+    const seekSafely = (targetEl: HTMLAudioElement, targetSec: number) => {
+      if (pendingSeekRef.current) {
+        targetEl.removeEventListener('loadedmetadata', pendingSeekRef.current.listener);
+        pendingSeekRef.current = null;
+      }
+      if (targetEl.readyState >= 1) {
+        targetEl.currentTime = Math.max(0, targetSec);
+        return;
+      }
+      const onLoaded = () => {
+        targetEl.removeEventListener('loadedmetadata', onLoaded);
+        pendingSeekRef.current = null;
+        if (request.current === token) {
+          targetEl.currentTime = Math.max(0, targetSec);
+        }
+      };
+      pendingSeekRef.current = { listener: onLoaded };
+      targetEl.addEventListener('loadedmetadata', onLoaded);
+    };
+
     try {
-      if (audioRef.current?.dataset.key !== entryKey) {
-        audioRef.current?.pause();
-        setPlayingKey(null);
-        const blob = await readMediaBlob(project.id, blobKey);
+      let url = audioUrlsRef.current.get(blobKey);
+      if (!url) {
+        // 先在同步手势内触发一次 load() 解锁音频管线
+        el.load();
+        const hintPath = audioTargets.find((t) => t.key === blobKey)?.hintPath;
+        const blob = await readMediaBlob(project.id, blobKey, { hintPath, kindHint: 'audio' });
         if (request.current !== token) return;
         if (!blob) {
           onNotify?.('本机没有这段录音');
           return;
         }
-        if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-        audioUrlRef.current = URL.createObjectURL(blob);
-        const el = new Audio(audioUrlRef.current);
+        url = URL.createObjectURL(blob);
+        audioUrlsRef.current.set(blobKey, url);
+      }
+
+      if (el.dataset.key !== entryKey || el.src !== url) {
+        el.pause();
+        if (pendingSeekRef.current) {
+          el.removeEventListener('loadedmetadata', pendingSeekRef.current.listener);
+          pendingSeekRef.current = null;
+        }
         el.dataset.key = entryKey;
-        audioRef.current = el;
+        el.src = url;
         el.onended = () => {
           if (audioRef.current === el) setPlayingKey(null);
         };
@@ -177,14 +260,23 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
           if (audioRef.current === el) setPlayingKey(null);
         };
       }
-      const el = audioRef.current;
-      if (offset !== undefined) el.currentTime = offset;
+
+      if (offset !== undefined) {
+        seekSafely(el, offset);
+      }
       setPlayingKey(entryKey);
       await el.play();
-    } catch {
+    } catch (err) {
       if (request.current === token) {
         setPlayingKey(null);
-        onNotify?.('无法播放，请检查录音文件后重试');
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError') {
+          onNotify?.('浏览器拦截了自动播放，请再点一次');
+        } else if (name === 'NotSupportedError') {
+          onNotify?.('音频格式不支持（若为旧版录制请重新直录测试）');
+        } else {
+          onNotify?.('无法播放，请检查录音文件后重试');
+        }
       }
     }
   };

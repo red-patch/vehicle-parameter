@@ -140,7 +140,14 @@ export default function SurveyTimelineMatrix({
                           ':' +
                           formatOffsetMMSS(rec.durationSec % 3600)
                         : formatOffsetMMSS(rec.durationSec)}{' '}
-                      · {rec.needsCalibration ? '待校准' : '关联 ' + row.linkedPhotoCount + ' 项'}
+                      ·{' '}
+                      {rec.timeSource === 'app_capture'
+                        ? rec.marks?.length
+                          ? `直录 · ${rec.marks.length} 标记`
+                          : '直录'
+                        : rec.needsCalibration
+                          ? '待校准'
+                          : '关联 ' + row.linkedPhotoCount + ' 项'}
                     </small>
                   </div>
                   {bins && (
@@ -178,26 +185,28 @@ export default function SurveyTimelineMatrix({
                       {listen === rec.id ? '收起' : '对照听'}
                     </button>
                   )}
-                  <details>
-                    <summary aria-label="校准录音">校准</summary>
-                    <select
-                      aria-label="将录音起点对齐到照片"
-                      value=""
-                      onChange={(e) => {
-                        const photo = project.media[e.target.value];
-                        if (photo) calibrate(rec.id, photo.capturedAtMs);
-                      }}
-                    >
-                      <option value="">
-                        {photos.length ? '选择录音开始时的照片' : '暂无带时间的照片'}
-                      </option>
-                      {photos.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {formatTimeParts(p.capturedAtMs).full} · {buildMediaDisplayTitle(p)}
+                  {rec.timeSource !== 'app_capture' && (
+                    <details>
+                      <summary aria-label="校准录音">校准</summary>
+                      <select
+                        aria-label="将录音起点对齐到照片"
+                        value=""
+                        onChange={(e) => {
+                          const photo = project.media[e.target.value];
+                          if (photo) calibrate(rec.id, photo.capturedAtMs);
+                        }}
+                      >
+                        <option value="">
+                          {photos.length ? '选择录音开始时的照片' : '暂无带时间的照片'}
                         </option>
-                      ))}
-                    </select>
-                  </details>
+                        {photos.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {formatTimeParts(p.capturedAtMs).full} · {buildMediaDisplayTitle(p)}
+                          </option>
+                        ))}
+                      </select>
+                    </details>
+                  )}
                 </div>
               </div>
             </section>

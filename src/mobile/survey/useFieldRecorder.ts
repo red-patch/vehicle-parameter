@@ -97,8 +97,10 @@ export function useFieldRecorder({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioSourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const startingRef = useRef<boolean>(false);
 
   const sessionIdRef = useRef<string | null>(null);
   const startedAtMsRef = useRef<number>(0);
@@ -173,6 +175,7 @@ export function useFieldRecorder({
     if (audioCtxRef.current) {
       void audioCtxRef.current.close().catch(() => undefined);
       audioCtxRef.current = null;
+      audioSourceNodeRef.current = null;
       analyserRef.current = null;
     }
     if (wakeLockRef.current) {
@@ -195,9 +198,7 @@ export function useFieldRecorder({
       setStatus('saving');
     }
     try {
-      if (typeof rec.requestData === 'function') {
-        rec.requestData();
-      }
+      // 不再在 stop() 前调用 requestData()，避免 iOS Safari 生成残缺 MP4 分片
       rec.stop();
     } catch {
       releaseResources();
@@ -255,6 +256,7 @@ export function useFieldRecorder({
       } catch {
         // 忽略清理异常
       }
+      startingRef.current = false;
       releaseResources();
     };
   }, [releaseResources]);
@@ -265,17 +267,23 @@ export function useFieldRecorder({
         onNotifyRef.current('请先进入一个调研项目');
         return;
       }
+      if (typeof window !== 'undefined' && !window.isSecureContext) {
+        onNotifyRef.current('当前为 HTTP 非加密连接，手机浏览器已禁用麦克风，请换 HTTPS 地址访问');
+        return;
+      }
       if (!supported) {
         onNotifyRef.current('当前浏览器不支持网页直录，请用系统语音备忘录后导入');
         return;
       }
-      if (status !== 'idle') return;
+      if (startingRef.current || status !== 'idle') return;
+      startingRef.current = true;
 
       setInterruptedNotice(null);
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         if (unmountedRef.current) {
           stream.getTracks().forEach((t) => t.stop());
+          startingRef.current = false;
           return;
         }
 
@@ -324,11 +332,15 @@ export function useFieldRecorder({
           const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (AudioCtx) {
             const ctx = new AudioCtx();
+            if (ctx.state === 'suspended') {
+              void ctx.resume().catch(() => undefined);
+            }
             const src = ctx.createMediaStreamSource(stream);
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 64;
             src.connect(analyser);
             audioCtxRef.current = ctx;
+            audioSourceNodeRef.current = src;
             analyserRef.current = analyser;
             const buf = new Uint8Array(analyser.frequencyBinCount);
 
@@ -425,7 +437,14 @@ export function useFieldRecorder({
           }
         };
 
-        recorder.start(1000);
+        // iOS Safari audio/mp4 使用 timeslice 会产生残缺 fMP4 分片导致无法播放，MP4 走无分片整段封装
+        const isMp4Container = !chosen.mimeType || chosen.mimeType.includes('mp4');
+        if (isMp4Container) {
+          recorder.start();
+        } else {
+          recorder.start(1000);
+        }
+        startingRef.current = false;
         setElapsedSec(0);
         setMarks([]);
         setStatus('recording');
@@ -435,6 +454,7 @@ export function useFieldRecorder({
           setElapsedSec(Math.floor(computeElapsedMs() / 1000));
         }, 250);
       } catch (err) {
+        startingRef.current = false;
         releaseResources();
         setStatus('idle');
         onNotifyRef.current(
