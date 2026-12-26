@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   assignMediaBatchToSubject,
   attachRecordingAnchors,
+  buildDimensionsSummaryCsv,
+  buildDimensionsSummaryMarkdown,
   buildExportPathPlan,
+  buildFieldSurveyAgentPrompt,
   buildZipStoreBuffer,
   bytesToSliceable,
   calibrateRecordingToPhoto,
@@ -401,6 +404,69 @@ describe('manifestOps & lightPack', () => {
     );
     expect(md).toContain('轻包已跳过大视频（原片：IMG_9999.MOV，请单独 AirDrop）');
     expect(md).not.toContain('`01_冷库/');
+  });
+});
+
+describe('agentPrompt & dimension summary exports', () => {
+  it('生成外部 Agent 投喂指令及 Markdown / CSV（含 UTF-8 BOM）尺寸汇总表', () => {
+    const prompt = buildFieldSurveyAgentPrompt({
+      absDirPath: '/Users/demo/field-surveys/2026-12-25_测试',
+      title: '测试调研',
+      surveyDate: '2026-12-25',
+      hasPendingScale: true,
+      uncalibratedRecCount: 1,
+    });
+    expect(prompt).toContain('/Users/demo/field-surveys/2026-12-25_测试');
+    expect(prompt).toContain('skills/field-survey/SKILL.md');
+    expect(prompt).toContain('1 条未校准起点');
+    expect(prompt).toContain('pending_scale_read');
+
+    const t0 = Date.parse('2026-12-25T14:00:00+08:00');
+    const manifest: SurveyManifestV1 = {
+      schemaVersion: FIELD_SURVEY_SCHEMA_VERSION,
+      id: 'srv_exp',
+      title: '冷库测试',
+      surveyDate: '2026-12-25',
+      createdAtMs: t0,
+      updatedAtMs: t0,
+      subjects: [{ id: 's1', order: 1, name: '泊位1', anchorViews: [], looseMediaIds: ['m1'] }],
+      inboxMediaIds: [],
+      recordings: [],
+      media: {
+        m1: {
+          id: 'm1',
+          kind: 'photo',
+          contentFingerprint: 'fp1',
+          originalRelPath: '1.jpg',
+          exportedRelPath: '01_泊位1/001_140000_特写.jpg',
+          capturedAtMs: t0,
+          capturedTimeSource: 'exif',
+          role: 'closeup',
+          tags: [],
+          dimensions: [
+            {
+              id: 'd1',
+              p1: { xNorm: 0, yNorm: 0 },
+              p2: { xNorm: 1, yNorm: 0 },
+              label: '门框,净宽',
+              value: 2450,
+              unit: 'mm',
+              confidence: 'measured',
+              createdAtMs: t0,
+            },
+          ],
+          orderIndex: 0,
+        },
+      },
+    };
+
+    const md = buildDimensionsSummaryMarkdown(manifest);
+    expect(md).toContain('| 泊位1 | - | 门框,净宽 | 2450 | mm | 实测 | - | `01_泊位1/001_140000_特写.jpg` |');
+
+    const csv = buildDimensionsSummaryCsv(manifest);
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('"门框,净宽"');
+    expect(csv).toContain('2450');
   });
 });
 

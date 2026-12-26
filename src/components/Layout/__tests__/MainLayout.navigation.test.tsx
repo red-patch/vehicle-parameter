@@ -79,6 +79,7 @@ describe('MainLayout navigation', () => {
     expect(screen.getByRole('menuitem', { name: /数据体检/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /公告中心/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /法规标准/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /现场调研/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /字段与规则/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /整车设计/ })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /动力制动/ })).toBeInTheDocument();

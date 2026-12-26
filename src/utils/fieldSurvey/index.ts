@@ -7,3 +7,4 @@ export * from './indexMarkdown';
 export * from './zipStoreWriter';
 export * from './annotator';
 export * from './manifestOps';
+export * from './agentPrompt';
