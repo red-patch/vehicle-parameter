@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 /**
@@ -335,13 +336,14 @@ function mobileSwPrecache(): Plugin {
                 }
             }
             const precacheList = [...emittedAssets].sort();
-            const hashInput = precacheList.join('|');
-            let hash = 2166136261;
-            for (let i = 0; i < hashInput.length; i++) {
-                hash ^= hashInput.charCodeAt(i);
-                hash = Math.imul(hash, 16777619) >>> 0;
+            // public 图标、清单和入口没有文件名指纹，同名替换也必须更新离线缓存。
+            const hash = createHash('sha256').update(precacheList.join('|'));
+            for (const file of precacheList) {
+                if (file !== './' && !file.startsWith('./assets/')) {
+                    hash.update(fs.readFileSync(path.join(resolvedOutDir, file)));
+                }
             }
-            const cacheName = `vpw-mobile-shell-${hash.toString(16)}`;
+            const cacheName = `vpw-mobile-shell-${hash.digest('hex').slice(0, 16)}`;
             const raw = fs.readFileSync(swPath, 'utf-8');
             const updated = raw
                 .replace("'__VPW_SW_CACHE__'", JSON.stringify(cacheName))

@@ -1,46 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <radialGradient id="enamel" cx=".32" cy="-.1" r="1.14">
-      <stop stop-color="#638BFF"/><stop offset=".43" stop-color="#2B42D6"/>
-      <stop offset=".8" stop-color="#102778"/><stop offset="1" stop-color="#081641"/>
+    <radialGradient id="carbon" cx=".13" cy="-.15" r="1.32">
+      <stop stop-color="#303135"/>
+      <stop offset=".58" stop-color="#131416"/>
+      <stop offset="1" stop-color="#08090B"/>
     </radialGradient>
-    <radialGradient id="reflection" cx=".74" cy="1.18" r=".58">
-      <stop stop-color="#276AFF"/><stop offset="1" stop-color="#1736A3" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="silver" x2=".25" y2="1">
-      <stop stop-color="white"/><stop offset=".46" stop-color="#EFFAFF"/>
-      <stop offset="1" stop-color="#96B6E3"/>
-    </linearGradient>
-    <linearGradient id="bevel" x2="1" y2=".42">
-      <stop stop-color="#BDD9FF"/><stop offset=".58" stop-color="#779BD3"/><stop offset="1" stop-color="#385894"/>
-    </linearGradient>
-    <linearGradient id="light" x2=".1" y2="1">
-      <stop stop-color="#D7FFFF"/><stop offset=".52" stop-color="#85F3FF"/><stop offset="1" stop-color="#24B8FF"/>
-    </linearGradient>
-    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.6">
-      <feGaussianBlur stdDeviation="23"/>
-    </filter>
-    <path id="wing" d="M151 269 Q143 256 159 259 L319 292 Q346 298 361 322 L512 562 663 322 Q678 298 705 292 L865 259 Q881 256 873 269 L551 756 Q512 815 473 756Z"/>
   </defs>
-  <clipPath id="edge"><path d="M307 0H717C829 0 884 12 942 70Q954 82 954 82C1012 140 1024 195 1024 307V717C1024 829 1012 884 954 942L942 954C884 1012 829 1024 717 1024H307C195 1024 140 1012 82 954L70 942C12 884 0 829 0 717V307C0 195 12 140 70 82L82 70C140 12 195 0 307 0Z"/></clipPath>
+  <clipPath id="edge"><path d="M307 0H717C829 0 884 12 942 70L954 82C1012 140 1024 195 1024 307V717C1024 829 1012 884 954 942L942 954C884 1012 829 1024 717 1024H307C195 1024 140 1012 82 954L70 942C12 884 0 829 0 717V307C0 195 12 140 70 82L82 70C140 12 195 0 307 0Z"/></clipPath>
   <g transform="translate(0 0)" clip-path="url(#edge)">
   <g id="base">
-    <rect width="1024" height="1024" fill="url(#enamel)"/>
-    <rect width="1024" height="1024" fill="url(#reflection)"/>
+    <rect width="1024" height="1024" fill="url(#carbon)"/>
   </g>
   <g id="badge">
-    <use href="#wing" transform="translate(0 24)" fill="#020D3D" opacity=".72" filter="url(#shadow)"/>
-    <use href="#wing" fill="url(#silver)"/>
-    <clipPath id="cut"><use href="#wing"/></clipPath>
-    <g clip-path="url(#cut)">
-      <path d="M142 256 512 662V799H140Z" fill="url(#bevel)"/>
-      <path d="M882 256 512 662V799H884Z" fill="url(#silver)"/>
-      <path d="M882 256 512 662V562L680 260Z" fill="#FFFFFF" opacity=".52"/>
-      <path d="M149 263 512 662 875 263" stroke="#FFFFFF" stroke-opacity=".65" stroke-width="6" fill="none"/>
-    </g>
-    <path d="M390 309 Q382 297 397 300 L498 375 Q512 385 526 375 L627 300 Q642 297 634 309 L524 470 Q512 488 500 470Z" fill="url(#light)"/>
-    <path d="M390 304 512 412 634 304 524 470 Q512 488 500 470Z" fill="#00A5EE" opacity=".34"/>
+    <path fill="#FAF9F6" d="M100 635C236 560 465 382 603 382C695 382 795 459 924 514C768 484 691 436 599 444C469 455 281 578 100 635Z"/>
+    <path fill="#FAF9F6" d="M335 613L515 536Q539 526 569 526L823 528L786 557Q776 565 756 567Z"/>
   </g>
-  <path d="M307 0H717C829 0 884 12 942 70Q954 82 954 82C1012 140 1024 195 1024 307V717C1024 829 1012 884 954 942L942 954C884 1012 829 1024 717 1024H307C195 1024 140 1012 82 954L70 942C12 884 0 829 0 717V307C0 195 12 140 70 82L82 70C140 12 195 0 307 0Z" fill="none" stroke="#fff" stroke-opacity=".23" stroke-width="10"/>
+  <path d="M307 0H717C829 0 884 12 942 70L954 82C1012 140 1024 195 1024 307V717C1024 829 1012 884 954 942L942 954C884 1012 829 1024 717 1024H307C195 1024 140 1012 82 954L70 942C12 884 0 829 0 717V307C0 195 12 140 70 82L82 70C140 12 195 0 307 0Z" fill="none" stroke="#fff" stroke-opacity=".23" stroke-width="10"/>
   </g>
 </svg>

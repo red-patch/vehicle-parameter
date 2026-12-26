@@ -53,8 +53,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // 开发环境没有构建指纹，同名图标交给浏览器重新验证。
+  const isIcon = /\/(icon\.svg|apple-touch-icon\.png|icon-192\.png|icon-512\.png|maskable-512\.png)$/.test(url.pathname);
+  if (isIcon && CACHE_NAME.startsWith('__')) return;
+
   // 静态资源（JS/CSS/图标）：缓存优先并后台补齐
-  if (url.pathname.includes('/assets/') || url.pathname.endsWith('.svg') || /\/(apple-touch-icon|icon-192|icon-512|maskable-512)\.png$/.test(url.pathname) || url.pathname.endsWith('.webmanifest')) {
+  if (isIcon || url.pathname.includes('/assets/') || url.pathname.endsWith('.svg') || url.pathname.endsWith('.webmanifest')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;
