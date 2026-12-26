@@ -544,3 +544,19 @@ export const LIGHT_DOCK_PALETTE = Object.freeze({
   floorTile: '#ECEFF5',
   concreteGrain: '#B6BFCE',
 });
+
+/**
+ * 现场调研（Field Survey）离屏 Canvas 带标图与 SVG 覆盖层高对比工程配色。
+ * 与明暗 UI 主题解耦：确保暗冷车厢与高亮反光金属表面均清晰可读。
+ */
+export const FIELD_SURVEY_OVERLAY_PALETTE = Object.freeze({
+  strokeOuter: 'rgba(15, 23, 42, 0.92)',
+  pillBg: 'rgba(15, 23, 42, 0.88)',
+  dimMeasured: '#00E676',
+  dimPending: '#FF9F0A',
+  dimDraft: '#38BDF8',
+  pinDefault: '#00BC70',
+  pinRisk: '#EF4444',
+  textLight: '#FFFFFF',
+  ringStroke: '#FFFFFF',
+});

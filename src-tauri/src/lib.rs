@@ -2,6 +2,7 @@ mod announcements;
 mod assets;
 mod background;
 mod excel;
+mod field_surveys;
 mod mobile;
 mod mobile_relay;
 mod pdf_sniff;
@@ -144,6 +145,10 @@ pub fn run() {
       assets::scan_asset_library,
       assets::save_assets_batch,
       assets::commit_assets_batch,
+      field_surveys::scan_field_surveys,
+      field_surveys::import_field_survey_zip,
+      field_surveys::scan_survey_inbox,
+      field_surveys::delete_field_survey,
       announcements::scan_announcements,
       announcements::move_to_trash,
       announcements::copy_files_to_clipboard,

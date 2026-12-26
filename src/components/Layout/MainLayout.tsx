@@ -7,6 +7,7 @@ import {
     SafetyCertificateOutlined,
     GlobalOutlined,
     BookOutlined,
+    CameraOutlined,
     SunOutlined,
     MoonOutlined,
     SettingOutlined,
@@ -81,6 +82,7 @@ const NAV_GROUPS: NavGroup[] = [
         items: [
             { key: 'announcement', icon: <GlobalOutlined />, label: '公告中心', description: '查询与归档工信部公告，并与车型参数比对' },
             { key: 'regulation', icon: <BookOutlined />, label: '法规标准', description: '管理国标、行标与政策，支持官网核验与摘录' },
+            { key: 'field-survey', icon: <CameraOutlined />, label: '现场调研', description: '归档手机采集的现场照片、视频与录音，大屏微调标注并投喂外部 Agent 出报告' },
         ],
     },
     {

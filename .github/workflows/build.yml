@@ -1,13 +1,7 @@
 name: Build
 
 on:
-  workflow_dispatch: # 手动触发（仅产出 CI 构件 artifact，不创建异常 Release）
-  push:
-    branches:
-      - main
-    tags:
-      - "v*" # 任何 v 开头的正式版本号标签触发双端 Release
-  pull_request:
+  workflow_dispatch: # 仅保留手动触发（已切换为纯本地编译自用，GitHub 仅托管代码，不再自动跑 CI/Release）
 
 jobs:
   # lint + typecheck + test + build + Rust cargo test：非 tag 的 push / PR 必跑

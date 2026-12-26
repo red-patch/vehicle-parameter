@@ -24,6 +24,7 @@ const EMPTY_CONFIG = { image: Empty.PRESENTED_IMAGE_SIMPLE };
 const ParameterWorkbench = React.lazy(() => import('./components/ParameterWorkbench/ParameterWorkbench'));
 const AnnouncementQuery = React.lazy(() => import('./components/AnnouncementQuery/AnnouncementQuery'));
 const RegulationLibrary = React.lazy(() => import('./components/RegulationLibrary/RegulationLibrary'));
+const FieldSurveyHub = React.lazy(() => import('./components/FieldSurvey/FieldSurveyHub'));
 const ConfigManagerView = React.lazy(() => import('./components/SmartFiller/ConfigManagerView'));
 const VehicleDesigner = React.lazy(() => import('./components/VehicleDesigner/VehicleDesigner'));
 const DynamicsSelection = React.lazy(() => import('./components/DynamicsSelection/DynamicsSelection'));
@@ -52,6 +53,7 @@ const MemoAnnouncement: React.FC<{ onOpenWorkbench?: () => void }> = React.memo(
   <AnnouncementQuery onOpenWorkbench={onOpenWorkbench} />
 ));
 const MemoRegulationLibrary = React.memo(() => <RegulationLibrary />);
+const MemoFieldSurveyHub = React.memo(() => <FieldSurveyHub />);
 const MemoConfigManager = React.memo(() => <ConfigManagerView />);
 /** active 只在进出本页时变化：设计器的快捷键据此只在可见时绑定（见 useDesignerHotkeys） */
 const MemoVehicleDesigner = React.memo(({ active }: { active: boolean }) => <VehicleDesigner active={active} />);
@@ -247,6 +249,16 @@ const App: React.FC = () => {
               <ModuleActiveContext.Provider value={activeTab === 'regulation'}>
                 <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'regulation' ? undefined : 'none' }}>
                   <MemoRegulationLibrary />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('field-survey') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'field-survey'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'field-survey' ? undefined : 'none' }}>
+                  <MemoFieldSurveyHub />
                 </div>
               </ModuleActiveContext.Provider>
             </React.Suspense>
