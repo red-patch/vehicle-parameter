@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildUnifiedTimeline,
   type MediaAssetMeta,
+  type RecordingMark,
   type SurveyManifestV1,
   type SurveyPin,
   type TimelineBreakSuggestion,
@@ -38,6 +39,8 @@ export interface SurveyTimelineTabProps {
   onBatchAssign: (mediaIds: string[], subjectId: string | undefined, pinId?: string) => void;
   onBatchExclude: (mediaIds: string[], excluded: boolean) => void;
   onCalibrateRecording: (recId: string, photoCapturedAtMs: number) => void;
+  onUpdateRecording?: (recId: string, patch: { title?: string; marks?: RecordingMark[] }) => void;
+  onDeleteRecording?: (recId: string) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -62,6 +65,8 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
   onBatchAssign,
   onBatchExclude,
   onCalibrateRecording,
+  onUpdateRecording,
+  onDeleteRecording,
   onNotify,
 }) => {
   const pane = useRef<HTMLDivElement>(null);
@@ -555,6 +560,8 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
           play={togglePlayAudio}
           photos={timestampedPhotos}
           calibrate={onCalibrateRecording}
+          onRenameRecording={onUpdateRecording ? (id, title) => onUpdateRecording(id, { title }) : undefined}
+          onDeleteRecording={onDeleteRecording}
         />
       ) : (
         <div className="m-tl" role="list" aria-label="现场调研时间轴">

@@ -3033,10 +3033,14 @@ button:active:not(:disabled) {
   border: 1px solid var(--m-border-strong);
   background: var(--m-surface);
   box-shadow: var(--m-card-shadow);
-  padding: 10px 12px;
+  padding: 9px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+}
+
+.smx-full .m-rec-bar {
+  max-width: 790px;
 }
 
 .m-rec-bar-live {

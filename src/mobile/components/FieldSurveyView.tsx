@@ -18,6 +18,7 @@ import {
   type SurveySubject,
 } from '../../utils/fieldSurvey';
 import {
+  deleteMediaBlob,
   generateThumbnailDataUrl,
   purgeProjectMediaCache,
   readMediaBlob,
@@ -341,6 +342,17 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     [activeProject, commitProject],
   );
 
+  const handleDeleteRecording = useCallback((recId: string) => {
+    if (!activeProject) return;
+    const target = activeProject.recordings.find((r) => r.id === recId);
+    if (!window.confirm(`确定删除录音「${target?.title || target?.originalRelPath || recId}」吗？`)) return;
+    const nextRecs = activeProject.recordings.filter((r) => r.id !== recId);
+    commitProject({ ...activeProject, recordings: nextRecs, media: attachRecordingAnchors(activeProject.media, nextRecs) });
+    void deleteMediaBlob(activeProject.id, recId);
+    if (selectedKey === `rec:${recId}`) setSelectedKey(null);
+    onNotify('已删除录音');
+  }, [activeProject, commitProject, onNotify, selectedKey]);
+
   const handleCalibrateRecording = (recId: string, photoCapturedAtMs: number) => {
     if (!activeProject) return;
     const nextRecs = activeProject.recordings.map((r) =>
@@ -601,6 +613,8 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
               onBatchAssign={handleAssignBatch}
               onBatchExclude={handleBatchExclude}
               onCalibrateRecording={handleCalibrateRecording}
+              onUpdateRecording={handleUpdateRecording}
+              onDeleteRecording={handleDeleteRecording}
               onNotify={onNotify}
             />
 
@@ -618,6 +632,7 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
                   });
                 }}
                 onUpdateRecording={handleUpdateRecording}
+                onDeleteRecording={handleDeleteRecording}
                 onAssignSubject={(mid, sid, pid) =>
                   commitProject(assignMediaBatchToSubject(activeProject, [mid], sid, pid))
                 }
