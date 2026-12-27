@@ -4,7 +4,6 @@ import {
   attachRecordingAnchors,
   buildUnifiedTimeline,
   calibrateRecordingToPhoto,
-  formatOffsetMMSS,
   promoteMediaToAnchorView,
   reorderTimelineMedia,
   splitSubjectAtTimelineIndex,
@@ -18,11 +17,12 @@ import {
   type SurveySubject,
 } from '../../utils/fieldSurvey';
 import {
-  generateThumbnailDataUrl,
+  deleteMediaBlob,
+  getOrCreateThumbnailObjectUrl,
   purgeProjectMediaCache,
-  readMediaBlob,
   saveMediaBlob,
 } from '../survey/mediaVault';
+import { importSurveyZipPackage } from '../survey/packageImporter';
 import {
   createEmptySurveyProject,
   createId,
@@ -33,7 +33,7 @@ import {
   removeSurveyManifest,
   upsertSurveyManifest,
 } from '../survey/surveyStore';
-import { useFieldRecorder, type FinalizedDirectRecording } from '../survey/useFieldRecorder';
+import { useFieldRecorder, type FieldRecorderStatus, type FinalizedDirectRecording } from '../survey/useFieldRecorder';
 import { useSurveyExport } from '../survey/useSurveyExport';
 import { useSurveyImport } from '../survey/useSurveyImport';
 import { useSurveyMediaCapture } from '../survey/useSurveyMediaCapture';
@@ -46,15 +46,23 @@ import SurveyQuickInspector from './SurveyQuickInspector';
 import SurveyTimelineTab from './SurveyTimelineTab';
 import SurveySubjectsTab from './SurveySubjectsTab';
 import SurveyExportTab from './SurveyExportTab';
-import { IconChevronLeft, IconMic } from './Icons';
+import { IconChevronLeft } from './Icons';
 
 interface FieldSurveyViewProps {
+  onRecorderStatus?: (status: FieldRecorderStatus) => void;
+  switcherTrigger?: React.ReactNode;
+  onSendSubjectToDockFit?: (project: SurveyManifestV1, subject: SurveySubject) => void;
   onNotify: (msg: string) => void;
 }
 
 type DetailTab = 'timeline' | 'subjects' | 'export';
 
-const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
+const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
+  onRecorderStatus,
+  switcherTrigger,
+  onSendSubjectToDockFit,
+  onNotify,
+}) => {
   const [projects, setProjects] = useState<SurveyManifestV1[]>(() => loadSurveyManifests());
   const [cacheClearedIds, setCacheClearedIds] = useState<Set<string>>(() => loadCacheClearedProjectIds());
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -65,9 +73,11 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     map: {},
   });
   const thumbs = thumbState.projectId === activeId ? thumbState.map : {};
+  const [importingPackageStatus, setImportingPackageStatus] = useState<string | null>(null);
   const [editingMediaId, setEditingMediaId] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const isWideLayout = useWideLayout();
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [matrix, setMatrix] = useState(true);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -76,6 +86,20 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   // 记录已处理/失败的缩略图 ID，彻底避免 useEffect 自取消循环与坏图无限重试
   const processedThumbIdsRef = useRef<Set<string>>(new Set());
+  // 跟踪当前项目已创建的缩略图 ObjectURL，切项目或卸载时统一释放
+  const thumbUrlsRef = useRef<{ projectId: string | null; urls: string[] }>({
+    projectId: null,
+    urls: [],
+  });
+
+  useEffect(() => {
+    const holder = thumbUrlsRef.current;
+    return () => {
+      for (const u of holder.urls) URL.revokeObjectURL(u);
+      holder.urls = [];
+      holder.projectId = null;
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -122,40 +146,87 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     [clearStagedPkg, onNotify],
   );
 
-  // 增量生成 360px 缩略图（按 projectId:mediaId 去重，避免同步 setState effect 与坏图重试）
+  // 增量读取/生成并持久化缓存 360px 缩略图 ObjectURL（并发 3 路 + 批量合并刷新，减少重渲染与内存占用）
   useEffect(() => {
-    if (!activeProject) return;
+    if (!activeProject) {
+      if (thumbUrlsRef.current.urls.length > 0) {
+        for (const u of thumbUrlsRef.current.urls) URL.revokeObjectURL(u);
+        thumbUrlsRef.current = { projectId: null, urls: [] };
+      }
+      return;
+    }
     let cancelled = false;
     const projectId = activeProject.id;
-    if (thumbState.projectId !== projectId) processedThumbIdsRef.current.clear();
-    const pendingIds = Object.values(activeProject.media)
+    if (thumbUrlsRef.current.projectId !== projectId) {
+      for (const u of thumbUrlsRef.current.urls) URL.revokeObjectURL(u);
+      thumbUrlsRef.current = { projectId, urls: [] };
+      processedThumbIdsRef.current.clear();
+    }
+    const pendingItems = Object.values(activeProject.media)
       .filter((m) => m.kind !== 'audio' && !processedThumbIdsRef.current.has(`${projectId}:${m.id}`))
-      .map((m) => m.id);
-    if (pendingIds.length === 0) return;
+      .map((m) => ({ id: m.id, isVideo: m.kind === 'video' }));
+    if (pendingItems.length === 0) return;
 
-    void (async () => {
-      for (const id of pendingIds) {
-        if (cancelled) return;
+    let cursor = 0;
+    let pendingBatch: Record<string, string> = {};
+    let pendingBatchCount = 0;
+    let flushTimer: number | null = null;
 
-        const blob = await readMediaBlob(projectId, id);
-        if (!blob || cancelled) continue;
-        const dataUrl = await generateThumbnailDataUrl(blob, 360, activeProject.media[id].kind === 'video');
-        if (cancelled) return;
-        processedThumbIdsRef.current.add(`${projectId}:${id}`);
-        if (dataUrl) {
-          setThumbState((prev) => {
-            const base = prev.projectId === projectId ? prev.map : {};
-            if (base[id]) return prev;
-            return { projectId, map: { ...base, [id]: dataUrl } };
-          });
-        }
+    const flushBatch = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
       }
+      if (pendingBatchCount === 0 || cancelled) return;
+      const chunk = pendingBatch;
+      pendingBatch = {};
+      pendingBatchCount = 0;
+      setThumbState((prev) => {
+        const base = prev.projectId === projectId ? prev.map : {};
+        return { projectId, map: { ...base, ...chunk } };
+      });
+    };
+
+    const scheduleFlush = () => {
+      if (pendingBatchCount >= 4) {
+        flushBatch();
+      } else if (flushTimer === null) {
+        flushTimer = window.setTimeout(flushBatch, 100);
+      }
+    };
+
+    const concurrency = Math.min(3, pendingItems.length);
+    void (async () => {
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (!cancelled && cursor < pendingItems.length) {
+            const item = pendingItems[cursor++];
+            const objectUrl = await getOrCreateThumbnailObjectUrl(projectId, item.id, item.isVideo);
+            if (cancelled) {
+              if (objectUrl) URL.revokeObjectURL(objectUrl);
+              return;
+            }
+            processedThumbIdsRef.current.add(`${projectId}:${item.id}`);
+            if (objectUrl) {
+              thumbUrlsRef.current.urls.push(objectUrl);
+              pendingBatch[item.id] = objectUrl;
+              pendingBatchCount++;
+              scheduleFlush();
+            }
+          }
+        }),
+      );
+      flushBatch();
     })();
 
     return () => {
       cancelled = true;
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
     };
-  }, [activeProject, thumbState.projectId]);
+  }, [activeProject]);
 
   const handleCacheRestored = useCallback((projectId: string) => {
     setCacheClearedIds(markProjectCacheCleared(projectId, false));
@@ -176,6 +247,33 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     setDetailTab('timeline');
     onNotify(res.ok ? '已新建离线调研项目' : (res.error ?? '保存异常'));
   };
+
+  const handleImportPackage = useCallback(
+    async (file: File) => {
+      setImportingPackageStatus('正在校验并读取调研包…');
+      try {
+        const res = await importSurveyZipPackage(file, projects, (stage, pct) => {
+          setImportingPackageStatus(`${stage}（${pct}%）`);
+        });
+        const refreshed = loadSurveyManifests();
+        setProjects(refreshed.some((p) => p.id === res.manifest.id) ? refreshed : [res.manifest, ...projects]);
+        setCacheClearedIds(markProjectCacheCleared(res.manifest.id, false));
+        setActiveId(res.manifest.id);
+        setDetailTab('timeline');
+        clearStagedPkg();
+        const conflictNote = res.renamedFromConflict ? '（已自动另存防覆盖）' : '';
+        const missNote = res.missingMediaCount > 0 ? `，缺失 ${res.missingMediaCount} 项（可能为轻包）` : '';
+        onNotify(
+          `已恢复「${res.manifest.title}」${conflictNote}：${res.restoredMediaCount} 素材 / ${res.restoredRecordingCount} 录音${missNote}`,
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : '导入调研包失败');
+      } finally {
+        setImportingPackageStatus(null);
+      }
+    },
+    [projects, clearStagedPkg, onNotify],
+  );
 
   const handlePurgeCache = async (projectId: string) => {
     await purgeProjectMediaCache(projectId);
@@ -200,7 +298,7 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     onNotify(`已切出 ${res.createdSubjectIds.length} 个新分组`);
   };
 
-  const handleAddSubject = (name: string, conditionTag: string) => {
+  const handleAddSubject = (name: string, conditionTag: string, checklistTemplateId?: string) => {
     if (!activeProject) return;
     const nextOrder = activeProject.subjects.length + 1;
     const newSub: SurveySubject = {
@@ -208,6 +306,7 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
       order: nextOrder,
       name,
       conditionTag: conditionTag || undefined,
+      checklistTemplateId,
       anchorViews: [],
       looseMediaIds: [],
     };
@@ -215,7 +314,10 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     onNotify(`已创建对象「${name}」`);
   };
 
-  const handleUpdateSubject = (subjectId: string, patch: { name?: string; conditionTag?: string }) => {
+  const handleUpdateSubject = (
+    subjectId: string,
+    patch: { name?: string; conditionTag?: string; checklistTemplateId?: string },
+  ) => {
     if (!activeProject) return;
     const nextSubjects = activeProject.subjects.map((s) =>
       s.id === subjectId ? { ...s, ...patch } : s,
@@ -316,10 +418,10 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
       setSelectedKey(`rec:${recId}`);
       onNotify(
         payload.interruptedReason === 'background_auto_saved'
-          ? `切后台已自动封口保存「${newRec.title}」`
+          ? `已自动保存「${newRec.title}」`
           : payload.interruptedReason === 'crash_recovered'
             ? `已恢复录音草稿「${newRec.title}」`
-            : `已保存直录「${newRec.title}」`,
+            : `已保存录音「${newRec.title}」`,
       );
       return recId;
     },
@@ -332,14 +434,34 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     onNotify,
   });
 
-  const handleUpdateRecording = useCallback(
-    (recId: string, patch: { title?: string; marks?: RecordingMark[] }) => {
-      if (!activeProject) return;
-      const nextRecs = activeProject.recordings.map((r) => (r.id === recId ? { ...r, ...patch } : r));
-      commitProject({ ...activeProject, recordings: nextRecs });
-    },
-    [activeProject, commitProject],
-  );
+  useEffect(() => {
+    onRecorderStatus?.(recorder.status);
+  }, [onRecorderStatus, recorder.status]);
+
+  // 系统相机可能先于录音落盘返回。等录音提交后再用最新项目导入，避免相互覆盖。
+  const pendingPhoto = useRef<File[] | null>(null);
+  useEffect(() => {
+    if (recorder.status !== 'idle' || !pendingPhoto.current) return;
+    const files = pendingPhoto.current;
+    pendingPhoto.current = null;
+    void importMediaFiles(files, true);
+  }, [recorder.status, importMediaFiles]);
+
+  const handleUpdateRecording = useCallback((recId: string, patch: { title?: string; marks?: RecordingMark[] }) => {
+    if (!activeProject) return;
+    commitProject({ ...activeProject, recordings: activeProject.recordings.map((r) => (r.id === recId ? { ...r, ...patch } : r)) });
+  }, [activeProject, commitProject]);
+
+  const handleDeleteRecording = useCallback((recId: string) => {
+    if (!activeProject) return;
+    const target = activeProject.recordings.find((r) => r.id === recId);
+    if (!window.confirm(`确定删除录音「${target?.title || target?.originalRelPath || recId}」吗？`)) return;
+    const nextRecs = activeProject.recordings.filter((r) => r.id !== recId);
+    commitProject({ ...activeProject, recordings: nextRecs, media: attachRecordingAnchors(activeProject.media, nextRecs) });
+    void deleteMediaBlob(activeProject.id, recId);
+    if (selectedKey === `rec:${recId}`) setSelectedKey(null);
+    onNotify('已删除录音');
+  }, [activeProject, commitProject, onNotify, selectedKey]);
 
   const handleCalibrateRecording = (recId: string, photoCapturedAtMs: number) => {
     if (!activeProject) return;
@@ -351,13 +473,40 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
     onNotify('录音起点已对齐并重算全部锚点');
   };
 
+  // 缓存派生视图计算，防止直录音频每帧波形刷新时重排全量媒体与重建时间轴
+  const orderedMedia = useMemo(() => {
+    if (!activeProject) return [];
+    return Object.values(activeProject.media).sort(
+      (a, b) => a.orderIndex - b.orderIndex || a.capturedAtMs - b.capturedAtMs,
+    );
+  }, [activeProject]);
+  const breaks = useMemo(() => suggestTimelineBreaks(orderedMedia), [orderedMedia]);
+  const unifiedEntries = useMemo(() => {
+    if (!activeProject) return [];
+    return buildUnifiedTimeline(orderedMedia, activeProject.recordings, 'all', 'all').entries;
+  }, [orderedMedia, activeProject]);
+  const timestampedPhotos = useMemo(
+    () =>
+      orderedMedia.filter(
+        (m) => !m.excluded && m.kind === 'photo' && m.capturedTimeSource !== 'file_mtime',
+      ),
+    [orderedMedia],
+  );
+  const activeMediaCount = useMemo(
+    () => orderedMedia.filter((m) => !m.excluded).length,
+    [orderedMedia],
+  );
+
   // ==================== 项目列表视图 ====================
   if (!activeProject) {
     return (
       <SurveyProjectList
         projects={projects}
         cacheClearedIds={cacheClearedIds}
+        switcherTrigger={switcherTrigger}
+        importingPackageStatus={importingPackageStatus}
         onCreateProject={handleCreateProject}
+        onImportPackage={(file) => void handleImportPackage(file)}
         onSelectProject={(id) => {
           setActiveId(id);
           setDetailTab('timeline');
@@ -370,28 +519,16 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
   }
 
   // ==================== 项目详情视图 ====================
-  const orderedMedia = Object.values(activeProject.media).sort(
-    (a, b) => a.orderIndex - b.orderIndex || a.capturedAtMs - b.capturedAtMs,
-  );
-  const breaks = suggestTimelineBreaks(orderedMedia);
-  const unifiedEntries = buildUnifiedTimeline(
-    orderedMedia,
-    activeProject.recordings,
-    'all',
-    'all',
-  ).entries;
   const selectedEntry =
     unifiedEntries.find((e) => e.key === selectedKey) ?? unifiedEntries[0] ?? null;
   const effectiveSelectedKey = selectedEntry?.key ?? null;
 
+  const canCollapse = unifiedEntries.length > 0 && !recorder.pendingDraft && !recorder.interruptedNotice;
+  const showCapture = !canCollapse || captureOpen;
   const editingMedia = editingMediaId ? activeProject.media[editingMediaId] : undefined;
   const editingAnchorView = editingMedia
     ? activeProject.subjects.flatMap((s) => s.anchorViews).find((v) => v.mediaId === editingMedia.id)
     : undefined;
-  const timestampedPhotos = orderedMedia.filter(
-    (m) => !m.excluded && m.kind === 'photo' && m.capturedTimeSource !== 'file_mtime',
-  );
-  const activeMediaCount = orderedMedia.filter((m) => !m.excluded).length;
 
   const renderSegmentedTabs = (extraClass = '') => (
     <div className={`m-survey-seg ${extraClass}`} role="tablist" aria-label="调研视图切换">
@@ -430,10 +567,13 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
       <header className="m-header m-survey-header">
         <div className="m-survey-topbar">
           <div className="m-survey-topbar-left">
+            {switcherTrigger}
             <button
               type="button"
               className="m-btn m-btn-ghost m-survey-back-btn" aria-label="返回项目列表"
+              disabled={recorder.status !== 'idle' || Boolean(importingStatus)}
               onClick={() => {
+                setCaptureOpen(false);
                 setActiveId(null);
                 setSelectedKey(null);
                 clearStagedPkg();
@@ -449,49 +589,13 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
             </div>
           </div>
 
-          {isWideLayout && renderSegmentedTabs('m-survey-seg-wide')}
-
-          <div className="m-survey-topbar-actions">
-            <button
-              type="button"
-              className={`m-btn m-survey-rec-trigger ${
-                recorder.status === 'recording' || recorder.status === 'paused'
-                  ? 'm-survey-rec-trigger-live'
-                  : ''
-              }`}
-              aria-label={
-                recorder.status === 'recording' || recorder.status === 'paused'
-                  ? '停止并保存录音'
-                  : '开始现场直录'
-              }
-              onClick={() => {
-                if (recorder.status === 'idle') void recorder.startRecording();
-                else recorder.stopRecording();
-              }}
-            >
-              {recorder.status === 'recording' || recorder.status === 'paused' ? (
-                <>
-                  <span
-                    className={`m-rec-live-dot ${recorder.status === 'paused' ? 'm-rec-live-dot-idle' : ''}`}
-                  />
-                  <span className="m-insp-mono">{formatOffsetMMSS(recorder.elapsedSec)}</span>
-                </>
-              ) : (
-                <>
-                  <IconMic size={15} />
-                  {isWideLayout && <span>录音</span>}
-                </>
-              )}
+          {detailTab === 'timeline' && canCollapse && recorder.status === 'idle' && (
+            <button type="button" className="m-btn m-btn-soft survey-toggle" aria-expanded={captureOpen}
+              onClick={() => setCaptureOpen(open => !open)}>
+              {captureOpen ? '收起' : '采集'}
             </button>
-
-            <SurveyCaptureMenu
-              onCapturePhoto={() => cameraInputRef.current?.click()}
-              onCaptureVideo={() => videoInputRef.current?.click()}
-              onStartRecording={() => void recorder.startRecording()}
-              onImportGallery={() => galleryInputRef.current?.click()}
-              onImportAudio={() => audioInputRef.current?.click()}
-            />
-          </div>
+          )}
+          {isWideLayout && renderSegmentedTabs('m-survey-seg-wide')}
         </div>
 
         {!isWideLayout && renderSegmentedTabs('m-survey-seg-mobile')}
@@ -503,9 +607,12 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
           capture="environment"
           style={{ display: 'none' }}
           onChange={(e) => {
-            void importMediaFiles(e.target.files, true).finally(() => {
-              if (cameraInputRef.current) cameraInputRef.current.value = '';
-            });
+            // 清空 input 会同步清空其 FileList，先持有文件本身。
+            const files = Array.from(e.currentTarget.files ?? []);
+            if (!files.length) return;
+            if (recorder.status === 'idle') void importMediaFiles(files, true);
+            else pendingPhoto.current = files;
+            e.target.value = '';
           }}
         />
         <input
@@ -551,6 +658,20 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
       >
         {importingStatus && <div className="m-card m-survey-importing">{importingStatus}</div>}
 
+        {detailTab === 'timeline' && ((showCapture && recorder.status === 'idle') || recorder.status === 'starting') && (
+          <SurveyCaptureMenu
+            busy={Boolean(importingStatus) || recorder.status === 'starting'}
+            starting={recorder.status === 'starting'}
+            hasDraft={Boolean(recorder.pendingDraft)}
+            resume={Boolean(recorder.interruptedNotice)}
+            onCapturePhoto={() => cameraInputRef.current?.click()}
+            onCaptureVideo={() => videoInputRef.current?.click()}
+            onStartRecording={() => void recorder.startRecording()}
+            onImportGallery={() => galleryInputRef.current?.click()}
+            onImportAudio={() => audioInputRef.current?.click()}
+          />
+        )}
+
         <SurveyLiveRecorderBar
           status={recorder.status}
           elapsedSec={recorder.elapsedSec}
@@ -562,7 +683,10 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
           onTogglePause={recorder.togglePause}
           onStop={recorder.stopRecording}
           onAddMark={recorder.addMark}
-          onContinueRecording={() => void recorder.startRecording()}
+          onSaveAndShoot={() => {
+            recorder.stopRecording();
+            cameraInputRef.current?.click();
+          }}
           onViewRecording={(recId) => {
             setDetailTab('timeline');
             setSelectedKey(`rec:${recId}`);
@@ -576,6 +700,8 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
         {detailTab === 'timeline' && (
           <>
             <SurveyTimelineTab
+              previewOpen={Boolean(editingMedia)}
+              recordingActive={recorder.status !== 'idle'}
               matrix={matrix} onMatrix={setMatrix}
               project={activeProject}
               orderedMedia={orderedMedia}
@@ -584,11 +710,8 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
               timestampedPhotos={timestampedPhotos}
               selectedKey={effectiveSelectedKey}
               isWideLayout={isWideLayout}
-              isRecordingActive={recorder.status !== 'idle'}
               onSelectEntry={(entry) => setSelectedKey(entry.key)}
               onOpenMedia={setEditingMediaId}
-              onStartRecording={() => void recorder.startRecording()}
-              onImportAudio={() => audioInputRef.current?.click()}
               onSplitFromIndex={handleSplitFromIndex}
               onReorder={(ids, from, to) => commitProject(reorderTimelineMedia(activeProject, ids, from, to))}
               onNewGroup={ids => {
@@ -601,6 +724,8 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
               onBatchAssign={handleAssignBatch}
               onBatchExclude={handleBatchExclude}
               onCalibrateRecording={handleCalibrateRecording}
+              onUpdateRecording={handleUpdateRecording}
+              onDeleteRecording={handleDeleteRecording}
               onNotify={onNotify}
             />
 
@@ -612,12 +737,10 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
                 timestampedPhotos={timestampedPhotos}
                 onOpenFullAnnotator={setEditingMediaId}
                 onUpdateMedia={(updated) => {
-                  commitProject({
-                    ...activeProject,
-                    media: { ...activeProject.media, [updated.id]: updated },
-                  });
+                  commitProject({ ...activeProject, media: { ...activeProject.media, [updated.id]: updated } });
                 }}
                 onUpdateRecording={handleUpdateRecording}
+                onDeleteRecording={handleDeleteRecording}
                 onAssignSubject={(mid, sid, pid) =>
                   commitProject(assignMediaBatchToSubject(activeProject, [mid], sid, pid))
                 }
@@ -637,6 +760,7 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
             onAddSubject={handleAddSubject}
             onUpdateSubject={handleUpdateSubject}
             onOpenMedia={setEditingMediaId}
+            onSendSubjectToDockFit={onSendSubjectToDockFit}
           />
         )}
 
@@ -660,6 +784,8 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({ onNotify }) => {
         <SurveyAnnotatorModal
           projectId={activeProject.id}
           item={editingMedia}
+          project={activeProject}
+          recordingActive={recorder.status !== 'idle'}
           subjects={activeProject.subjects}
           anchorView={editingAnchorView}
           onClose={() => setEditingMediaId(null)}

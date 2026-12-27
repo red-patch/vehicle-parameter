@@ -73,6 +73,7 @@ export const groups: [string, Field[]][] = [
           尾板搭主板: 'B_tailgate_on_deck',
           尾板入槽: 'C_slot',
           普货水泥台: 'D_plain_dock',
+          无尾板直搭: 'E_direct_floor',
         },
       ],
       [

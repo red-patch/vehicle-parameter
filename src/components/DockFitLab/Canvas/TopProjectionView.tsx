@@ -110,7 +110,7 @@ const TopProjectionView: React.FC<TopProjectionViewProps> = ({
             uy: [0, 1, 0] as [number, number, number],
             uz: [0, 0, 1] as [number, number, number],
           }
-        : scenario.scenarioType === 'C_slot'
+        : scenario.scenarioType === 'C_slot' || scenario.scenarioType === 'E_direct_floor'
           ? pose.vehicleTransform
           : scenario.scenarioType === 'A_lip_on_tailgate'
             ? pose.tailgateTransform
@@ -184,6 +184,7 @@ const TopProjectionView: React.FC<TopProjectionViewProps> = ({
 
       <div className="flex-1 min-h-0 relative">
         <svg
+          data-dock-scene=""
           ref={svgRef}
           viewBox={`0 0 ${vbW} ${vbH}`}
           className="w-full h-full cursor-crosshair select-none"

@@ -17,13 +17,24 @@ export const APP_NAME = '整车产品工作台 VPW';
 export const APP_TAGLINE = '本地优先的整车产品工作台——覆盖车型参数治理、公告法规管理与正向设计仿真。';
 
 declare const __APP_COMMIT__: string | undefined;
+declare const __APP_BUILD_ID__: string | undefined;
 
 /** 构建时由 Vite define 注入的 7 位短 commit 号；未注入环境（如单测）为空串 */
 export const APP_COMMIT: string =
     typeof __APP_COMMIT__ === 'string' ? __APP_COMMIT__.trim() : '';
 
+/** 构建时由 Vite define 注入的桌面端构建号（`MMDD-HHmm`）；未注入环境（如单测）为空串 */
+export const APP_BUILD_ID: string =
+    typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__.trim() : '';
+
 /** 统一格式化展示版本号：带 commit 时为 `v4.16.0 (329a5ba)`，否则 `v4.16.0` */
 export function formatAppVersion(version: string, commit: string = APP_COMMIT): string {
     const cleanCommit = commit.trim();
     return cleanCommit ? `v${version} (${cleanCommit})` : `v${version}`;
+}
+
+/** 格式化桌面端顶栏构建徽标：带构建号时为 `v4.17.0 · 1227-1600`，否则回退为 `v4.17.0` */
+export function formatDesktopBuildBadge(version: string, buildId: string = APP_BUILD_ID): string {
+    const cleanBuild = buildId.trim();
+    return cleanBuild ? `v${version} · ${cleanBuild}` : `v${version}`;
 }

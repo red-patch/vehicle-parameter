@@ -40,7 +40,7 @@ export function useSurveyImport({
   const [importingStatus, setImportingStatus] = useState<string | null>(null);
 
   const importMediaFiles = useCallback(
-    async (fileList: FileList | null, fromCamera = false) => {
+    async (fileList: FileList | readonly File[] | null, fromCamera = false) => {
       if (!activeProject || !fileList || fileList.length === 0) return;
       const files = Array.from(fileList);
       setImportingStatus(`正在解析并读取 ${files.length} 个文件…`);

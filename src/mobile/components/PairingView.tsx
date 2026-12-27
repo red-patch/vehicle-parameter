@@ -5,9 +5,10 @@ interface PairingViewProps {
     initialCode: string | null;
     reasonMessage?: string | null;
     onPaired: () => void;
+    onBack?: () => void;
 }
 
-const PairingView: React.FC<PairingViewProps> = ({ initialCode, reasonMessage, onPaired }) => {
+const PairingView: React.FC<PairingViewProps> = ({ initialCode, reasonMessage, onPaired, onBack }) => {
     const [code, setCode] = useState(initialCode ?? '');
     const [deviceName, setDeviceName] = useState(() => guessDeviceName());
     const [busy, setBusy] = useState(false);
@@ -60,7 +61,7 @@ const PairingView: React.FC<PairingViewProps> = ({ initialCode, reasonMessage, o
                         void submitPair(code, deviceName);
                     }}
                 >
-                    <div className="m-brand-mark">VPW</div>
+                    <img src="./icon.svg" width="44" height="44" alt="VPW" />
                     <div>
                         <h1 className="m-title">配对整车产品工作台</h1>
                         <p className="m-subtitle" style={{ marginTop: 6 }}>
@@ -105,6 +106,12 @@ const PairingView: React.FC<PairingViewProps> = ({ initialCode, reasonMessage, o
                     <button type="submit" className="m-btn m-btn-primary m-btn-block" disabled={busy}>
                         {busy ? '正在验证并绑定设备…' : '完成配对'}
                     </button>
+
+                    {onBack && (
+                        <button type="button" className="m-btn m-btn-soft m-btn-block" disabled={busy} onClick={onBack}>
+                            暂不配对，先用离线调研与工具
+                        </button>
+                    )}
 
                     <div className="m-subtitle" style={{ textAlign: 'center' }}>
                         一次配对长期有效 · 仅支持只读浏览 · 随时可在桌面端撤销

@@ -231,3 +231,45 @@ export const IconLock: React.FC<IconProps> = ({ size = 12, className }) => (
     </svg>
 );
 
+export const IconTrash: React.FC<IconProps> = ({ size = 14, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12.2a1.8 1.8 0 0 0 1.8 1.8h5.8a1.8 1.8 0 0 0 1.8-1.8L17.5 7" />
+    </svg>
+);
+
+export const IconEdit: React.FC<IconProps> = ({ size = 13, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M12.5 5.5 18.5 11.5 8.5 21.5H3.5v-5l9-11z" />
+    </svg>
+);
+
+export const IconFlask: React.FC<IconProps> = ({ size = 16, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M10 3h4M10 3v5.5L5 18a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9.5V3" />
+        <path d="M8.5 14h7" />
+    </svg>
+);
+
+export const IconLink: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.8 5.13" />
+        <path d="M14 11a5 5 0 0 0-7.07 0l-2.12 2.12a5 5 0 0 0 7.07 7.07l1.31-1.31" />
+    </svg>
+);
+
+export const IconLayoutSplit: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M9.5 4v16" />
+    </svg>
+);
+
+export const IconGrid: React.FC<IconProps> = ({ size = 15, className }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+        <rect x="3.5" y="3.5" width="7" height="7" rx="1.4" />
+        <rect x="13.5" y="3.5" width="7" height="7" rx="1.4" />
+        <rect x="3.5" y="13.5" width="7" height="7" rx="1.4" />
+        <rect x="13.5" y="13.5" width="7" height="7" rx="1.4" />
+    </svg>
+);
+

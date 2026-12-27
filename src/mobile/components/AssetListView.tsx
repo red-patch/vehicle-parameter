@@ -1,6 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { MAX_COMPARE_VEHICLES } from '../storage';
+import React, { useDeferredValue, useMemo, useState } from 'react';
+import {
+    clearRecentSearches,
+    deleteFilterPreset,
+    loadFilterPresets,
+    loadRecentSearches,
+    pushRecentSearch,
+    removeRecentSearch,
+    saveFilterPreset,
+    type MobileAssetFilterPreset,
+    type RecentAssetEntry,
+} from '../storage';
 import { compactMobileCompareLabel, type ResolvedMobileAsset } from '../assetHelpers';
+import { compareZhCN, matchesLowercaseTokens, tokenizeSearchQuery } from '../searchHelpers';
 import type { MobileAssetMetaMap, MobileAssetSummary, OfflineSnapshot } from '../types';
 import {
     IconCheck,
@@ -18,13 +29,18 @@ interface AssetListViewProps {
     tags: Record<string, string[]>;
     starred: Set<string>;
     compareList: string[];
+    recentAssets: RecentAssetEntry[];
     workspaceFiles: string[];
     offlineSnapshots: Record<string, OfflineSnapshot>;
     loading: boolean;
+    embedded?: boolean;
+    selectedFileName?: string | null;
+    hideCompareDock?: boolean;
     onRefresh: () => void;
     onOpenDetail: (asset: MobileAssetSummary) => void;
     onToggleStar: (fileName: string) => void;
     onToggleCompare: (fileName: string) => void;
+    onBatchAddCompare: (fileNames: string[]) => void;
     onClearCompare: () => void;
     onGoCompare: () => void;
     onApplyWorkspaceCompare: () => void;
@@ -52,13 +68,18 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     tags,
     starred,
     compareList,
+    recentAssets,
     workspaceFiles,
     offlineSnapshots,
     loading,
+    embedded = false,
+    selectedFileName = null,
+    hideCompareDock = false,
     onRefresh,
     onOpenDetail,
     onToggleStar,
     onToggleCompare,
+    onBatchAddCompare,
     onClearCompare,
     onGoCompare,
     onApplyWorkspaceCompare,
@@ -74,6 +95,13 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     const [filterPanelOpen, setFilterPanelOpen] = useState(false);
     const [sortBy, setSortBy] = useState<SortMode>('updated');
     const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+    const [recentTerms, setRecentTerms] = useState<string[]>(() => loadRecentSearches('assets'));
+    const [presets, setPresets] = useState<MobileAssetFilterPreset[]>(() => loadFilterPresets());
+    const [savingPreset, setSavingPreset] = useState(false);
+    const [presetNameDraft, setPresetNameDraft] = useState('');
+    const [showAllFamilies, setShowAllFamilies] = useState(false);
+    const [showAllMfrs, setShowAllMfrs] = useState(false);
+    const [showAllBatteries, setShowAllBatteries] = useState(false);
 
     // 仅当库里仍存在未迁移的旧历史/废弃平铺文件时才露出「含旧版」开关
     const legacyCount = useMemo(() => {
@@ -99,8 +127,8 @@ const AssetListView: React.FC<AssetListViewProps> = ({
         [liveAssets],
     );
 
-    // 高频客观筛选维度选项（均基于桌面端归一后的受控属性）
-    const { topFamilies, topManufacturers, topBatteries, admissionLevels } = useMemo(() => {
+    // 高频客观筛选维度选项（保留全量，默认紧凑展示并支持展开全部）
+    const { allFamilies, allManufacturers, allBatteries, admissionLevels } = useMemo(() => {
         const famCounts = new Map<string, number>();
         const mfrCounts = new Map<string, number>();
         const batCounts = new Map<string, number>();
@@ -113,47 +141,40 @@ const AssetListView: React.FC<AssetListViewProps> = ({
             if (r.admissionLevel) levelSet.add(r.admissionLevel);
         }
 
-        const sortDesc = (m: Map<string, number>, limit: number) =>
-            [...m.entries()]
-                .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
-                .slice(0, limit);
+        const sortDesc = (m: Map<string, number>) =>
+            [...m.entries()].sort((a, b) => b[1] - a[1] || compareZhCN(a[0], b[0]));
 
         const levelOrder = ['Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅲ1', 'Ⅲ2', 'Ⅲ3', 'Ⅳ'];
         const sortedLevels = [...levelSet].sort((a, b) => {
             const ia = levelOrder.indexOf(a);
             const ib = levelOrder.indexOf(b);
-            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.localeCompare(b, 'zh-CN');
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || compareZhCN(a, b);
         });
 
         return {
-            topFamilies: sortDesc(famCounts, 10),
-            topManufacturers: sortDesc(mfrCounts, 12).map(([name]) => name),
-            topBatteries: sortDesc(batCounts, 10).map(([name]) => name),
+            allFamilies: sortDesc(famCounts),
+            allManufacturers: sortDesc(mfrCounts).map(([name]) => name),
+            allBatteries: sortDesc(batCounts).map(([name]) => name),
             admissionLevels: sortedLevels,
         };
     }, [liveAssets]);
+
+    const topFamilies = showAllFamilies ? allFamilies : allFamilies.slice(0, 10);
+    const topManufacturers = showAllMfrs ? allManufacturers : allManufacturers.slice(0, 12);
+    const topBatteries = showAllBatteries ? allBatteries : allBatteries.slice(0, 10);
 
     const extraFilterCount = (mfrFilter ? 1 : 0) + (batteryFilter ? 1 : 0) + (levelFilter ? 1 : 0);
     const hasAnyFilter = Boolean(
         query.trim() || onlyStarred || onlyKeyVehicle || familyFilter || extraFilterCount > 0,
     );
 
-    const filtered = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        const list = resolvedAssets.filter((r) => {
-            const { asset } = r;
-            const st = meta[asset.fileName]?.status;
-            if (!includeSuperseded && (st === 'superseded' || st === 'deprecated')) {
-                return false;
-            }
-            if (onlyStarred && !starred.has(asset.fileName)) return false;
-            if (onlyKeyVehicle && !r.isKeyVehicle) return false;
-            if (familyFilter && r.vehicleFamily !== familyFilter) return false;
-            if (mfrFilter && r.manufacturer !== mfrFilter) return false;
-            if (batteryFilter && r.batteryBrand !== batteryFilter) return false;
-            if (levelFilter && r.admissionLevel !== levelFilter) return false;
-            if (!q) return true;
+    const deferredQuery = useDeferredValue(query);
 
+    // 预计算每台车的小写检索串，避免输入搜索词时重复拼接和 .toLowerCase()
+    const searchHaystackByFile = useMemo(() => {
+        const map = new Map<string, string>();
+        for (const r of resolvedAssets) {
+            const { asset } = r;
             const itemTags = tags[asset.fileName] ?? [];
             const hay = [
                 r.displayName,
@@ -167,34 +188,57 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                 r.modelYear ?? '',
                 asset.variant ?? '',
                 ...asset.announceNos,
+                ...asset.admissionNos,
                 ...itemTags,
             ]
                 .join(' ')
                 .toLowerCase();
-            return hay.includes(q);
+            map.set(asset.fileName, hay);
+        }
+        return map;
+    }, [resolvedAssets, tags]);
+
+    const filtered = useMemo(() => {
+        const tokens = tokenizeSearchQuery(deferredQuery);
+        const list = resolvedAssets.filter((r) => {
+            const { asset } = r;
+            const st = meta[asset.fileName]?.status;
+            if (!includeSuperseded && (st === 'superseded' || st === 'deprecated')) {
+                return false;
+            }
+            if (onlyStarred && !starred.has(asset.fileName)) return false;
+            if (onlyKeyVehicle && !r.isKeyVehicle) return false;
+            if (familyFilter && r.vehicleFamily !== familyFilter) return false;
+            if (mfrFilter && r.manufacturer !== mfrFilter) return false;
+            if (batteryFilter && r.batteryBrand !== batteryFilter) return false;
+            if (levelFilter && r.admissionLevel !== levelFilter) return false;
+            if (tokens.length === 0) return true;
+
+            const hay = searchHaystackByFile.get(asset.fileName) ?? '';
+            return matchesLowercaseTokens(hay, tokens);
         });
 
         return [...list].sort((a, b) => {
             if (sortBy === 'name') {
-                return a.displayName.localeCompare(b.displayName, 'zh-CN');
+                return compareZhCN(a.displayName, b.displayName);
             }
             if (sortBy === 'completeness') {
                 return (
                     b.completenessPct - a.completenessPct ||
                     b.asset.filledParams - a.asset.filledParams ||
-                    a.displayName.localeCompare(b.displayName, 'zh-CN')
+                    compareZhCN(a.displayName, b.displayName)
                 );
             }
             const ta = a.asset.updatedAt ?? '';
             const tb = b.asset.updatedAt ?? '';
-            return tb.localeCompare(ta) || a.displayName.localeCompare(b.displayName, 'zh-CN');
+            return tb.localeCompare(ta) || compareZhCN(a.displayName, b.displayName);
         });
     }, [
         resolvedAssets,
         meta,
-        tags,
+        searchHaystackByFile,
         starred,
-        query,
+        deferredQuery,
         onlyStarred,
         onlyKeyVehicle,
         includeSuperseded,
@@ -207,6 +251,72 @@ const AssetListView: React.FC<AssetListViewProps> = ({
 
     const displayed = filtered.slice(0, visibleCount);
     const compareSet = useMemo(() => new Set(compareList), [compareList]);
+    const unaddedFilteredCount = useMemo(
+        () => filtered.reduce((acc, r) => acc + (compareSet.has(r.asset.fileName) ? 0 : 1), 0),
+        [filtered, compareSet],
+    );
+    const resolvedByFile = useMemo(
+        () => new Map(resolvedAssets.map((r) => [r.asset.fileName, r])),
+        [resolvedAssets],
+    );
+    const recentViewedRows = useMemo(
+        () =>
+            recentAssets
+                .map((entry) => resolvedByFile.get(entry.fileName))
+                .filter((r): r is ResolvedMobileAsset => Boolean(r))
+                .slice(0, 6),
+        [recentAssets, resolvedByFile],
+    );
+
+    const rememberCurrentQuery = () => {
+        if (query.trim()) {
+            setRecentTerms(pushRecentSearch('assets', query));
+        }
+    };
+
+    const suggestPresetName = () => {
+        const parts = [
+            familyFilter,
+            mfrFilter,
+            batteryFilter,
+            levelFilter ? `${levelFilter}级` : '',
+            onlyKeyVehicle ? '关键车' : '',
+            onlyStarred ? '收藏' : '',
+            query.trim(),
+        ].filter(Boolean);
+        return parts.join(' · ').slice(0, 24) || '常用筛选';
+    };
+
+    const applyPreset = (preset: MobileAssetFilterPreset) => {
+        setQuery(preset.query);
+        setOnlyStarred(preset.onlyStarred);
+        setOnlyKeyVehicle(preset.onlyKeyVehicle);
+        setFamilyFilter(preset.familyFilter);
+        setMfrFilter(preset.mfrFilter);
+        setBatteryFilter(preset.batteryFilter);
+        setLevelFilter(preset.levelFilter);
+        setIncludeSuperseded(Boolean(preset.includeSuperseded));
+        setVisibleCount(PAGE_STEP);
+    };
+
+    const handleConfirmSavePreset = () => {
+        const name = presetNameDraft.trim() || suggestPresetName();
+        setPresets(
+            saveFilterPreset({
+                name,
+                query,
+                onlyStarred,
+                onlyKeyVehicle,
+                familyFilter,
+                mfrFilter,
+                batteryFilter,
+                levelFilter,
+                includeSuperseded,
+            }),
+        );
+        setSavingPreset(false);
+        setPresetNameDraft('');
+    };
 
     const resetAllFilters = () => {
         setQuery('');
@@ -220,15 +330,37 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     };
 
     return (
-        <div>
-            <header className="m-header">
-                <div className="m-header-row" style={{ marginBottom: 8 }}>
-                    <div style={{ minWidth: 0 }}>
-                        <h1 className="m-title">车型资产</h1>
-                        <div className="m-subtitle">
-                            {filtered.length} / {liveAssets.length} 款
-                            {compareList.length > 0 ? ` · 已选对比 ${compareList.length}/${MAX_COMPARE_VEHICLES}` : ''}
-                        </div>
+        <div className={embedded ? 'm-pane-inner' : undefined}>
+            <header className={embedded ? 'm-pane-header' : 'm-header'}>
+                {!embedded && <h1 className="m-title">车型资产</h1>}
+                <div className="m-asset-search">
+                    <div className="m-search-box">
+                        <span className="m-search-icon">
+                            <IconSearch size={16} />
+                        </span>
+                        <input
+                            className="m-input m-search-input"
+                            aria-label="搜索车型、族群或主机厂，空格分隔多个关键词"
+                            placeholder="搜车型或厂商"
+                            value={query}
+                            onChange={(e) => {
+                                setQuery(e.target.value);
+                                setVisibleCount(PAGE_STEP);
+                            }}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') rememberCurrentQuery();
+                            }}
+                        />
+                        {query && (
+                            <button
+                                type="button"
+                                className="m-search-clear"
+                                aria-label="清空搜索"
+                                onClick={() => setQuery('')}
+                            >
+                                <IconClose size={12} />
+                            </button>
+                        )}
                     </div>
                     <div className="m-actions-row">
                         <button
@@ -239,42 +371,60 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                             <IconSort size={14} />
                             <span>{SORT_LABELS[sortBy]}</span>
                         </button>
-                        <button
-                            type="button"
-                            className="m-icon-btn"
-                            aria-label="刷新资产列表"
-                            disabled={loading}
-                            onClick={onRefresh}
-                        >
-                            <IconRefresh size={16} />
-                        </button>
+                        {!embedded && (
+                            <button
+                                type="button"
+                                className="m-icon-btn"
+                                aria-label="刷新资产列表"
+                                disabled={loading}
+                                onClick={onRefresh}
+                            >
+                                <IconRefresh size={16} />
+                            </button>
+                        )}
                     </div>
                 </div>
 
-                <div className="m-search-box">
-                    <span className="m-search-icon">
-                        <IconSearch size={16} />
-                    </span>
-                    <input
-                        className="m-input m-search-input"
-                        placeholder="搜索车型、族群、公告号、主机厂或电池…"
-                        value={query}
-                        onChange={(e) => {
-                            setQuery(e.target.value);
-                            setVisibleCount(PAGE_STEP);
-                        }}
-                    />
-                    {query && (
+                {/* 最近搜索词快捷条（无输入时显示，一键免重打） */}
+                {!query.trim() && recentTerms.length > 0 && (
+                    <div className="m-recent-bar" aria-label="最近搜索词">
+                        <span className="m-recent-label">最近</span>
+                        <div className="m-recent-scroll">
+                            {recentTerms.map((term) => (
+                                <span key={term} className="m-recent-chip">
+                                    <button
+                                        type="button"
+                                        className="m-recent-chip-btn"
+                                        onClick={() => {
+                                            setQuery(term);
+                                            setVisibleCount(PAGE_STEP);
+                                        }}
+                                    >
+                                        {term}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="m-recent-chip-del"
+                                        aria-label={`删除搜索词 ${term}`}
+                                        onClick={() => setRecentTerms(removeRecentSearch('assets', term))}
+                                    >
+                                        <IconClose size={10} />
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
                         <button
                             type="button"
-                            className="m-search-clear"
-                            aria-label="清空搜索"
-                            onClick={() => setQuery('')}
+                            className="m-inline-link-btn"
+                            onClick={() => {
+                                clearRecentSearches('assets');
+                                setRecentTerms([]);
+                            }}
                         >
-                            <IconClose size={12} />
+                            清空
                         </button>
-                    )}
-                </div>
+                    </div>
+                )}
 
                 {/* 单行高频筛选条：收藏 · 关键车型 · 车型族群 · 更多筛选 */}
                 <div className="m-chips-wrap">
@@ -315,13 +465,26 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                 <span className="m-chip-label">{fam} {cnt}</span>
                             </button>
                         ))}
-                        {(topManufacturers.length > 0 || topBatteries.length > 0 || admissionLevels.length > 0) && (
+                        {allFamilies.length > 10 && (
+                            <button
+                                type="button"
+                                className="m-chip"
+                                onClick={() => setShowAllFamilies((v) => !v)}
+                            >
+                                <span>{showAllFamilies ? '收起族群' : `展开全部 (+${allFamilies.length - 10})`}</span>
+                            </button>
+                        )}
+                        {(allManufacturers.length > 0 || allBatteries.length > 0 || admissionLevels.length > 0 || presets.length > 0 || hasAnyFilter) && (
                             <button
                                 type="button"
                                 className={`m-chip ${filterPanelOpen || extraFilterCount > 0 ? 'm-chip-active' : ''}`}
+                                aria-expanded={filterPanelOpen}
                                 onClick={() => setFilterPanelOpen((v) => !v)}
                             >
-                                <span>筛选{extraFilterCount > 0 ? ` · ${extraFilterCount}` : ''}</span>
+                                <span>
+                                    筛选{extraFilterCount > 0 ? ` · ${extraFilterCount}` : ''}
+                                    {presets.length > 0 ? ` (${presets.length}预设)` : ''}
+                                </span>
                             </button>
                         )}
                         {legacyCount > 0 && (
@@ -339,9 +502,35 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                     </div>
                 </div>
 
-                {/* 可折叠精细筛选：主机厂 / 电池品牌 / 准入等级 */}
+                {/* 可折叠精细筛选：常用预设 / 主机厂 / 电池品牌 / 准入等级 */}
                 {filterPanelOpen && (
                     <div className="m-filter-panel">
+                        {presets.length > 0 && (
+                            <div className="m-preset-bar">
+                                <div className="m-filter-group-label">常用筛选预设</div>
+                                <div className="m-filter-wrap-chips">
+                                    {presets.map((preset) => (
+                                        <span key={preset.id} className="m-recent-chip m-preset-chip">
+                                            <button
+                                                type="button"
+                                                className="m-recent-chip-btn"
+                                                onClick={() => applyPreset(preset)}
+                                            >
+                                                {preset.name}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="m-recent-chip-del"
+                                                aria-label={`删除预设 ${preset.name}`}
+                                                onClick={() => setPresets(deleteFilterPreset(preset.id))}
+                                            >
+                                                <IconClose size={10} />
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                         {topManufacturers.length > 0 && (
                             <div>
                                 <div className="m-filter-group-label">主机厂</div>
@@ -359,6 +548,15 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                             <span className="m-chip-label">{mfr}</span>
                                         </button>
                                     ))}
+                                    {allManufacturers.length > 12 && (
+                                        <button
+                                            type="button"
+                                            className="m-chip"
+                                            onClick={() => setShowAllMfrs((v) => !v)}
+                                        >
+                                            <span>{showAllMfrs ? '收起' : `展开全部 (+${allManufacturers.length - 12})`}</span>
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         )}
@@ -379,6 +577,15 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                             <span className="m-chip-label">{bat}</span>
                                         </button>
                                     ))}
+                                    {allBatteries.length > 10 && (
+                                        <button
+                                            type="button"
+                                            className="m-chip"
+                                            onClick={() => setShowAllBatteries((v) => !v)}
+                                        >
+                                            <span>{showAllBatteries ? '收起' : `展开全部 (+${allBatteries.length - 10})`}</span>
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         )}
@@ -402,34 +609,97 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                 </div>
                             </div>
                         )}
-                        {extraFilterCount > 0 && (
-                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                                <button
-                                    type="button"
-                                    className="m-btn m-btn-sm"
-                                    style={{ height: 28, fontSize: "var(--fs-aux)" }}
-                                    onClick={() => {
-                                        setMfrFilter('');
-                                        setBatteryFilter('');
-                                        setLevelFilter('');
-                                    }}
-                                >
-                                    清空精细筛选
-                                </button>
+                        {(hasAnyFilter || extraFilterCount > 0) && (
+                            <div className="m-filter-panel-foot">
+                                {!savingPreset ? (
+                                    <button
+                                        type="button"
+                                        className="m-btn m-btn-sm m-btn-soft"
+                                        style={{ height: 28, fontSize: 'var(--fs-aux)' }}
+                                        onClick={() => {
+                                            setPresetNameDraft(suggestPresetName());
+                                            setSavingPreset(true);
+                                        }}
+                                    >
+                                        <IconPlus size={11} />
+                                        <span>保存当前筛选</span>
+                                    </button>
+                                ) : (
+                                    <div className="m-preset-inline-form">
+                                        <input
+                                            className="m-input m-preset-input"
+                                            value={presetNameDraft}
+                                            maxLength={24}
+                                            placeholder="输入预设名（如：轻卡宁德）"
+                                            onChange={(e) => setPresetNameDraft(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') handleConfirmSavePreset();
+                                                if (e.key === 'Escape') setSavingPreset(false);
+                                            }}
+                                        />
+                                        <button
+                                            type="button"
+                                            className="m-btn m-btn-sm m-btn-primary"
+                                            onClick={handleConfirmSavePreset}
+                                        >
+                                            保存
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="m-btn m-btn-sm"
+                                            onClick={() => setSavingPreset(false)}
+                                        >
+                                            取消
+                                        </button>
+                                    </div>
+                                )}
+                                {extraFilterCount > 0 && (
+                                    <button
+                                        type="button"
+                                        className="m-btn m-btn-sm"
+                                        style={{ height: 28, fontSize: 'var(--fs-aux)' }}
+                                        onClick={() => {
+                                            setMfrFilter('');
+                                            setBatteryFilter('');
+                                            setLevelFilter('');
+                                        }}
+                                    >
+                                        清空精细筛选
+                                    </button>
+                                )}
                             </div>
                         )}
                     </div>
                 )}
+                <div className="m-asset-results">
+                    <span>{filtered.length === liveAssets.length ? liveAssets.length : `${filtered.length} / ${liveAssets.length}`} 款车型</span>
+                    {filterPanelOpen ? (
+                        <button type="button" className="m-btn m-btn-sm m-btn-primary" onClick={() => setFilterPanelOpen(false)}>
+                            查看结果
+                        </button>
+                    ) : hasAnyFilter && filtered.length > 0 && unaddedFilteredCount > 0 && (
+                        <button
+                            type="button"
+                            className="m-btn m-btn-sm m-btn-soft"
+                            onClick={() => {
+                                rememberCurrentQuery();
+                                onBatchAddCompare(filtered.map((r) => r.asset.fileName));
+                            }}
+                        >
+                            <IconPlus size={12} />
+                            <span>批量对比 {unaddedFilteredCount}</span>
+                        </button>
+                    )}
+                </div>
             </header>
 
-            <main className="m-content">
+            <main className={embedded ? 'm-pane-scroll' : 'm-content'}>
                 {workspaceFiles.length >= 2 && (
                     <div className="m-workspace-bar" role="region" aria-label="桌面端当前工作集">
                         <div style={{ minWidth: 0 }}>
                             <div style={{ fontSize: "var(--fs-body)", fontWeight: 600 }}>
-                                桌面工作集（{workspaceFiles.length} 台车）
+                                桌面工作集 · {workspaceFiles.length} 台
                             </div>
-                            <div className="m-subtitle">与电脑端已选车型同步，一键直达对比</div>
                         </div>
                         <button
                             type="button"
@@ -438,6 +708,24 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                         >
                             一键对比 →
                         </button>
+                    </div>
+                )}
+
+                {!hasAnyFilter && recentViewedRows.length > 0 && (
+                    <div className="m-recent-bar m-recent-assets-bar" aria-label="最近看过车型">
+                        <span className="m-recent-label">看过</span>
+                        <div className="m-recent-scroll">
+                            {recentViewedRows.map((r) => (
+                                <button
+                                    key={r.asset.fileName}
+                                    type="button"
+                                    className="m-recent-asset-chip"
+                                    onClick={() => onOpenDetail(r.asset)}
+                                >
+                                    {compactMobileCompareLabel(r.displayName, r.isAliased)}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                 )}
 
@@ -472,23 +760,30 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                 ? `ZR…${asset.admissionNos[0].slice(-4)}`
                                 : null;
                             const metaParts = [
-                                r.manufacturer,
                                 r.capacityLabel,
-                                r.admissionLevel ? `${r.admissionLevel}级` : null,
                                 asset.announceNos[0],
+                                r.manufacturer,
+                                r.admissionLevel ? `${r.admissionLevel}级` : null,
                                 zrShort,
                                 `${r.completenessPct}%`,
                             ].filter(Boolean) as string[];
 
+                            const isActive = selectedFileName === asset.fileName;
+
                             return (
                                 <article
                                     key={asset.fileName}
-                                    className={`m-asset-row ${inCompare ? 'm-asset-row-selected' : ''}`}
+                                    className={`m-asset-row ${inCompare ? 'm-asset-row-selected' : ''} ${isActive ? 'm-asset-row-active' : ''}`}
                                 >
                                     <button
                                         type="button"
                                         className="m-asset-row-main"
-                                        onClick={() => onOpenDetail(asset)}
+                                        aria-current={isActive || undefined}
+                                        aria-label={r.displayName}
+                                        onClick={() => {
+                                            rememberCurrentQuery();
+                                            onOpenDetail(asset);
+                                        }}
                                     >
                                         <div className="m-asset-row-title-line">
                                             <span className="m-asset-row-title">{compactTitle}</span>
@@ -528,6 +823,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                         <button
                                             type="button"
                                             className={`m-mini-compare-btn ${inCompare ? 'm-mini-compare-btn-active' : ''}`}
+                                            aria-pressed={inCompare}
                                             onClick={() => onToggleCompare(asset.fileName)}
                                         >
                                             {inCompare ? <IconCheck size={12} /> : <IconPlus size={12} />}
@@ -552,17 +848,17 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                 )}
             </main>
 
-            {compareList.length >= 2 && (
-                <div className="m-compare-dock" role="region" aria-label="快捷对比栏">
+            {!hideCompareDock && compareList.length >= 2 && (
+                <div className={`m-compare-dock ${embedded ? 'm-compare-dock-inline' : ''}`} role="region" aria-label="快捷对比栏">
                     <div style={{ fontSize: "var(--fs-body)", fontWeight: 500 }}>
-                        已选 {compareList.length} 台车参与对比
+                        已选 {compareList.length} 台
                     </div>
                     <div className="m-actions-row">
                         <button type="button" className="m-dock-clear" onClick={onClearCompare}>
                             清空
                         </button>
                         <button type="button" className="m-dock-btn" onClick={onGoCompare}>
-                            立即对比 →
+                            立即对比
                         </button>
                     </div>
                 </div>
@@ -571,4 +867,4 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     );
 };
 
-export default AssetListView;
+export default React.memo(AssetListView);

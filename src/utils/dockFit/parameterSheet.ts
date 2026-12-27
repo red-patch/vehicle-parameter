@@ -76,8 +76,10 @@ export function formatSheet(s: DockFitScenario) {
     '# 改等号后的值，可只贴改动行。保留单位，实测后将 [估算] 改为 [实测]。待测表示清空可选值。承载勾选仅反映场景设置，须另查设备资料。',
   ];
   for (const [title, rows] of groups) {
+    if (s.scenarioType === 'E_direct_floor' && rows.some(([path]) => path.startsWith('tailgate.'))) continue;
     lines.push('', '【' + title + '】');
     for (const [path, label, guide, fmt = 'mm'] of rows) {
+      if (s.scenarioType === 'E_direct_floor' && ['strategy', 'vehicle.doorPrepTailgatePitchDeg', 'vehicle.doorSafetyMarginMm'].includes(path)) continue;
       const v = read(s, path);
       const numeric = typeof fmt === 'string' && fmt !== '文本';
       const tag = numeric && v !== null ? ' [' + qualityNames[getFieldQuality(s, path)] + ']' : '';
@@ -99,7 +101,7 @@ export function formatSheet(s: DockFitScenario) {
       }
     }
   }
-  lines.push(
+  if (s.scenarioType !== 'E_direct_floor') lines.push(
     '',
     '【尾板底部加强筋】',
     '# 单位 mm，每根按横向中心偏移、宽度、下凸高度、起点、终点填写。横偏相对尾板中心，起终点从根轴向板尖量。',
@@ -258,12 +260,13 @@ export function parseSheet(base: DockFitScenario, text: string) {
   if (
     next.deck.minPitchDeg > next.deck.maxPitchDeg ||
     next.lip.minFlipDeg > next.lip.maxFlipDeg ||
-    next.tailgate.minPitchDeg > next.tailgate.maxPitchDeg ||
-    next.tailgate.minLiftOffsetMm > next.tailgate.maxLiftOffsetMm
+    (next.scenarioType !== 'E_direct_floor' &&
+      (next.tailgate.minPitchDeg > next.tailgate.maxPitchDeg ||
+        next.tailgate.minLiftOffsetMm > next.tailgate.maxLiftOffsetMm))
   )
     errors.push('下限不能大于上限');
   if (next.scenarioType === 'C_slot') next.strategy = 'deploy_then_reverse';
-  const problem = invalidCut(next.tailgate);
+  const problem = next.scenarioType !== 'E_direct_floor' && invalidCut(next.tailgate);
   if (problem) errors.push(problem);
   return { errors, changes, next: errors.length ? base : next };
 }

@@ -7,6 +7,7 @@ import {
   type DimensionUnit,
   type MeasureConfidence,
   type MediaAssetMeta,
+  type SurveyManifestV1,
   type SurveyAnchorView,
   type SurveyFindingTag,
   type SurveyPin,
@@ -16,10 +17,13 @@ import { createId } from '../survey/surveyStore';
 import { triggerHaptic } from '../survey/haptics';
 import { readMediaBlob } from '../survey/mediaVault';
 import SurveyMagnifierLoupe, { type LoupePoint } from './SurveyMagnifierLoupe';
-import SurveyVoiceRecorder from './SurveyVoiceRecorder';
+import SurveyMediaInfo from './SurveyMediaInfo';
+import './surveyDetail.css';
 import { IconClose } from './Icons';
 
 interface SurveyAnnotatorModalProps {
+  project: SurveyManifestV1;
+  recordingActive?: boolean;
   projectId: string;
   item: MediaAssetMeta;
   subjects: SurveySubject[];
@@ -77,6 +81,8 @@ function formatVideoTime(sec: number): string {
 }
 
 const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
+  project,
+  recordingActive,
   projectId,
   item,
   subjects,
@@ -93,7 +99,8 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   onNotify,
 }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const [mode, setMode] = useState<ToolMode>(anchorView ? 'pin' : item.kind === 'photo' ? 'dimension' : 'view');
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [mode, setMode] = useState<ToolMode>('view');
   const [draftStart, setDraftStart] = useState<{ xNorm: number; yNorm: number } | null>(null);
   const [draftEnd, setDraftEnd] = useState<{ xNorm: number; yNorm: number } | null>(null);
   const [dimLabel, setDimLabel] = useState('');
@@ -133,7 +140,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   }, [item.id, item.caption]);
 
   useEffect(() => {
-    setMode(anchorView ? 'pin' : item.kind === 'photo' ? 'dimension' : 'view');
+    setMode('view');
     setDraftStart(null);
     setDraftEnd(null);
     setSelectedPinId(null);
@@ -141,7 +148,18 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
     setPan({ x: 0, y: 0 });
     setDismissOffsetY(0);
     setLoupePoint(null);
-  }, [item.id, item.kind, anchorView]);
+  }, [item.id]);
+
+  React.useLayoutEffect(() => {
+    const { scrollX, scrollY } = window;
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = 'hidden';
+    return () => {
+      root.style.overflow = overflow;
+      window.scrollTo(scrollX, scrollY);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -178,9 +196,14 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   }, [caption, item, onUpdateMedia]);
 
   const handleSafeClose = useCallback(() => {
+    if (voiceActive) {
+      setDismissOffsetY(0);
+      onNotify?.('请先停止语音备注再关闭');
+      return;
+    }
     flushCaption();
     onClose();
-  }, [flushCaption, onClose]);
+  }, [flushCaption, onClose, voiceActive, onNotify]);
 
   // 以真实 <img> 的 bounding box 计算归一化坐标（已随 CSS transform 缩放自动对应，零黑边偏移）
   const getNormCoords = (clientX: number, clientY: number) => {
@@ -478,7 +501,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
               ? '视频'
               : item.kind === 'audio'
                 ? '语音备注'
-                : '照片标注'}
+                : '照片详情'}
         </div>
         <button
           type="button"
@@ -639,7 +662,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                 setLoupePoint(null);
               }}
             >
-              看图缩放{zoomScale > 1.05 ? ` (${zoomScale.toFixed(1)}x)` : ''}
+              看图{zoomScale > 1.05 ? ` (${zoomScale.toFixed(1)}x)` : ''}
             </button>
             <button
               type="button"
@@ -652,7 +675,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                 setDraftEnd(null);
               }}
             >
-              拖拽拉尺寸线
+              标尺寸
             </button>
             {anchorView ? (
               <button
@@ -664,7 +687,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                   setPan({ x: 0, y: 0 });
                 }}
               >
-                打/拖图钉
+                图钉
               </button>
             ) : (
               item.subjectId && (
@@ -676,11 +699,17 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                     setMode('pin');
                   }}
                 >
-                  设为本组全景底图
+                  设为全景
                 </button>
               )
             )}
           </div>
+        )}
+
+        {item.kind !== 'audio' && (
+          <SurveyMediaInfo project={project} item={item} recordingActive={recordingActive}
+            onRecordingChange={setVoiceActive}
+            onRecorded={(blob, dur, ext) => onAddVoiceNote(item, blob, dur, ext)} onNotify={onNotify} />
         )}
 
         {/* 视频进度条一键截帧操作 */}
@@ -919,20 +948,12 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
             type="text"
             className="m-survey-input"
             style={{ marginTop: 10 }}
-            placeholder="简短备注（自动参与命名与 INDEX.md）"
+            placeholder="添加文字备注"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             onBlur={flushCaption}
           />
 
-          {item.kind !== 'audio' && (
-            <div style={{ marginTop: 10 }}>
-              <SurveyVoiceRecorder
-                onRecorded={(blob, dur, ext) => onAddVoiceNote(item, blob, dur, ext)}
-                onNotify={onNotify}
-              />
-            </div>
-          )}
         </section>
       </div>
 

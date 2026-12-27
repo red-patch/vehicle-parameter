@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
-    fetchAssetDetail,
     fetchAssetHistory,
     fetchAssetHistorySnapshot,
     MobileApiError,
 } from '../api';
+import { fetchMobileAssetDetailCached, getCachedMobileAssetDetail } from '../searchHelpers';
 import {
     diffParamsAgainstSnapshot,
     formatHistorySourceLabel,
@@ -17,7 +17,8 @@ import {
     generateSingleVehicleCardHtml,
     shareOrDownloadHtmlReport,
 } from '../compareReport';
-import { formatSnapshotClock } from '../storage';
+import { formatSnapshotClock, type MobileLabId } from '../storage';
+import { BATCH1_LAB_OPTIONS } from '../navigation';
 import type {
     MobileAssetDetail,
     MobileAssetParam,
@@ -32,6 +33,7 @@ import {
     IconChevronLeft,
     IconClose,
     IconCopy,
+    IconFlask,
     IconPlus,
     IconSearch,
     IconStar,
@@ -45,11 +47,13 @@ interface AssetDetailViewProps {
     inCompare: boolean;
     offlineEnabled: boolean;
     snapshot?: OfflineSnapshot;
+    embedded?: boolean;
     onBack: () => void;
     onToggleStar: (fileName: string) => void;
     onToggleCompare: (fileName: string) => void;
     onSaveSnapshot: (fileName: string, productName: string, detail: MobileAssetDetail) => void;
     onRemoveSnapshot: (fileName: string) => void;
+    onSendToLab?: (labId: MobileLabId, fileName: string, productName: string, detail: MobileAssetDetail) => void;
     onAuthRevoked: () => void;
     onNotify: (msg: string) => void;
 }
@@ -77,30 +81,47 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     inCompare,
     offlineEnabled,
     snapshot,
+    embedded = false,
     onBack,
     onToggleStar,
     onToggleCompare,
     onSaveSnapshot,
     onRemoveSnapshot,
+    onSendToLab,
     onAuthRevoked,
     onNotify,
 }) => {
     const summary = resolved?.asset;
     const [detailTab, setDetailTab] = useState<'params' | 'history'>('params');
+    const [detailTools, setDetailTools] = useState(false);
+    const [labMenuOpen, setLabMenuOpen] = useState(false);
     const [loadState, setLoadState] = useState<{
         file: string;
         detail: MobileAssetDetail | null;
         fromOffline: boolean;
         loading: boolean;
         error: string | null;
-    }>(() => ({
-        file: fileName,
-        detail: snapshot?.detail ?? null,
-        fromOffline: false,
-        loading: true,
-        error: null,
-    }));
+    }>(() => {
+        const cached = getCachedMobileAssetDetail(fileName);
+        if (cached) {
+            return {
+                file: fileName,
+                detail: cached,
+                fromOffline: false,
+                loading: false,
+                error: null,
+            };
+        }
+        return {
+            file: fileName,
+            detail: snapshot?.detail ?? null,
+            fromOffline: false,
+            loading: true,
+            error: null,
+        };
+    });
     const [query, setQuery] = useState('');
+    const deferredQuery = useDeferredValue(query);
     const [hideEmpty, setHideEmpty] = useState(true);
     const [selectedGroupId, setSelectedGroupId] = useState<string>('');
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -114,12 +135,31 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
         error: string | null;
     }>({ file: '', loaded: false, loading: false, entries: [], error: null });
     const [expandedSnapId, setExpandedSnapId] = useState<string | null>(null);
+    const [expandedDiffAllIds, setExpandedDiffAllIds] = useState<Set<string>>(() => new Set());
     const [snapDiffs, setSnapDiffs] = useState<
         Record<string, { loading: boolean; rows?: SnapshotDiffRow[]; error?: string }>
     >({});
 
+    // 左栏连续切换车型时重置历史展开状态，避免旧车快照展开残留
+    useEffect(() => {
+        setExpandedSnapId(null);
+        setSnapDiffs({});
+        setLabMenuOpen(false);
+    }, [fileName]);
+
     useEffect(() => {
         let cancelled = false;
+        const cached = getCachedMobileAssetDetail(fileName);
+        if (cached) {
+            setLoadState({
+                file: fileName,
+                detail: cached,
+                fromOffline: false,
+                loading: false,
+                error: null,
+            });
+            return;
+        }
         const run = async () => {
             setLoadState((prev) => ({
                 file: fileName,
@@ -129,7 +169,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                 error: null,
             }));
             try {
-                const data = await fetchAssetDetail(fileName);
+                const data = await fetchMobileAssetDetailCached(fileName);
                 if (cancelled) return;
                 setLoadState({
                     file: fileName,
@@ -228,32 +268,33 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
         [fieldGroups, selectedGroupId],
     );
 
-    const grouped = useMemo(() => {
+    // 预计算每个参数行的小写检索文本与格式化值，减少输入过滤时的重复计算
+    const indexedParams = useMemo(() => {
         const params = detail?.parameters ?? [];
-        const q = query.trim().toLowerCase();
+        return params.map((p) => {
+            const val = formatParamValue(p.value);
+            const name = (p.name || '').trim();
+            const group = (p.group || '基本参数').trim() || '基本参数';
+            const lowerHay = `${name}\n${val}\n${group}`.toLowerCase();
+            return { param: p, val, name, group, lowerHay };
+        });
+    }, [detail]);
+
+    const grouped = useMemo(() => {
+        const q = deferredQuery.trim().toLowerCase();
         const allowFields = activeFieldGroup ? new Set(activeFieldGroup.fields) : null;
         const groups = new Map<string, MobileAssetParam[]>();
 
-        for (const p of params) {
-            const val = formatParamValue(p.value);
-            if (hideEmpty && !val) continue;
-            const name = (p.name || '').trim();
-            if (allowFields && !allowFields.has(name)) continue;
-            const group = (p.group || '基本参数').trim() || '基本参数';
-            if (
-                q &&
-                !name.toLowerCase().includes(q) &&
-                !val.toLowerCase().includes(q) &&
-                !group.toLowerCase().includes(q)
-            ) {
-                continue;
-            }
-            const list = groups.get(group);
-            if (list) list.push(p);
-            else groups.set(group, [p]);
+        for (const item of indexedParams) {
+            if (hideEmpty && !item.val) continue;
+            if (allowFields && !allowFields.has(item.name)) continue;
+            if (q && !item.lowerHay.includes(q)) continue;
+            const list = groups.get(item.group);
+            if (list) list.push(item.param);
+            else groups.set(item.group, [item.param]);
         }
         return [...groups.entries()];
-    }, [detail, query, hideEmpty, activeFieldGroup]);
+    }, [indexedParams, deferredQuery, hideEmpty, activeFieldGroup]);
 
     const handleShareCard = async () => {
         if (!detail) return;
@@ -307,14 +348,53 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     ].filter(Boolean) as string[];
 
     return (
-        <div>
-            <header className="m-header">
+        <div className={embedded ? 'm-pane-inner' : undefined}>
+            <header className={`m-detail-tools ${embedded ? 'm-pane-header' : 'm-header'}`} data-open={detailTools || detailTab === 'history'}>
                 <div className="m-header-row" style={{ marginBottom: 8 }}>
-                    <button type="button" className="m-btn m-btn-sm" onClick={onBack}>
-                        <IconChevronLeft size={16} />
-                        <span>返回</span>
-                    </button>
+                    {embedded ? (
+                        <div className="m-subtitle" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            参数详情
+                        </div>
+                    ) : (
+                        <button type="button" className="m-btn m-btn-sm" onClick={onBack}>
+                            <IconChevronLeft size={16} />
+                            <span>返回</span>
+                        </button>
+                    )}
                     <div className="m-actions-row">
+                        {onSendToLab && detail && (
+                            <div className="m-lab-send-wrap">
+                                <button
+                                    type="button"
+                                    className="m-btn m-btn-sm m-btn-soft"
+                                    aria-haspopup="menu"
+                                    aria-expanded={labMenuOpen}
+                                    onClick={() => setLabMenuOpen((v) => !v)}
+                                >
+                                    <IconFlask size={14} />
+                                    <span>用于仿真</span>
+                                    <IconChevronDown size={13} />
+                                </button>
+                                {labMenuOpen && (
+                                    <div className="m-lab-send-menu" role="menu">
+                                        {BATCH1_LAB_OPTIONS.map((opt) => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                role="menuitem"
+                                                className="m-lab-send-item"
+                                                onClick={() => {
+                                                    setLabMenuOpen(false);
+                                                    onSendToLab(opt.id, fileName, displayName, detail);
+                                                }}
+                                            >
+                                                <span>{opt.label}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         <button
                             type="button"
                             className={`m-icon-btn ${isStarred ? 'm-icon-btn-star' : ''}`}
@@ -372,7 +452,8 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
 
                 {detailTab === 'params' && (
                     <>
-                        <div className="m-search-box" style={{ marginTop: 8 }}>
+                        <div className="m-detail-search">
+                        <div className="m-search-box">
                             <span className="m-search-icon">
                                 <IconSearch size={16} />
                             </span>
@@ -394,6 +475,11 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                             )}
                         </div>
 
+                        <button type="button" className="m-detail-options"
+                            aria-expanded={detailTools} onClick={() => setDetailTools(v => !v)}>
+                            {detailTools ? '收起' : selectedGroupId ? '已筛选' : fromOffline ? '筛选' : '筛选与版本'}
+                        </button>
+                        </div>
                         <div className="m-chips-wrap">
                             <div className="m-chips">
                                 <button
@@ -526,7 +612,10 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                                                         <div className="m-subtitle">
                                                             与当前活体共有 {diffInfo.rows.length} 项差异（旧快照 → 当前）
                                                         </div>
-                                                        {diffInfo.rows.slice(0, 80).map((row) => (
+                                                        {(expandedDiffAllIds.has(entry.id)
+                                                            ? diffInfo.rows
+                                                            : diffInfo.rows.slice(0, 80)
+                                                        ).map((row) => (
                                                             <div key={row.key} className="m-history-diff-row">
                                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                                                                     <span className={`m-diff-badge m-diff-badge-${row.kind}`}>
@@ -550,8 +639,23 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                                                             </div>
                                                         ))}
                                                         {diffInfo.rows.length > 80 && (
-                                                            <div className="m-subtitle" style={{ textAlign: 'center', paddingTop: 4 }}>
-                                                                已展示前 80 项，其余请在桌面端完整对比。
+                                                            <div style={{ textAlign: 'center', paddingTop: 6 }}>
+                                                                <button
+                                                                    type="button"
+                                                                    className="m-btn m-btn-sm m-btn-soft"
+                                                                    onClick={() => {
+                                                                        setExpandedDiffAllIds((prev) => {
+                                                                            const next = new Set(prev);
+                                                                            if (next.has(entry.id)) next.delete(entry.id);
+                                                                            else next.add(entry.id);
+                                                                            return next;
+                                                                        });
+                                                                    }}
+                                                                >
+                                                                    {expandedDiffAllIds.has(entry.id)
+                                                                        ? '收起至前 80 项'
+                                                                        : `展开全部 ${diffInfo.rows.length} 项差异`}
+                                                                </button>
                                                             </div>
                                                         )}
                                                     </>

@@ -1,4 +1,4 @@
-import { rampEnd, facility, slotMode, site } from '../../../utils/dockFit/ramp';
+import { lipOnFloor, noTailgate, rampEnd, facility, slotMode, site } from '../../../utils/dockFit/ramp';
 // 亮色 CAD 侧视剖面视图（SVG）：支持切换/定位到 Y 截面（中心线/加强筋/首次干涉）、两点测距与高差、字段聚焦高亮
 
 import React, { useMemo, useRef, useState } from 'react';
@@ -86,7 +86,7 @@ const SideSectionView: React.FC<SideSectionViewProps> = ({
     return { a, b, dx, dz, dist, angle };
   }, [pickPts]);
 
-  const quickRibY = scenario.tailgate.ribs[0]?.yCenterMm ?? null;
+  const quickRibY = noTailgate(scenario) ? null : scenario.tailgate.ribs[0]?.yCenterMm ?? null;
   const spacing = [500, 1000, 2000, 5000].find((n) => n * scale > 46) ?? 10000;
   const gridXs: number[] = [];
   for (let x = Math.ceil(worldMinX / spacing) * spacing; x < worldMaxX; x += spacing) gridXs.push(x);
@@ -179,6 +179,7 @@ const SideSectionView: React.FC<SideSectionViewProps> = ({
       {/* SVG 工程剖面图 */}
       <div className="flex-1 min-h-0 relative">
         <svg
+          data-dock-scene=""
           ref={svgRef}
           viewBox={`0 0 ${vbW} ${vbH}`}
           className="w-full h-full cursor-crosshair select-none"
@@ -479,7 +480,7 @@ const SideSectionView: React.FC<SideSectionViewProps> = ({
           {!activeInterferences.length &&
             overlap.isProjectedOverlapping &&
             (() => {
-              const px = slotMode(scenario)
+              const px = lipOnFloor(scenario)
                 ? (pose.vehicleRearCenter[0] + pose.lipTip[0]) / 2
                 : (pose.deckFront[0] + pose.tailgateTip[0]) / 2;
               const pz = Math.max(pose.deckFront[2], pose.tailgateTip[2]) + 150;

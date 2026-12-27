@@ -5,6 +5,7 @@ export * from './grouping';
 export * from './naming';
 export * from './indexMarkdown';
 export * from './zipStoreWriter';
+export * from './zipStoreReader';
 export * from './annotator';
 export * from './manifestOps';
 export * from './agentPrompt';

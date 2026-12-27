@@ -197,26 +197,55 @@ export function buildDockFitTransferFromDesigner(
   };
 }
 
-/** 将整车设计传输载荷只读合并到月台适配场景 */
+/** 将整车设计 / 车型资产 / 现场调研传输载荷只读合并到月台适配场景 */
 export function applyDockFitTransfer(
   scenario: DockFitScenario,
   payload: DockFitTransferPayload,
 ): DockFitScenario {
   const nextFieldMeta = { ...scenario.fieldMeta };
-  const mark = (key: string) => {
-    nextFieldMeta[key] = { quality: 'estimated', source: payload.sourceLabel };
+  const isSurveyOrAsset = payload.sourceLabel.startsWith('现场调研') || payload.sourceLabel.startsWith('车型资产');
+  const mark = (key: string, quality: 'measured' | 'estimated' = isSurveyOrAsset ? 'measured' : 'estimated') => {
+    nextFieldMeta[key] = { quality, source: payload.sourceLabel };
   };
   if (payload.platformHeightMm !== undefined) mark('vehicle.cargoFloorHeightMm');
   if (payload.overallWidthMm !== undefined) mark('vehicle.overallWidthMm');
   if (payload.cargoWidthMm !== undefined) mark('vehicle.rearDoorClearWidthMm');
+  if (payload.tailgateLengthMm !== undefined) mark('tailgate.lengthMm');
+  if (payload.tailgateWidthMm !== undefined) mark('tailgate.widthMm');
+  if (payload.bayDockHeightMm !== undefined) mark('bay.dockHeightMm', 'measured');
+  if (payload.bayOpeningWidthMm !== undefined) mark('bay.openingWidthMm', 'measured');
+  if (payload.bayUnderClearanceDepthMm !== undefined) mark('bay.underClearanceDepthMm', 'measured');
+  if (payload.bayUnderClearanceHeightMm !== undefined) mark('bay.underClearanceHeightMm', 'measured');
+
+  const isBayOnly =
+    payload.stationName !== undefined ||
+    payload.bayDockHeightMm !== undefined ||
+    payload.bayOpeningWidthMm !== undefined;
 
   return {
     ...scenario,
     fieldMeta: nextFieldMeta,
+    bay: {
+      ...scenario.bay,
+      ...(payload.stationName !== undefined ? { stationName: payload.stationName } : {}),
+      ...(payload.bayCode !== undefined ? { bayCode: payload.bayCode } : {}),
+      ...(payload.bayDockHeightMm !== undefined ? { dockHeightMm: payload.bayDockHeightMm } : {}),
+      ...(payload.bayOpeningWidthMm !== undefined ? { openingWidthMm: payload.bayOpeningWidthMm } : {}),
+      ...(payload.bayUnderClearanceDepthMm !== undefined
+        ? { underClearanceDepthMm: payload.bayUnderClearanceDepthMm }
+        : {}),
+      ...(payload.bayUnderClearanceHeightMm !== undefined
+        ? { underClearanceHeightMm: payload.bayUnderClearanceHeightMm }
+        : {}),
+    },
     vehicle: {
       ...scenario.vehicle,
-      modelLabel: payload.sourceLabel,
-      sourceNote: `单向导入自「${payload.sourceLabel}」（不回写原设计）`,
+      ...(!isBayOnly || payload.platformHeightMm !== undefined
+        ? {
+            modelLabel: payload.sourceLabel,
+            sourceNote: `单向导入自「${payload.sourceLabel}」（不回写原数据）`,
+          }
+        : {}),
       cargoFloorHeightMm: payload.platformHeightMm ?? scenario.vehicle.cargoFloorHeightMm,
       overallWidthMm: payload.overallWidthMm ?? scenario.vehicle.overallWidthMm,
       rearDoorClearWidthMm: payload.cargoWidthMm
@@ -228,6 +257,14 @@ export function applyDockFitTransfer(
       rearGroundClearanceMm:
         payload.rearMinGroundClearanceMm ?? scenario.vehicle.rearGroundClearanceMm,
       wheelRadiusMm: payload.wheelRadiusMm ?? scenario.vehicle.wheelRadiusMm,
+    },
+    tailgate: {
+      ...scenario.tailgate,
+      ...(payload.tailgateLengthMm !== undefined ? { lengthMm: payload.tailgateLengthMm } : {}),
+      ...(payload.tailgateWidthMm !== undefined ? { widthMm: payload.tailgateWidthMm } : {}),
+      ...(payload.tailgateRatedLoadKg !== undefined
+        ? { ratedLoadKg: payload.tailgateRatedLoadKg }
+        : {}),
     },
   };
 }

@@ -19,14 +19,14 @@ export async function copyMobileText(text: string): Promise<boolean> {
     textarea.setAttribute('readonly', 'true');
     textarea.style.position = 'fixed';
     textarea.style.top = '0';
-    textarea.style.left = '-9999px';
+    textarea.style.left = '0';
     textarea.style.opacity = '0';
     textarea.style.pointerEvents = 'none';
     document.body.appendChild(textarea);
 
     let ok = false;
     try {
-        textarea.focus();
+        textarea.focus({ preventScroll: true });
         textarea.select();
         textarea.setSelectionRange(0, text.length);
         ok = document.execCommand('copy');

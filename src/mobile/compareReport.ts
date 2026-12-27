@@ -22,7 +22,9 @@ export function formatParamValue(v: unknown): string {
     return String(v).trim();
 }
 
-/** 将 2–5 台车型参数归一化为可横向比对的行矩阵 */
+export const COMPARE_SUMMARY_MAX_DIFFS = 80;
+
+/** 将多台车型参数归一化为可横向比对的行矩阵 */
 export function buildCompareMatrix(entries: CompareVehicleEntry[]): CompareRow[] {
     const rowMap = new Map<string, { group: string; name: string; values: string[] }>();
     const total = entries.length;
@@ -146,11 +148,12 @@ export function generateStandaloneCompareHtml(
 /** 生成适合直接粘贴到微信/钉钉聊天的纯文本差异摘要 */
 export function generateCompareTextSummary(entries: CompareVehicleEntry[], rows: CompareRow[]): string {
     const names = entries.map((e, i) => `${i + 1}. ${e.productName}`).join('\n');
-    const diffRows = rows.filter((r) => !r.allEmpty && r.hasDiff).slice(0, 30);
+    const allDiffs = rows.filter((r) => !r.allEmpty && r.hasDiff);
+    const diffRows = allDiffs.slice(0, COMPARE_SUMMARY_MAX_DIFFS);
     const lines = diffRows.map(
         (r) => `• ${r.name}：${r.values.map((v, i) => `[${i + 1}] ${v || '—'}`).join(' ｜ ')}`,
     );
-    return `【车型参数对比摘要（${entries.length} 台车）】\n${names}\n\n核心差异（共 ${rows.filter((r) => !r.allEmpty && r.hasDiff).length} 项，展示前 ${diffRows.length} 项）：\n${lines.join('\n')}`;
+    return `【车型参数对比摘要（${entries.length} 台车）】\n${names}\n\n核心差异（共 ${allDiffs.length} 项，展示前 ${diffRows.length} 项）：\n${lines.join('\n')}`;
 }
 
 /** 优先调起移动端原生系统分享（可直接发微信），不支持时自动降级为文件下载 */

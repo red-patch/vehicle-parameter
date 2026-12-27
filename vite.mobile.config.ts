@@ -1,7 +1,27 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
+
+function readPackageVersion(): string {
+    try {
+        const raw = fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8');
+        const parsed = JSON.parse(raw) as { version?: string };
+        return typeof parsed.version === 'string' && parsed.version.trim()
+            ? parsed.version.trim()
+            : '0.0.0';
+    } catch {
+        return '0.0.0';
+    }
+}
+
+function makeBuildId(isBuild: boolean): string {
+    if (!isBuild) return 'dev';
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+}
 
 /**
  * `npm run dev:mobile:mock`（仅本地开发调试用，不影响 `build:mobile` 生产产物）：
@@ -108,6 +128,19 @@ function mobileMockApi(): Plugin {
             server.middlewares.use((req, res, next) => {
                 const rawUrl = req.url ?? '/';
                 const [pathname] = rawUrl.split('?');
+                if (pathname === '/version.json') {
+                    res.statusCode = 200;
+                    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-store');
+                    res.end(
+                        JSON.stringify({
+                            version: readPackageVersion(),
+                            buildId: 'dev',
+                            builtAtMs: Date.now(),
+                        }),
+                    );
+                    return;
+                }
                 if (!pathname.startsWith('/api/')) {
                     next();
                     return;
@@ -168,6 +201,14 @@ function mobileMockApi(): Plugin {
                         products: [mockAssets[0].productName, mockAssets[1].productName, mockAssets[2].productName],
                         updatedAtMs: Date.now(),
                     });
+                    return;
+                }
+                if (pathname === '/api/dock-fit/scenarios') {
+                    sendJson(200, []);
+                    return;
+                }
+                if (pathname === '/api/adas-scenario/scenarios') {
+                    sendJson(200, []);
                     return;
                 }
                 if (pathname === '/api/field-groups') {
@@ -305,12 +346,33 @@ function mobileMockApi(): Plugin {
 }
 
 /**
- * 构建期向 `sw.js` 注入带 hash 的静态资源 precache 清单与版本化 CACHE_NAME，
- * 避免桌面端发版后手机离线冷启动出现 `index.html` 与旧 JS hash 错配白屏。
+ * 构建期向 `sw.js` 注入两级缓存清单与 `labs-manifest.json`：
+ * - Tier 1（核心壳预缓存）：HTML、图标、入口 JS/CSS、`FieldSurveyView` chunk，保持移动首屏秒开；
+ * - Tier 2（实验室运行时缓存）：`MobileLabHost`、`vendor-antd`、`vendor-three` 及全部实验室异步 chunk，
+ *   首次点开按需缓存，并导出 `labs-manifest.json` 供「一键离线预载」消费。
  */
-function mobileSwPrecache(): Plugin {
+function mobileSwPrecache(versionInfo: { version: string; buildId: string; builtAtMs: number }): Plugin {
     let resolvedOutDir = path.resolve(__dirname, 'src-tauri/mobile-dist');
-    const emittedAssets = new Set<string>(['./', './index.html', './manifest.webmanifest', './icon.svg']);
+    const baseShellAssets = new Set<string>([
+        './',
+        './index.html',
+        './manifest.webmanifest',
+        './icon.svg',
+        './apple-touch-icon.png',
+        './icon-192.png',
+        './icon-512.png',
+        './maskable-512.png',
+    ]);
+    const shellAssetEntries = new Set<string>();
+
+    const isTier1AssetFile = (relFile: string): boolean => {
+        const clean = path.posix.basename(relFile);
+        return (
+            clean.startsWith('index-') ||
+            clean.startsWith('FieldSurveyView-') ||
+            clean.startsWith('surveyDockBridge-')
+        );
+    };
 
     return {
         name: 'vpw-mobile-sw-precache',
@@ -319,35 +381,89 @@ function mobileSwPrecache(): Plugin {
             resolvedOutDir = path.resolve(config.root, config.build.outDir);
         },
         generateBundle(_options, bundle) {
-            for (const fileName of Object.keys(bundle)) {
+            for (const [fileName, chunk] of Object.entries(bundle)) {
                 if (fileName === 'sw.js' || fileName.endsWith('.map')) continue;
-                emittedAssets.add(`./${fileName.replace(/^\.?\//, '')}`);
+                if (chunk.type === 'chunk' && chunk.isEntry) {
+                    shellAssetEntries.add(`./${fileName.replace(/^\.?\//, '')}`);
+                    const meta = (chunk as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata;
+                    if (meta?.importedCss) {
+                        for (const css of meta.importedCss) {
+                            shellAssetEntries.add(`./${css.replace(/^\.?\//, '')}`);
+                        }
+                    }
+                } else if (isTier1AssetFile(fileName)) {
+                    shellAssetEntries.add(`./${fileName.replace(/^\.?\//, '')}`);
+                }
             }
         },
         closeBundle() {
             const swPath = path.join(resolvedOutDir, 'sw.js');
             if (!fs.existsSync(swPath)) return;
+
+            const shellList = new Set<string>([...baseShellAssets, ...shellAssetEntries]);
+            const labList: Array<{ path: string; bytes: number }> = [];
+
             const assetsDir = path.join(resolvedOutDir, 'assets');
             if (fs.existsSync(assetsDir)) {
                 for (const entry of fs.readdirSync(assetsDir)) {
                     if (entry.endsWith('.map')) continue;
-                    emittedAssets.add(`./assets/${entry}`);
+                    const rel = `./assets/${entry}`;
+                    if (shellList.has(rel) || isTier1AssetFile(entry)) {
+                        shellList.add(rel);
+                    } else {
+                        const stat = fs.statSync(path.join(assetsDir, entry));
+                        labList.push({ path: rel, bytes: stat.size });
+                    }
                 }
             }
-            const precacheList = [...emittedAssets].sort();
-            const hashInput = precacheList.join('|');
-            let hash = 2166136261;
-            for (let i = 0; i < hashInput.length; i++) {
-                hash ^= hashInput.charCodeAt(i);
-                hash = Math.imul(hash, 16777619) >>> 0;
+
+            const sortedShell = [...shellList].sort();
+            const sortedLabs = labList.sort((a, b) => a.path.localeCompare(b.path));
+            const sortedLabPaths = sortedLabs.map((f) => f.path);
+
+            // public 图标、清单和入口没有文件名指纹，同名替换也必须更新离线缓存。
+            const shellHash = createHash('sha256').update(sortedShell.join('|'));
+            for (const file of sortedShell) {
+                if (file !== './' && !file.startsWith('./assets/')) {
+                    shellHash.update(fs.readFileSync(path.join(resolvedOutDir, file)));
+                }
             }
-            const cacheName = `vpw-mobile-shell-${hash.toString(16)}`;
+            const shellCacheName = `vpw-mobile-shell-${shellHash.digest('hex').slice(0, 16)}`;
+
+            const labsHash = createHash('sha256').update(
+                sortedLabs.map((f) => `${f.path}:${f.bytes}`).join('|'),
+            );
+            const labsCacheName = `vpw-mobile-labs-${labsHash.digest('hex').slice(0, 16)}`;
+
+            const labsManifest = {
+                cacheName: labsCacheName,
+                totalBytes: sortedLabs.reduce((acc, f) => acc + f.bytes, 0),
+                files: sortedLabs,
+            };
+            fs.writeFileSync(
+                path.join(resolvedOutDir, 'labs-manifest.json'),
+                JSON.stringify(labsManifest, null, 2),
+                'utf-8',
+            );
+
+            // version.json 仅用于服务端实时版本探测，绝不加入 PRECACHE_ASSETS / LABS_ASSETS
+            fs.writeFileSync(
+                path.join(resolvedOutDir, 'version.json'),
+                JSON.stringify(versionInfo, null, 2),
+                'utf-8',
+            );
+
             const raw = fs.readFileSync(swPath, 'utf-8');
             const updated = raw
-                .replace("'__VPW_SW_CACHE__'", JSON.stringify(cacheName))
+                .replace("'__VPW_SW_CACHE__'", JSON.stringify(shellCacheName))
                 .replace(
                     /\/\*__VPW_SW_PRECACHE__\*\/\s*\[[^\]]*\]/,
-                    JSON.stringify(precacheList),
+                    JSON.stringify(sortedShell),
+                )
+                .replace("'__VPW_SW_LABS_CACHE__'", JSON.stringify(labsCacheName))
+                .replace(
+                    /\/\*__VPW_SW_LABS_ASSETS__\*\/\s*\[[^\]]*\]/,
+                    JSON.stringify(sortedLabPaths),
                 );
             fs.writeFileSync(swPath, updated, 'utf-8');
         },
@@ -355,15 +471,25 @@ function mobileSwPrecache(): Plugin {
 }
 
 /**
- * 移动端只读视图 + 离线现场调研 PWA 独立构建：
- * - 严格与桌面端解耦：零 antd / xlsx / three 依赖
+ * 移动端只读视图 + 离线现场调研 + 按需实验室 PWA 独立构建：
+ * - 移动核心壳保持零 antd / xlsx / three 依赖（仅经 MobileLabHost 异步分片按需加载）
  * - `base: './'` 确保相对路径天然兼容自建中继 `/c/<token>/` 前缀与根路径隧道
  * - 产物输出到 `src-tauri/mobile-dist/`，由 `src-tauri/build.rs` 编译期嵌入二进制
  */
-export default defineConfig({
+export default defineConfig(({ command }) => {
+    const version = readPackageVersion();
+    const buildId = makeBuildId(command === 'build');
+    const versionInfo = { version, buildId, builtAtMs: Date.now() };
+    return {
     root: path.resolve(__dirname, 'src/mobile'),
     base: './',
-    plugins: [react(), mobileMockApi(), mobileSwPrecache()],
+    cacheDir: path.resolve(__dirname, 'node_modules/.vite-mobile'),
+    define: {
+        __APP_COMMIT__: JSON.stringify(''),
+        __MOBILE_APP_VERSION__: JSON.stringify(version),
+        __MOBILE_BUILD_ID__: JSON.stringify(buildId),
+    },
+    plugins: [react(), mobileMockApi(), mobileSwPrecache(versionInfo)],
     server: {
         fs: {
             allow: [path.resolve(__dirname, 'src')],
@@ -374,6 +500,28 @@ export default defineConfig({
         emptyOutDir: true,
         target: 'es2020',
         sourcemap: false,
-        cssCodeSplit: false,
+        cssCodeSplit: true,
+        chunkSizeWarningLimit: 1200,
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    if (
+                        id.includes('node_modules/three') ||
+                        id.includes('node_modules/@react-three')
+                    ) {
+                        return 'vendor-three';
+                    }
+                    if (
+                        id.includes('node_modules/antd') ||
+                        id.includes('node_modules/@ant-design') ||
+                        id.includes('node_modules/rc-')
+                    ) {
+                        return 'vendor-antd';
+                    }
+                    return undefined;
+                },
+            },
+        },
     },
+};
 });

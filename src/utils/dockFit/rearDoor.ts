@@ -362,7 +362,7 @@ export function solveDoorTailgateClearance(
   const rootLocalX = getRootLocalOffsetX(s, liftOffsetMm);
   const rootLocalZ = liftOffsetMm;
 
-  if (!isSwingDoor(s)) {
+  if (s.scenarioType === 'E_direct_floor' || !isSwingDoor(s)) {
     return {
       applicable: false,
       timing,

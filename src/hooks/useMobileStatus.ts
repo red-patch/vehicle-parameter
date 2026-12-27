@@ -32,6 +32,7 @@ export interface MobileStatus {
     devices: MobileDeviceInfo[];
     publicUrl: string | null;
     manualPublicUrl: string | null;
+    mobileUiVersion?: string | null;
     relay: RelayStatus;
 }
 

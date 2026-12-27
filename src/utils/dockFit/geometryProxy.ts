@@ -1,4 +1,4 @@
-import { plainDockMode, site, slotMode } from './ramp';
+import { noTailgate, plainDockMode, site, slotMode } from './ramp';
 import { mechanismLinks } from './linkage';
 import { vecDist } from './math3d';
 import { gateSections, invalidCut, cutSides, shoulderGap } from './notch';
@@ -437,7 +437,7 @@ export function buildSceneProxies(scenario: DockFitScenario, pose: DockPoseSnaps
       'vehicle_floor',
       '车厢地板',
       pose.vehicleTransform,
-      slotMode(scenario) ? 0 : -rearProt,
+      slotMode(scenario) || noTailgate(scenario) ? 0 : -rearProt,
       cargoL,
       -vehW / 2,
       vehW / 2,
@@ -457,7 +457,7 @@ export function buildSceneProxies(scenario: DockFitScenario, pose: DockPoseSnaps
       'vehicle_body',
       '左侧车厢后框',
       pose.vehicleTransform,
-      0,
+      noTailgate(scenario) ? -rearProt : 0,
       cargoL,
       clearDoorW / 2,
       clearDoorW / 2 + doorSideSpan,
@@ -471,7 +471,7 @@ export function buildSceneProxies(scenario: DockFitScenario, pose: DockPoseSnaps
       'vehicle_body',
       '右侧车厢后框',
       pose.vehicleTransform,
-      0,
+      noTailgate(scenario) ? -rearProt : 0,
       cargoL,
       -clearDoorW / 2 - doorSideSpan,
       -clearDoorW / 2,
@@ -529,6 +529,11 @@ export function buildSceneProxies(scenario: DockFitScenario, pose: DockPoseSnaps
         frameTopZ,
       ),
     );
+  }
+
+  if (noTailgate(scenario)) {
+    addFacility(proxies, scenario, pose, wallHalfW);
+    return proxies;
   }
 
   // 6. 液压尾板主体（含端部斜面楔形）

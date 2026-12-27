@@ -80,7 +80,13 @@ function normalizeZipPath(rawPath: string): string {
 }
 
 function isSliceable(data: Uint8Array | string | SliceableBinary): data is SliceableBinary {
-  return typeof data === 'object' && !(data instanceof Uint8Array) && typeof data.slice === 'function';
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    !ArrayBuffer.isView(data) &&
+    typeof data.slice === 'function' &&
+    typeof data.size === 'number'
+  );
 }
 
 const MAX_UINT32 = 0xffffffff;

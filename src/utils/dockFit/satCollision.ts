@@ -9,7 +9,7 @@ import {
 } from './geometryProxy';
 import { evaluatePoseAt } from './kinematics';
 import { lerp, makePairKey, vecCross, vecDot, vecNorm, vecScale } from './math3d';
-import { plainDockMode, tailgateOnTopMode } from './ramp';
+import { lipOnFloor, plainDockMode, tailgateOnTopMode } from './ramp';
 import {
   DOCK_TOLERANCES,
   type DockFitScenario,
@@ -253,7 +253,7 @@ export function solveContactLanding(scenario: DockFitScenario): {
   contactStopInfo: NonNullable<MotionTimeline['contactStopInfo']>;
 } {
   if (!tailgateOnTopMode(scenario)) {
-    const direct = scenario.scenarioType === 'C_slot';
+    const direct = lipOnFloor(scenario);
     const target = direct ? '车厢地板' : '尾板上表面';
     const highAngle = Math.min(scenario.deck.maxPitchDeg, Math.max((scenario.deck.pitchDeg ?? 0) + 8, 6));
     const lowAngle = scenario.deck.minPitchDeg;

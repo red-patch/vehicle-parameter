@@ -99,6 +99,7 @@ export function useSurveyMediaCapture({
         subjectId: parentItem.subjectId,
         pinId: parentItem.pinId,
         role: 'voice_note',
+        voiceParentId: parentItem.id,
         caption: parentItem.caption ? `${parentItem.caption} 语音备注` : '现场短语音备注',
         tags: [],
         dimensions: [],

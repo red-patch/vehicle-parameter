@@ -96,9 +96,8 @@ export class DockVideoRecorder {
   private chunks: Blob[] = [];
   private format: SupportedVideoFormat | null = null;
   private stopPromise: Promise<Blob> | null = null;
-  private svgBusy = false;
   private cachedSvgImg: HTMLImageElement | null = null;
-  private lastSvgUrl: string | null = null;
+  private pendingSvg: HTMLImageElement | null = null;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -111,7 +110,19 @@ export class DockVideoRecorder {
     this.ctx = ctx;
   }
 
-  start(fps = 30): SupportedVideoFormat {
+  start(source: HTMLCanvasElement | SVGSVGElement | null, meta: VideoFrameMeta, fps = 30): SupportedVideoFormat | null {
+    // 侧栏收起后，Three.js 的绘图缓冲区可能仍沿用上一次布局。
+    if (source instanceof HTMLCanvasElement && source.parentElement) {
+      const { width, height } = source.parentElement.getBoundingClientRect();
+      if (!width || !height || Math.abs(source.width / source.height - width / height) > 0.01) return null;
+    }
+    // captureStream 可能立即采样，必须先画好零秒的完整画面。
+    if (!this.captureFrame(source, meta)) return null;
+    if (source instanceof HTMLCanvasElement) {
+      // WebGL 调整分辨率后可能暂时只有清屏色。只在启动时检查画面中央横线。
+      const row = this.ctx.getImageData(0, VIDEO_H / 2, VIDEO_W, 1).data;
+      if (!row.some((value, i) => value !== row[i % 4])) return null;
+    }
     const fmt = pickSupportedVideoMime();
     if (!fmt) {
       throw new Error('当前环境不支持本地视频录制（缺少 MediaRecorder）');
@@ -140,8 +151,7 @@ export class DockVideoRecorder {
   }
 
   private scheduleSvgRaster(svg: SVGSVGElement) {
-    if (this.svgBusy) return;
-    this.svgBusy = true;
+    if (this.pendingSvg) return;
     try {
       const clone = svg.cloneNode(true) as SVGSVGElement;
       const vb = svg.viewBox?.baseVal;
@@ -161,19 +171,19 @@ export class DockVideoRecorder {
       const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const img = new Image();
+      this.pendingSvg = img;
       img.onload = () => {
-        if (this.lastSvgUrl) URL.revokeObjectURL(this.lastSvgUrl);
-        this.lastSvgUrl = url;
+        URL.revokeObjectURL(url);
         this.cachedSvgImg = img;
-        this.svgBusy = false;
+        this.pendingSvg = null;
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
-        this.svgBusy = false;
+        this.pendingSvg = null;
       };
       img.src = url;
     } catch {
-      this.svgBusy = false;
+      this.pendingSvg = null;
     }
   }
 
@@ -201,23 +211,18 @@ export class DockVideoRecorder {
     source: HTMLCanvasElement | SVGSVGElement | null,
     meta: VideoFrameMeta,
   ) {
+    if (!source) return false;
+    if (source instanceof SVGSVGElement) this.scheduleSvgRaster(source);
+    const image = source instanceof HTMLCanvasElement ? source : this.cachedSvgImg;
+    if (!image) return false;
+    const w = image instanceof HTMLCanvasElement ? image.width : image.naturalWidth;
+    const h = image instanceof HTMLCanvasElement ? image.height : image.naturalHeight;
+    if (!w || !h) return false;
+
     const ctx = this.ctx;
     ctx.fillStyle = P.studioBg;
     ctx.fillRect(0, 0, VIDEO_W, VIDEO_H);
-
-    // 1) 主画面区域（y: 64..1028）
-    if (source instanceof HTMLCanvasElement) {
-      this.drawSourceFit(source, source.width, source.height);
-    } else if (source instanceof SVGSVGElement) {
-      this.scheduleSvgRaster(source);
-      if (this.cachedSvgImg) {
-        this.drawSourceFit(
-          this.cachedSvgImg,
-          this.cachedSvgImg.naturalWidth || VIDEO_W,
-          this.cachedSvgImg.naturalHeight || VIDEO_H - HEADER_H - FOOTER_H,
-        );
-      }
-    }
+    this.drawSourceFit(image, w, h);
 
     // 2) 顶栏信息条（64px）
     ctx.fillStyle = P.white;
@@ -292,6 +297,7 @@ export class DockVideoRecorder {
     ctx.font = '500 18px "SF Mono", "Menlo", monospace';
     ctx.fillStyle = P.textSecondary;
     ctx.fillText(meta.metricsText, VIDEO_W - 28, footY + FOOTER_H / 2 + 2);
+    return true;
   }
 
   stop(): Promise<Blob> {
@@ -331,9 +337,10 @@ export class DockVideoRecorder {
       this.stream = null;
     }
     this.recorder = null;
-    if (this.lastSvgUrl) {
-      URL.revokeObjectURL(this.lastSvgUrl);
-      this.lastSvgUrl = null;
+    if (this.pendingSvg) {
+      this.pendingSvg.onload = this.pendingSvg.onerror = null;
+      URL.revokeObjectURL(this.pendingSvg.src);
+      this.pendingSvg = null;
     }
     this.cachedSvgImg = null;
   }

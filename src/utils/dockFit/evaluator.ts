@@ -1,5 +1,5 @@
 import { finalHits, reach, tipInsideSlot } from './limits';
-import { facility, facilityErrors, plainDockMode, slotMode, tailgateOnTopMode } from './ramp';
+import { noTailgate, facility, facilityErrors, plainDockMode, slotMode, tailgateOnTopMode } from './ramp';
 import { invalidCut, cutSides, ribConflicts, shoulderGap } from './notch';
 // 月台适配四态评估汇总器（最终搭接态 + 全过程动态干涉双路评估，零 Three.js 依赖）
 // 四态优先级：fail > indeterminate > pending_confirm > pass
@@ -101,7 +101,7 @@ export function evaluateDockFit(
   // 4) 收集最终搭接结论原因
   const finalReasons: VerdictReason[] = [];
 
-  const problem = invalidCut(scenario.tailgate);
+  const problem = !noTailgate(scenario) && invalidCut(scenario.tailgate);
   if (problem)
     finalReasons.push({
       status: 'fail',
@@ -109,7 +109,7 @@ export function evaluateDockFit(
       title: '缺口尺寸无效，显示原板',
       detail: problem,
     });
-  const ribs = ribConflicts(scenario.tailgate);
+  const ribs = noTailgate(scenario) ? [] : ribConflicts(scenario.tailgate);
   if (ribs.length)
     finalReasons.push({
       status: 'fail',
@@ -117,7 +117,7 @@ export function evaluateDockFit(
       title: '缺口侵入加强筋',
       detail: '冲突筋中心 Y（mm） ' + ribs.map((r) => r.yCenterMm).join('、'),
     });
-  if (cutSides(scenario.tailgate).some((side) => side.w))
+  if (!noTailgate(scenario) && cutSides(scenario.tailgate).some((side) => side.w))
     finalReasons.push({
       status: 'pending_confirm',
       category: 'data_quality',
@@ -286,7 +286,7 @@ export function evaluateDockFit(
     });
   }
 
-  if (facility(scenario)) {
+  if (facility(scenario) || noTailgate(scenario)) {
     const r = reach(scenario, finalPose);
     const failed = (title: string, detail: string) =>
       finalReasons.push({ status: 'fail', category: 'reachability', title, detail });
@@ -385,6 +385,7 @@ export function evaluateDockFit(
     category: 'data_quality',
     title: '示意轨迹未实测校准',
     detail:
+      noTailgate(scenario) ? '倒车、开门与板舌翻转轨迹待现场实测校准' :
       scenario.tailgate.kinematicsMode === 'cantilever_four_bar'
         ? '摆臂和油缸按示意外包尺寸检查场地干涉，轨迹待实测校准'
         : '当前采用垂直直轨简化模板，需现场视频与支点轨迹校准',
@@ -429,7 +430,7 @@ export function evaluateDockFit(
     unknownFieldsCount: unknownCount,
     doorClearance,
     uncoveredChecks: [
-      '机构内部自碰撞与油缸真实行程',
+      ...(noTailgate(scenario) ? [] : ['机构内部自碰撞与油缸真实行程']),
       '悬架变形、轮胎变形及左右侧倾',
       '实测时间采样轨迹校准（V2 纳入）',
       '通行设备离散轮组双向滚动扫掠与货叉底盘最低点检查（V2 纳入）',

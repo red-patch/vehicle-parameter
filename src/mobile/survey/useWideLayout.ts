@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export function useWideLayout(query = '(min-width: 760px)'): boolean {
+export function useWideLayout(query = '(min-width: 640px)'): boolean {
   const [matches, setMatches] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(query).matches

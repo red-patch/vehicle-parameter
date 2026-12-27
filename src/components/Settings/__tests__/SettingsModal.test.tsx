@@ -46,7 +46,7 @@ vi.mock('../../../store/regulationStore', () => ({
 }));
 
 import SettingsModal from '../SettingsModal';
-import { formatAppVersion } from '../../../constants/app';
+import { formatAppVersion, formatDesktopBuildBadge } from '../../../constants/app';
 import { version as pkgVersion } from '../../../../package.json';
 
 /** 每个用例前把 store 复位——SettingsModal 直接读它，不通过 props */
@@ -140,6 +140,12 @@ describe('SettingsModal', () => {
         expect(formatAppVersion('4.16.0', '329a5ba')).toBe('v4.16.0 (329a5ba)');
         expect(formatAppVersion('4.16.0', '  329a5ba  ')).toBe('v4.16.0 (329a5ba)');
         expect(formatAppVersion('4.16.0', '')).toBe('v4.16.0');
+    });
+
+    it('formatDesktopBuildBadge 带 buildId 时显示构建号，空值时回退纯版本号', () => {
+        expect(formatDesktopBuildBadge('4.17.0', '1227-1600')).toBe('v4.17.0 · 1227-1600');
+        expect(formatDesktopBuildBadge('4.17.0', '  1227-1600.1  ')).toBe('v4.17.0 · 1227-1600.1');
+        expect(formatDesktopBuildBadge('4.17.0', '')).toBe('v4.17.0');
     });
 
     it('侧栏底栏渲染格式化后的版本号', () => {

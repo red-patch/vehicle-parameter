@@ -132,7 +132,7 @@ const RearDoorFields: React.FC<RearDoorFieldsProps> = ({ scenario, evaluation, o
                 }
               />
             </div>
-            {timing === 'before_dock' && (
+            {scenario.scenarioType !== 'E_direct_floor' && timing === 'before_dock' && (
               <div>
                 <div className="text-3">开门尾板角 (°)</div>
                 <InputNumber
@@ -153,7 +153,7 @@ const RearDoorFields: React.FC<RearDoorFieldsProps> = ({ scenario, evaluation, o
             )}
           </div>
 
-          {timing === 'before_dock' && v.doorPrepTailgatePitchDeg != null && (
+          {scenario.scenarioType !== 'E_direct_floor' && timing === 'before_dock' && v.doorPrepTailgatePitchDeg != null && (
             <Button
               size="small"
               block

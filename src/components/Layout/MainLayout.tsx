@@ -42,7 +42,9 @@ import { useClearWorkspace } from '../ParameterWorkbench/AssetPool/useClearWorks
 import SettingsModal from '../Settings/SettingsModal';
 import GlobalSearchModal from '../GlobalSearch/GlobalSearchModal';
 import MobileStatusPill from './MobileStatusPill';
-import { APP_NAME } from '../../constants/app';
+import { APP_COMMIT, APP_NAME, formatDesktopBuildBadge } from '../../constants/app';
+import { useDesktopBuildId } from '../../hooks/useDesktopBuildId';
+import { version as pkgVersion } from '../../../package.json';
 import { findSaveButton, findSearchInput, findTopmostCloseButton, isInsideOverlay } from '../../utils/hotkeyScope';
 import { useValueChanged } from '../../hooks/useValueChanged';
 
@@ -132,6 +134,7 @@ const findNavMeta = (tabKey: string): { groupLabel: string; itemLabel: string } 
 
 const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', onTabChange }) => {
     const { isDarkMode, toggleDarkMode } = useThemeStore();
+    const desktopBuildId = useDesktopBuildId();
     const assetLibraryPath = useVehicleStore((state) => state.assetLibraryPath);
     const selectedProductNames = useVehicleStore((state) => state.selectedProductNames) ?? EMPTY_SELECTED;
     const removeActiveAsset = useVehicleStore((state) => state.removeActiveAsset);
@@ -360,6 +363,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     </button>
                 </Tooltip>
 
+                <img src="/app-icon.png" alt="" draggable={false} className="hidden md:block w-5 h-5 shrink-0 pointer-events-none" />
                 <span
                     data-testid="app-title"
                     data-tauri-drag-region
@@ -367,6 +371,17 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                 >
                     {APP_NAME}
                 </span>
+                <Tooltip
+                    placement="bottom"
+                    title={`桌面端 v${pkgVersion}${desktopBuildId ? ` · 构建 ${desktopBuildId}` : ''}${APP_COMMIT ? ` · Git ${APP_COMMIT}` : ''}`}
+                >
+                    <span
+                        data-testid="desktop-version-badge"
+                        className="hidden lg:inline font-mono text-caption text-3 tabular-nums whitespace-nowrap"
+                    >
+                        {formatDesktopBuildBadge(pkgVersion, desktopBuildId)}
+                    </span>
+                </Tooltip>
 
                 <span data-tauri-drag-region className="hidden md:inline h-3.5 w-px bg-[var(--border-default)] shrink-0" />
 

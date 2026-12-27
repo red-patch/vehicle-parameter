@@ -126,7 +126,6 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
   const recordFmtRef = useRef<SupportedVideoFormat | null>(null);
   const isRecordingRef = useRef(false);
   const finishTimerRef = useRef<number | null>(null);
-  const startRecordRafRef = useRef<number | null>(null);
   const prevPanelsBeforeRecordRef = useRef<{ left: boolean; right: boolean } | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const frameMetaRef = useRef<VideoFrameMeta>({
@@ -279,10 +278,6 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
     }
-    if (startRecordRafRef.current !== null) {
-      cancelAnimationFrame(startRecordRafRef.current);
-      startRecordRafRef.current = null;
-    }
     const prevPanels = prevPanelsBeforeRecordRef.current;
     prevPanelsBeforeRecordRef.current = null;
     if (prevPanels) {
@@ -295,7 +290,10 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
     recordFmtRef.current = null;
     isRecordingRef.current = false;
     setIsRecording(false);
-    if (!recorder || !fmt) return;
+    if (!recorder || !fmt) {
+      recorder?.dispose();
+      return;
+    }
     try {
       const blob = await recorder.stop();
       if (!blob || blob.size === 0) {
@@ -370,6 +368,9 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
   useEffect(() => {
     if (!isRecording) return;
     let rafId = 0;
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    const deadline = performance.now() + 5000;
     let lastCap = 0;
     const pump = (now: number) => {
       if (now - lastCap >= 32) {
@@ -378,24 +379,40 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
         const source =
           viewMode === '3d'
             ? container?.querySelector('canvas') ?? null
-            : container?.querySelector('svg') ?? null;
-        recorderRef.current?.captureFrame(source, frameMetaRef.current);
+            : container?.querySelector<SVGSVGElement>('svg[data-dock-scene]') ?? null;
+        if (recordFmtRef.current) {
+          recorder.captureFrame(source, frameMetaRef.current);
+        } else {
+          try {
+            const fmt = recorder.start(source, frameMetaRef.current);
+            if (fmt) {
+              recordFmtRef.current = fmt;
+              setIsPlaying(true);
+              message.info(`开始录制 1080P 高清动画（${fmt.ext.toUpperCase()}），播放结束后将自动保存…`);
+            } else if (now >= deadline) {
+              throw new Error('等待场景超时');
+            }
+          } catch {
+            void finishRecording();
+            message.error('启动视频录制失败，请重试');
+            return;
+          }
+        }
       }
       rafId = requestAnimationFrame(pump);
     };
-    rafId = requestAnimationFrame(pump);
+    // 先留一帧让侧栏收起后的 ResizeObserver 更新 SVG 视口和 3D 画布尺寸。
+    rafId = requestAnimationFrame(() => {
+      rafId = requestAnimationFrame(pump);
+    });
     return () => cancelAnimationFrame(rafId);
-  }, [isRecording, viewMode]);
+  }, [isRecording, viewMode, finishRecording]);
 
   useEffect(() => {
     return () => {
       if (finishTimerRef.current !== null) {
         window.clearTimeout(finishTimerRef.current);
         finishTimerRef.current = null;
-      }
-      if (startRecordRafRef.current !== null) {
-        cancelAnimationFrame(startRecordRafRef.current);
-        startRecordRafRef.current = null;
       }
       prevPanelsBeforeRecordRef.current = null;
       isRecordingRef.current = false;
@@ -447,7 +464,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
   }, [isPlaying, workMode, active, playbackSpeed, timeline.totalDurationSec, firstHit, finishRecording]);
 
   const handleToggleRecord = () => {
-    if (isRecordingRef.current || startRecordRafRef.current !== null) {
+    if (isRecordingRef.current) {
       setIsPlaying(false);
       void finishRecording();
       return;
@@ -465,30 +482,15 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
     setPreferSample(false);
     playhead.current = 0;
     setCurrentTimeSec(0);
-    // 先等两帧让左右栏收起、画布完成宽屏 1080P 超采样布局与首帧渲染
-    startRecordRafRef.current = requestAnimationFrame(() => {
-      startRecordRafRef.current = requestAnimationFrame(() => {
-        startRecordRafRef.current = null;
-        try {
-          const recorder = new DockVideoRecorder();
-          const startedFmt = recorder.start(30);
-          recorderRef.current = recorder;
-          recordFmtRef.current = startedFmt;
-          isRecordingRef.current = true;
-          setIsRecording(true);
-          setIsPlaying(true);
-          message.info(`开始录制 1080P 高清动画（${startedFmt.ext.toUpperCase()}），播放结束后将自动保存…`);
-        } catch {
-          const prevPanels = prevPanelsBeforeRecordRef.current;
-          prevPanelsBeforeRecordRef.current = null;
-          if (prevPanels) {
-            setLeftCollapsed(prevPanels.left);
-            setRightCollapsed(prevPanels.right);
-          }
-          message.error('启动视频录制失败，请重试');
-        }
-      });
-    });
+    setIsPlaying(false);
+    try {
+      recorderRef.current = new DockVideoRecorder();
+      isRecordingRef.current = true;
+      setIsRecording(true);
+    } catch {
+      void finishRecording();
+      message.error('启动视频录制失败，请重试');
+    }
   };
 
   const handleSelectScenario = (target: DockFitScenario) => {
@@ -614,6 +616,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
         onToggleRight={() => setRightCollapsed((c) => !c)}
         onBridge={(mode) => {
           const next = withBridge(scenario, mode);
+          setFocusedFieldKey(null);
           setScenario(next);
           setPreviewCandidate(null);
           if (mode !== 'C_slot') setRightTab('verdict');
@@ -691,7 +694,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
           >
             {/* 画布左上悬浮工具胶囊：视图切换 + 3D 透视/轨迹开关 */}
             <div
-              className="absolute top-2.5 left-2.5 flex items-center gap-1 p-1 rounded-md border border-default"
+              className="dock-view-tools absolute top-2.5 left-2.5 flex items-center gap-1 p-1 rounded-md border border-default"
               style={{ background: 'var(--surface-elevated)', zIndex: 'var(--z-sticky)' }}
             >
               <Segmented
@@ -709,7 +712,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
               />
               {viewMode === '3d' && (
                 <>
-                  <Tooltip title="透视近侧月台墙体与车厢侧壁，直看槽内尾板与液压缸">
+                  <Tooltip title="透视近侧月台墙体与车厢侧壁">
                     <Button
                       size="small"
                       type={xrayDock ? 'primary' : 'text'}
@@ -719,7 +722,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
                       透视
                     </Button>
                   </Tooltip>
-                  <Tooltip title="显示尾板槽净空虚线框、后轮止步红线与板尖/根轴轨迹弧">
+                  <Tooltip title={scenario.scenarioType === 'E_direct_floor' ? '显示板舌轨迹和后轮止步线' : '显示尾板槽净空虚线框、后轮止步红线与板尖/根轴轨迹弧'}>
                     <Button
                       size="small"
                       type={showTrajectory ? 'primary' : 'text'}
@@ -826,7 +829,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
           </div>
 
           {viewMode !== 'top' &&
-            !isPlaying &&
+            !isPlaying && !isRecording &&
             (selectedHit ||
               (activePose.phase === 'loading' &&
                 liveOverlap.isProjectedOverlapping &&

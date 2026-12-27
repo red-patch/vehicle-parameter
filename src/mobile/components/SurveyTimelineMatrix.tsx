@@ -6,14 +6,16 @@ import {
   type MediaAssetMeta,
   type SurveyManifestV1,
   type TimelineBreakSuggestion,
-  type UnifiedTimelineEntry,
 } from '../../utils/fieldSurvey';
 import { matrixRows } from '../../utils/fieldSurvey/timelineMatrix';
-import { IconMic, IconPause, IconPhoto, IconPlay, IconVideo } from './Icons';
+import { IconEdit, IconMic, IconPause, IconPhoto, IconPlay, IconTrash, IconVideo } from './Icons';
+import type { useTimelineDays } from './useTimelineDays';
 import './surveyMatrix.css';
 
+const REC_WAVE = [36, 70, 52, 94, 60, 80, 44];
+
 interface Props {
-  entries: UnifiedTimelineEntry[];
+  days: ReturnType<typeof useTimelineDays>;
   project: SurveyManifestV1;
   thumbs: Record<string, string>;
   breaks: TimelineBreakSuggestion[];
@@ -29,10 +31,12 @@ interface Props {
   play: (key: string, id: string, offset?: number) => void;
   photos: MediaAssetMeta[];
   calibrate: (id: string, time: number) => void;
+  onRenameRecording?: (id: string, title: string) => void;
+  onDeleteRecording?: (id: string) => void;
 }
 
 export default function SurveyTimelineMatrix({
-  entries,
+  days,
   project,
   thumbs,
   breaks,
@@ -48,6 +52,8 @@ export default function SurveyTimelineMatrix({
   play,
   photos,
   calibrate,
+  onRenameRecording,
+  onDeleteRecording,
 }: Props) {
   const [source, setSource] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -59,6 +65,7 @@ export default function SurveyTimelineMatrix({
     initial: Set<string>;
   } | null>(null);
   const byNext = new Map(breaks.map((b) => [b.nextMediaId, b]));
+  const { entries } = days;
   const rows = matrixRows(entries, minutes, new Set(byNext.keys()));
   const visible = entries.flatMap((e) => (e.entryType === 'media' ? [e] : []));
   const subjects = new Map(project.subjects.map((s) => [s.id, s.name]));
@@ -98,7 +105,9 @@ export default function SurveyTimelineMatrix({
   };
   const [listen, setListen] = useState<string | null>(null);
   const [jump, setJump] = useState<string | null>(null);
-  const playIcon = (key: string) => (playing === key ? <IconPause /> : <IconPlay />);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const playIcon = (key: string) => (playing === key ? <IconPause size={14} /> : <IconPlay size={14} />);
   return (
     <div className="smx" aria-label="时间轴编排">
       {sorting && (
@@ -108,104 +117,193 @@ export default function SurveyTimelineMatrix({
       )}
       {batch && <div className="smx-help">滑过缩略图连选，点左侧时间选整段</div>}
       {rows.map((row, index) => {
-        const date = rows[index - 1]?.dayKey !== row.dayKey &&
-          (index > 0 || row.dayKey !== project.surveyDate) && <h3>{row.dayKey || '时间未知'}</h3>;
+        const date = rows[index - 1]?.dayKey !== row.dayKey && days.header(row.dayKey);
+        if (days.folded(row.dayKey)) return date && <section key={row.key}>{date}</section>;
         if (row.entryType === 'recording') {
           const rec = row.recording;
           const bins = density.get(rec.id);
           const maxCount = bins ? Math.max(...bins) : 1;
+          const isDirect = rec.timeSource === 'app_capture';
+          const isPlayingRec = playing === row.key;
+          const startParts = formatTimeParts(row.timestampMs);
+          const endParts = formatTimeParts(rec.endedAtMs);
+          const isRenaming = renamingId === rec.id;
+          const sortedMarks = rec.marks ? [...rec.marks].sort((a, b) => a.offsetSec - b.offsetSec) : [];
+          const commitRename = () => {
+            const trimmed = renameDraft.trim();
+            if (trimmed && onRenameRecording && trimmed !== (rec.title || rec.originalRelPath)) {
+              onRenameRecording(rec.id, trimmed);
+            }
+            setRenamingId(null);
+          };
           return (
             <section key={row.key}>
               {date}
-              <div className="smx-row smx-track">
+              <div className="smx-row smx-track smx-track-audio">
                 <div className="smx-axis">
-                  {formatTimeParts(row.timestampMs).hm}
-                  <small>{formatTimeParts(rec.endedAtMs).hm}</small>
+                  {startParts.hm}
+                  <small>{endParts.hm !== startParts.hm ? `~${endParts.hm}` : startParts.sec}</small>
                 </div>
-                <div className="smx-rec" data-survey-recording={rec.id}>
-                  <button
-                    onClick={() => {
-                      setJump(null);
-                      play(row.key, rec.id);
-                    }}
-                    aria-label={playing === row.key ? '暂停录音' : '播放录音'}
-                  >
-                    {playIcon(row.key)}
-                  </button>
-                  <div>
-                    <strong>{rec.title || rec.originalRelPath}</strong>
-                    <small>
-                      {rec.durationSec >= 3600
-                        ? Math.floor(rec.durationSec / 3600) +
-                          ':' +
-                          formatOffsetMMSS(rec.durationSec % 3600)
-                        : formatOffsetMMSS(rec.durationSec)}{' '}
-                      ·{' '}
-                      {rec.timeSource === 'app_capture'
-                        ? rec.marks?.length
-                          ? `直录 · ${rec.marks.length} 标记`
-                          : '直录'
-                        : rec.needsCalibration
-                          ? '待校准'
-                          : '关联 ' + row.linkedPhotoCount + ' 项'}
-                    </small>
-                  </div>
-                  {bins && (
-                    <svg
-                      className="smx-density"
-                      role="img"
-                      aria-label="拍摄素材在录音中的时间分布"
-                      viewBox="0 0 288 32"
-                      preserveAspectRatio="none"
-                    >
-                      <title>素材在录音中的分布，竖线越高表示该时段拍摄越多</title>
-                      {bins.map((count, i) => {
-                        const h = count ? 6 + (count / maxCount) * 20 : 2;
-                        return (
-                          <rect
-                            key={i}
-                            x={4 * i + 1}
-                            y={16 - h / 2}
-                            width={2}
-                            height={h}
-                            rx={1}
-                            fill="currentColor"
-                            opacity={count ? 0.8 : 0.25}
-                          />
-                        );
-                      })}
-                    </svg>
-                  )}
-                  {row.linkedPhotoCount > 0 && !sorting && !batch && (
+                <div className={`smx-rec ${isPlayingRec ? 'smx-rec-playing' : ''}`} data-survey-recording={rec.id}>
+                  <div className="smx-rec-main">
                     <button
-                      className="smx-listen"
-                      aria-pressed={listen === rec.id}
-                      onClick={() => setListen(listen === rec.id ? null : rec.id)}
+                      type="button"
+                      className={`smx-rec-play ${isPlayingRec ? 'smx-rec-play-active' : ''}`}
+                      onClick={() => {
+                        setJump(null);
+                        play(row.key, rec.id);
+                      }}
+                      aria-label={isPlayingRec ? '暂停录音' : '播放录音'}
                     >
-                      {listen === rec.id ? '收起' : '对照听'}
+                      {playIcon(row.key)}
                     </button>
-                  )}
-                  {rec.timeSource !== 'app_capture' && (
-                    <details>
-                      <summary aria-label="校准录音">校准</summary>
-                      <select
-                        aria-label="将录音起点对齐到照片"
-                        value=""
-                        onChange={(e) => {
-                          const photo = project.media[e.target.value];
-                          if (photo) calibrate(rec.id, photo.capturedAtMs);
-                        }}
+                    <div className="smx-rec-info">
+                      {isRenaming ? (
+                        <div className="smx-rec-rename-row">
+                          <input
+                            type="text"
+                            ref={focusRenameInput}
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitRename();
+                              else if (e.key === 'Escape') setRenamingId(null);
+                            }}
+                            onBlur={commitRename}
+                            aria-label="录音标题"
+                          />
+                        </div>
+                      ) : (
+                        <div className="smx-rec-head">
+                          <strong>{rec.title || rec.originalRelPath}</strong>
+                          <span className="m-survey-badge m-survey-type-audio">
+                            {isDirect ? '直录' : '长录音'}
+                          </span>
+                          {rec.interruptedReason === 'background_auto_saved' && (
+                            <span className="m-survey-badge">自动封口</span>
+                          )}
+                        </div>
+                      )}
+                      <div className="smx-rec-meta">
+                        <span className={`m-tl-wave ${isPlayingRec ? 'm-tl-wave-playing' : ''}`} aria-hidden="true">
+                          {REC_WAVE.map((h, i) => (
+                            <i key={i} style={{ height: `${h}%` }} />
+                          ))}
+                        </span>
+                        <small className="smx-rec-sub">
+                          {rec.durationSec >= 3600
+                            ? Math.floor(rec.durationSec / 3600) + ':' + formatOffsetMMSS(rec.durationSec % 3600)
+                            : formatOffsetMMSS(rec.durationSec)}
+                          {!isDirect && (rec.needsCalibration ? ' · 待校准' : ' · 关联 ' + row.linkedPhotoCount + ' 项')}
+                          {isDirect && row.linkedPhotoCount > 0 && ' · 关联 ' + row.linkedPhotoCount + ' 项'}
+                        </small>
+                      </div>
+                    </div>
+                    {bins && (
+                      <svg
+                        className="smx-density"
+                        role="img"
+                        aria-label="拍摄素材在录音中的时间分布"
+                        viewBox="0 0 288 32"
+                        preserveAspectRatio="none"
                       >
-                        <option value="">
-                          {photos.length ? '选择录音开始时的照片' : '暂无带时间的照片'}
-                        </option>
-                        {photos.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {formatTimeParts(p.capturedAtMs).full} · {buildMediaDisplayTitle(p)}
-                          </option>
-                        ))}
-                      </select>
-                    </details>
+                        <title>素材在录音中的分布，竖线越高表示该时段拍摄越多</title>
+                        {bins.map((count, i) => {
+                          const h = count ? 6 + (count / maxCount) * 20 : 2;
+                          return (
+                            <rect
+                              key={i}
+                              x={4 * i + 1}
+                              y={16 - h / 2}
+                              width={2}
+                              height={h}
+                              rx={1}
+                              fill="currentColor"
+                              opacity={count ? 0.8 : 0.25}
+                            />
+                          );
+                        })}
+                      </svg>
+                    )}
+                    <div className="smx-rec-actions">
+                      {row.linkedPhotoCount > 0 && !sorting && !batch && (
+                        <button
+                          type="button"
+                          className="smx-listen"
+                          aria-pressed={listen === rec.id}
+                          onClick={() => setListen(listen === rec.id ? null : rec.id)}
+                        >
+                          {listen === rec.id ? '收起' : '对照听'}
+                        </button>
+                      )}
+                      {!isDirect && (
+                        <details>
+                          <summary aria-label="校准录音">校准</summary>
+                          <select
+                            aria-label="将录音起点对齐到照片"
+                            value=""
+                            onChange={(e) => {
+                              const photo = project.media[e.target.value];
+                              if (photo) calibrate(rec.id, photo.capturedAtMs);
+                            }}
+                          >
+                            <option value="">
+                              {photos.length ? '选择录音开始时的照片' : '暂无带时间的照片'}
+                            </option>
+                            {photos.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {formatTimeParts(p.capturedAtMs).full} · {buildMediaDisplayTitle(p)}
+                              </option>
+                            ))}
+                          </select>
+                        </details>
+                      )}
+                      {onRenameRecording && !sorting && !batch && (
+                        <button
+                          type="button"
+                          className="smx-rec-icon-btn"
+                          aria-label="重命名录音"
+                          onClick={() => {
+                            setRenameDraft(rec.title || rec.originalRelPath);
+                            setRenamingId(rec.id);
+                          }}
+                        >
+                          <IconEdit size={13} />
+                        </button>
+                      )}
+                      {onDeleteRecording && !sorting && !batch && (
+                        <button
+                          type="button"
+                          className="smx-rec-icon-btn smx-rec-icon-danger"
+                          aria-label="删除录音"
+                          onClick={() => onDeleteRecording(rec.id)}
+                        >
+                          <IconTrash size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {sortedMarks.length > 0 && (
+                    <div className="smx-rec-marks">
+                      {sortedMarks.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`smx-rec-mark-chip ${
+                            m.tag === 'risk'
+                              ? 'smx-rec-mark-risk'
+                              : m.tag === 'highlight'
+                                ? 'smx-rec-mark-ok'
+                                : ''
+                          }`}
+                          onClick={() => play(row.key, rec.id, m.offsetSec)}
+                        >
+                          <IconPlay size={9} />
+                          <span className="m-insp-mono">{formatOffsetMMSS(m.offsetSec)}</span>
+                          <span>{m.label}</span>
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
@@ -416,4 +514,8 @@ export default function SurveyTimelineMatrix({
       })}
     </div>
   );
+}
+
+function focusRenameInput(input: HTMLInputElement | null) {
+  input?.focus({ preventScroll: true });
 }

@@ -472,11 +472,27 @@ export function createPassingDemoDPreset(): DockFitScenario {
   return s;
 }
 
+export function createPassingDemoEPreset(): DockFitScenario {
+  const s = createPassingDemoAPreset();
+  s.id = 'preset-demo-pass-e';
+  s.name = '标准演示 E · 无尾板直搭（冷藏车）';
+  s.scenarioType = 'E_direct_floor';
+  s.bay.stationName = '冷链月台演示';
+  s.bay.bayCode = 'E-01';
+  s.bay.photoNote = '无尾板直搭示例，尺寸仅用于演示';
+  s.vehicle.modelLabel = '无尾板冷藏车';
+  s.vehicle.parkingDistanceMm = 200;
+  s.deck.setbackMm = 80;
+  s.lip.widthMm = 1500;
+  return s;
+}
+
 export const DOCK_FIT_PASSING_PRESETS: readonly DockFitScenario[] = [
   createPassingDemoAPreset(),
   createPassingDemoBPreset(),
   createPassingDemoCPreset(),
   createPassingDemoDPreset(),
+  createPassingDemoEPreset(),
 ];
 
 export const DOCK_FIT_DIAGNOSTIC_PRESETS: readonly DockFitScenario[] = [

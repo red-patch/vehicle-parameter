@@ -84,7 +84,7 @@ export interface ProcessGuideTransferPayload {
   keyword?: string;
 }
 
-/** 整车设计 -> 月台适配仿真单向传输载荷（永不回写原设计） */
+/** 整车设计 / 车型资产 / 现场调研 -> 月台适配仿真单向传输载荷（永不回写原数据） */
 export interface DockFitTransferPayload {
   sourceLabel: string;
   platformHeightMm?: number;
@@ -95,4 +95,13 @@ export interface DockFitTransferPayload {
   rearOverhangMm?: number;
   rearMinGroundClearanceMm?: number;
   wheelRadiusMm?: number;
+  tailgateLengthMm?: number;
+  tailgateWidthMm?: number;
+  tailgateRatedLoadKg?: number;
+  bayDockHeightMm?: number;
+  bayOpeningWidthMm?: number;
+  bayUnderClearanceDepthMm?: number;
+  bayUnderClearanceHeightMm?: number;
+  stationName?: string;
+  bayCode?: string;
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Modal } from 'antd';
 import { reach, sampleSpace, finalHits, tipInsideSlot } from '../../utils/dockFit/limits';
-import { slotMode, facilityErrors } from '../../utils/dockFit/ramp';
+import { lipOnFloor, noTailgate, slotMode, facilityErrors } from '../../utils/dockFit/ramp';
 import type { DockFitScenario, DockFitEvaluation, DockPoseSnapshot } from '../../utils/dockFit/types';
 
 export function LimitsPanel({
@@ -48,7 +48,7 @@ export function LimitsPanel({
           {row('后轮约束下最小停车 X', String(limit))}
           {!!s.bay.rampHeightMm && row('扣除停车误差后余量', String(Math.floor(margin)), margin < 0)}
           {row(
-            (slot ? '板舌至货台' : '尾板搭接') + '纵向估算',
+            (lipOnFloor(s) ? '板舌至货台' : '尾板搭接') + '纵向估算',
             reachMargin < 0 ? '还差 ' + Math.ceil(-reachMargin) : '余 ' + Math.floor(reachMargin),
             reachMargin < 0,
           )}
@@ -63,7 +63,7 @@ export function LimitsPanel({
               {gateHit && <div className="text-danger-text">{gateHit.reason}</div>}
             </>
           )}
-          <Button
+          {!noTailgate(s) && <Button
             block
             size="small"
             onClick={() => {
@@ -73,7 +73,7 @@ export function LimitsPanel({
             }}
           >
             反算当前帧操作空间
-          </Button>
+          </Button>}
           {slot && onOpenTimingSearch && (
             <Button
               block

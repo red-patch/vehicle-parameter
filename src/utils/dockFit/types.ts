@@ -11,7 +11,7 @@ export interface FieldMeta {
   source?: string;
 }
 
-export type DockScenarioType = 'A_lip_on_tailgate' | 'B_tailgate_on_deck' | 'C_slot' | 'D_plain_dock';
+export type DockScenarioType = 'A_lip_on_tailgate' | 'B_tailgate_on_deck' | 'C_slot' | 'D_plain_dock' | 'E_direct_floor';
 
 export type ParkingStrategy = 'park_then_deploy' | 'deploy_then_reverse';
 

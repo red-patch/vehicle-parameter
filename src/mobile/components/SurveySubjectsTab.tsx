@@ -1,13 +1,21 @@
 import React, { useState } from 'react';
 import type { SurveyManifestV1, SurveySubject } from '../../utils/fieldSurvey';
-import { IconPlus } from './Icons';
+import {
+  extractDockFitTransferFromSurveySubject,
+  shouldShowDockFitAction,
+} from '../labs/surveyDockBridge';
+import { IconFlask, IconPlus } from './Icons';
 
 interface SurveySubjectsTabProps {
   project: SurveyManifestV1;
   thumbs: Record<string, string>;
-  onAddSubject: (name: string, conditionTag: string) => void;
-  onUpdateSubject: (subjectId: string, patch: { name?: string; conditionTag?: string }) => void;
+  onAddSubject: (name: string, conditionTag: string, checklistTemplateId?: string) => void;
+  onUpdateSubject: (
+    subjectId: string,
+    patch: { name?: string; conditionTag?: string; checklistTemplateId?: string },
+  ) => void;
   onOpenMedia: (mediaId: string) => void;
+  onSendSubjectToDockFit?: (project: SurveyManifestV1, subject: SurveySubject) => void;
 }
 
 const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
@@ -16,31 +24,40 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
   onAddSubject,
   onUpdateSubject,
   onOpenMedia,
+  onSendSubjectToDockFit,
 }) => {
   const [newName, setNewName] = useState('');
   const [newCond, setNewCond] = useState('');
+  const [newBindDockFit, setNewBindDockFit] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editCond, setEditCond] = useState('');
+  const [editBindDockFit, setEditBindDockFit] = useState(false);
 
   const handleCreate = () => {
     const trimmed = newName.trim();
     if (!trimmed) return;
-    onAddSubject(trimmed, newCond.trim());
+    onAddSubject(trimmed, newCond.trim(), newBindDockFit ? 'dock_fit_v1' : undefined);
     setNewName('');
     setNewCond('');
+    setNewBindDockFit(false);
   };
 
   const startEdit = (sub: SurveySubject) => {
     setEditingId(sub.id);
     setEditName(sub.name);
     setEditCond(sub.conditionTag ?? '');
+    setEditBindDockFit(sub.checklistTemplateId === 'dock_fit_v1');
   };
 
   const saveEdit = (subjectId: string) => {
     const trimmed = editName.trim();
     if (trimmed) {
-      onUpdateSubject(subjectId, { name: trimmed, conditionTag: editCond.trim() || undefined });
+      onUpdateSubject(subjectId, {
+        name: trimmed,
+        conditionTag: editCond.trim() || undefined,
+        checklistTemplateId: editBindDockFit ? 'dock_fit_v1' : undefined,
+      });
     }
     setEditingId(null);
   };
@@ -66,6 +83,15 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
             onChange={(e) => setNewCond(e.target.value)}
           />
         </div>
+        <button
+          type="button"
+          className={`m-chip ${newBindDockFit ? 'm-chip-active' : ''}`}
+          style={{ marginTop: 8, height: 30, fontSize: 'var(--fs-aux)' }}
+          onClick={() => setNewBindDockFit((v) => !v)}
+        >
+          <IconFlask size={13} />
+          <span>{newBindDockFit ? '已绑定月台适配清单' : '绑定月台适配清单（可选）'}</span>
+        </button>
         <button
           type="button"
           className="m-btn m-btn-primary"
@@ -109,6 +135,15 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
                       onChange={(e) => setEditCond(e.target.value)}
                     />
                   </div>
+                  <button
+                    type="button"
+                    className={`m-chip ${editBindDockFit ? 'm-chip-active' : ''}`}
+                    style={{ alignSelf: 'flex-start', height: 30, fontSize: 'var(--fs-aux)' }}
+                    onClick={() => setEditBindDockFit((v) => !v)}
+                  >
+                    <IconFlask size={13} />
+                    <span>{editBindDockFit ? '已绑定月台适配清单' : '绑定月台适配清单（可选）'}</span>
+                  </button>
                   <div className="m-survey-actions">
                     <button type="button" className="m-btn m-btn-ghost" onClick={() => setEditingId(null)}>
                       取消
@@ -129,9 +164,27 @@ const SurveySubjectsTab: React.FC<SurveySubjectsTabProps> = ({
                       {mediaCount} 条素材{views.length > 0 && ` · ${views.length} 张全景基准图 · ${pinCount} 个图钉`}
                     </div>
                   </div>
-                  <button type="button" className="m-btn m-btn-ghost" onClick={() => startEdit(sub)}>
-                    改名
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    {onSendSubjectToDockFit && shouldShowDockFitAction(project, sub) && (
+                      <button
+                        type="button"
+                        className="m-btn m-btn-sm m-btn-soft"
+                        onClick={() => onSendSubjectToDockFit(project, sub)}
+                      >
+                        <IconFlask size={13} />
+                        <span>
+                          送入月台适配
+                          {(() => {
+                            const cnt = extractDockFitTransferFromSurveySubject(project, sub).matchedCount;
+                            return cnt > 0 ? ` (${cnt})` : '';
+                          })()}
+                        </span>
+                      </button>
+                    )}
+                    <button type="button" className="m-btn m-btn-ghost" onClick={() => startEdit(sub)}>
+                      改名
+                    </button>
+                  </div>
                 </div>
               )}
 

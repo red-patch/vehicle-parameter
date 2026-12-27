@@ -15,7 +15,7 @@ const WAVE_HEIGHTS = [38, 72, 54, 96, 62, 82, 46];
 
 interface SurveyTimelineRowProps {
   entry: UnifiedTimelineEntry;
-  entryIndex: number;
+  header: React.ReactNode;
   subject?: SurveySubject;
   isOverview: boolean;
   isSelected: boolean;
@@ -40,23 +40,9 @@ interface SurveyTimelineRowProps {
   onCalibrateRecording: (recId: string, photoCapturedAtMs: number) => void;
 }
 
-const DateDivider: React.FC<{ dayKey: string; isCrossDay: boolean }> = ({ dayKey, isCrossDay }) => (
-  <div className="m-tl-date-row">
-    <div className="m-tl-date-spacer" />
-    <div className="m-tl-axis">
-      <span className="m-tl-date-node" />
-    </div>
-    <div className="m-tl-date-label">
-      <span>{dayKey}</span>
-      {isCrossDay && <span className="m-tl-date-tag">跨日</span>}
-      <span className="m-tl-date-rule" />
-    </div>
-  </div>
-);
-
 const SurveyTimelineRow: React.FC<SurveyTimelineRowProps> = ({
   entry,
-  entryIndex,
+  header,
   subject,
   isOverview,
   isSelected,
@@ -93,7 +79,7 @@ const SurveyTimelineRow: React.FC<SurveyTimelineRowProps> = ({
 
     return (
       <>
-        {entry.isDayStart && <DateDivider dayKey={entry.dayKey} isCrossDay={entryIndex > 0} />}
+        {header}
 
         <div className="m-tl-row" role="listitem">
           <div className="m-tl-time">
@@ -216,7 +202,7 @@ const SurveyTimelineRow: React.FC<SurveyTimelineRowProps> = ({
 
   return (
     <>
-      {entry.isDayStart && <DateDivider dayKey={entry.dayKey} isCrossDay={entryIndex > 0} />}
+      {header}
 
       <div className="m-tl-row" role="listitem">
         <div className="m-tl-time">

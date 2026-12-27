@@ -3,7 +3,10 @@
 // 构建期自动注入带 hash 的全部静态资源清单，确保冷库/断网环境下离线直进「调研」Tab 不白屏。
 
 const CACHE_NAME = '__VPW_SW_CACHE__';
-const PRECACHE_ASSETS = /*__VPW_SW_PRECACHE__*/ ['./', './index.html', './manifest.webmanifest', './icon.svg'];
+const PRECACHE_ASSETS = /*__VPW_SW_PRECACHE__*/ ['./', './index.html', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './maskable-512.png'];
+const LABS_CACHE_NAME = '__VPW_SW_LABS_CACHE__';
+const LABS_ASSETS = /*__VPW_SW_LABS_ASSETS__*/ [];
+const LABS_ASSET_SET = new Set(LABS_ASSETS.map((p) => p.replace(/^\.?\//, '/')));
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -17,7 +20,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== LABS_CACHE_NAME)
+          .map((k) => caches.delete(k)),
+      )
     )
   );
   self.clients.claim();
@@ -28,8 +35,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // 业务接口永不缓存：保证数据主权与撤销即时生效
-  if (url.pathname.includes('/api/')) {
+  // 业务接口与版本探测文件永不缓存：保证数据主权、撤销即时生效与新版及时发现
+  if (url.pathname.includes('/api/') || url.pathname.endsWith('/version.json')) {
     return;
   }
 
@@ -53,15 +60,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 静态资源（JS/CSS/图标）：缓存优先并后台补齐
-  if (url.pathname.includes('/assets/') || url.pathname.endsWith('.svg') || url.pathname.endsWith('.webmanifest')) {
+  // 开发环境没有构建指纹，同名图标交给浏览器重新验证。
+  const isIcon = /\/(icon\.svg|apple-touch-icon\.png|icon-192\.png|icon-512\.png|maskable-512\.png)$/.test(url.pathname);
+  if (isIcon && CACHE_NAME.startsWith('__')) return;
+
+  // 静态资源（JS/CSS/图标）：两级缓存（Tier 1 核心壳 / Tier 2 按需实验室）
+  if (isIcon || url.pathname.includes('/assets/') || url.pathname.endsWith('.svg') || url.pathname.endsWith('.webmanifest')) {
+    const isLabAsset = [...LABS_ASSET_SET].some((suffix) => url.pathname.endsWith(suffix));
+    const targetCacheName = isLabAsset ? LABS_CACHE_NAME : CACHE_NAME;
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;
         return fetch(req).then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+            caches.open(targetCacheName).then((cache) => cache.put(req, copy)).catch(() => {});
           }
           return res;
         });

@@ -122,7 +122,39 @@ export async function listDockFitScenarios(options?: {
   const dir = options?.dir ?? (await resolveDockFitDir(options?.libraryPath));
 
   if (!driver || !dir) {
-    return readLocalScenarios().map(normalizeMechanism).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const localItems = readLocalScenarios().map(normalizeMechanism);
+    const merged = new Map<string, DockFitScenario>();
+    // 移动端模式额外只读拉取桌面端已保存场景，本地 localStorage 修改优先覆盖同名项（永不回写桌面）
+    if (
+      typeof window !== 'undefined' &&
+      (window as { __VPW_MOBILE_MODE__?: boolean }).__VPW_MOBILE_MODE__
+    ) {
+      try {
+        const res = await fetch('./api/dock-fit/scenarios', { credentials: 'same-origin' });
+        if (res.ok) {
+          const remote = (await res.json()) as unknown;
+          if (Array.isArray(remote)) {
+            for (const item of remote) {
+              if (
+                item &&
+                typeof item === 'object' &&
+                (item as DockFitScenario).schemaVersion === DOCK_FIT_SCHEMA_VERSION &&
+                typeof (item as DockFitScenario).id === 'string'
+              ) {
+                const norm = normalizeMechanism(item as DockFitScenario);
+                merged.set(norm.id, norm);
+              }
+            }
+          }
+        }
+      } catch {
+        /* 离线或未配对时静默降级为纯本地场景 */
+      }
+    }
+    for (const local of localItems) {
+      merged.set(local.id, local);
+    }
+    return [...merged.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   try {

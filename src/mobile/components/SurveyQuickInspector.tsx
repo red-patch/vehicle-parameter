@@ -14,7 +14,7 @@ import {
 import { readMediaBlob } from '../survey/mediaVault';
 import { createId } from '../survey/surveyStore';
 import { triggerHaptic } from '../survey/haptics';
-import { IconBookmark, IconFlag, IconMic, IconPhoto, IconPlay, IconPlus, IconSliders, IconVideo } from './Icons';
+import { IconBookmark, IconFlag, IconMic, IconPhoto, IconPlay, IconPlus, IconSliders, IconTrash, IconVideo } from './Icons';
 
 interface SurveyQuickInspectorProps {
   project: SurveyManifestV1;
@@ -24,6 +24,7 @@ interface SurveyQuickInspectorProps {
   onOpenFullAnnotator: (mediaId: string) => void;
   onUpdateMedia: (updated: MediaAssetMeta) => void;
   onUpdateRecording: (recId: string, patch: { title?: string; marks?: RecordingMark[] }) => void;
+  onDeleteRecording?: (recId: string) => void;
   onAssignSubject: (mediaId: string, subjectId: string | undefined, pinId?: string) => void;
   onSetAsAnchorView: (mediaId: string, subjectId: string) => void;
   onAddSubject: (name: string, conditionTag: string) => void;
@@ -373,6 +374,7 @@ const RecordingInspectorBody: React.FC<{
   thumbs: Record<string, string>;
   timestampedPhotos: MediaAssetMeta[];
   onUpdateRecording: (recId: string, patch: { title?: string; marks?: RecordingMark[] }) => void;
+  onDeleteRecording?: (recId: string) => void;
   onCalibrateRecording: (recId: string, photoCapturedAtMs: number) => void;
   onSelectMediaId: (mediaId: string) => void;
 }> = ({
@@ -381,6 +383,7 @@ const RecordingInspectorBody: React.FC<{
   thumbs,
   timestampedPhotos,
   onUpdateRecording,
+  onDeleteRecording,
   onCalibrateRecording,
   onSelectMediaId,
 }) => {
@@ -599,6 +602,18 @@ const RecordingInspectorBody: React.FC<{
           </div>
         )}
       </div>
+      {onDeleteRecording && (
+        <div className="m-insp-actions">
+          <button
+            type="button"
+            className="m-btn m-btn-danger m-btn-sm"
+            onClick={() => onDeleteRecording(recording.id)}
+          >
+            <IconTrash size={13} />
+            <span>删除录音</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -611,6 +626,7 @@ const SurveyQuickInspector: React.FC<SurveyQuickInspectorProps> = ({
   onOpenFullAnnotator,
   onUpdateMedia,
   onUpdateRecording,
+  onDeleteRecording,
   onAssignSubject,
   onSetAsAnchorView,
   onAddSubject,
@@ -652,6 +668,7 @@ const SurveyQuickInspector: React.FC<SurveyQuickInspectorProps> = ({
           thumbs={thumbs}
           timestampedPhotos={timestampedPhotos}
           onUpdateRecording={onUpdateRecording}
+          onDeleteRecording={onDeleteRecording}
           onCalibrateRecording={onCalibrateRecording}
           onSelectMediaId={onSelectMediaId}
         />
