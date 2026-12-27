@@ -113,3 +113,13 @@ Loop B（工作树体检）/ Loop C（陈旧物清理）发现异常时，顺带
 - 证据：2026-10-24 执行 `git branch -vv` 见两者：`chore/ship-flow` 标记 `origin/chore/ship-flow: gone`、`feat/pinned-table-header` 标记 `ahead 3, behind 1`；`git diff main feat/pinned-table-header` 为空、`chore/ship-flow` 的 tip tree 等于 `4dcd56c` 的 tree。
 - Seen 1×（2026-10-24）。
 - 关联：与 L-8 同源——**规则写了但执行时被改写/绕过**。对策是把「收尾」做成一个命令：新增 `scripts/prune-merged-branches.sh`，用 **tree 指纹**（squash 提交与分支 tip 的 tree 逐字节相同）判定内容是否已进 `origin/main`，默认 dry-run、`--apply` 才删、未匹配的一律保留。`AGENTS.md`「提交与 PR」已写入这两条。
+
+### L-11: iOS Safari 移动端录音必须在 HTTPS、补齐 OPFS 音频 MIME、且避免 MP4 timeslice 分片与异步断手势
+
+- 原因：移动端直录在桌面浏览器和单测里都能通过，但在真实 iPhone Safari 上连续踩中三类环境差异：
+  1. **非 HTTPS 禁用麦克风**：纯 HTTP 下 `window.isSecureContext` 为 `false`，浏览器直接隐藏 `navigator.mediaDevices`，前端需明确区分「需 HTTPS」而非笼统报「不支持」。
+  2. **OPFS 读回丢 MIME + 异步播放断手势**：OPFS 中无后缀 key（如 `rec_*`）经 `fileHandle.getFile()` 读回时 `File.type === ""`，iOS Safari 的 `<audio>` 拒绝播放空 MIME；且点击事件里先 `await` 读文件再调 `play()` 会丢失用户手势激活（`NotAllowedError`）。必须按魔数/后缀零拷贝补齐 `Blob` MIME，并提前缓存 ObjectURL 复用常驻 `<audio>` 同步触发播放。
+  3. **`MediaRecorder` MP4 timeslice 与并发重复录**：对 `audio/mp4` 传 `start(1000)` 分片并在停止前多调一次 `requestData()` 会在 iOS Safari 产出损坏的 fMP4；且授权弹窗期间缺少互斥锁会导致重复建两条录音。
+- 证据：PR #39（`dc85acc`，2026-12-27）：新增 `src/utils/fieldSurvey/mediaMime.ts`、修复 `src/mobile/survey/mediaVault.ts`、`src/mobile/survey/useFieldRecorder.ts`、`src/mobile/components/SurveyTimelineTab.tsx`，真机 HTTPS 回归通过。
+- Seen 1×（2026-12-27）。
+- 关联：与 L-1 / L-2 同类——**桌面单测绿 ≠ 真机 iOS Safari 绿**；涉及媒体采集/播放/OPFS 的改动须在真机 HTTPS 回归。

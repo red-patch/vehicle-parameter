@@ -20,20 +20,23 @@
 
 ## 验证（改完必须跑）
 
+验证分**两段**：**迭代联调期**跑受影响模块的快循环（约 10–15 秒，避免每改几行就等 2 分钟全量），**提交 / 发 PR 前**收尾跑一次全量门禁（不降级合并标准）。
+
 ```bash
-npm run check      # lint → typecheck → test → build 一次跑完（CI 必需检查 check 跑前三项）
+npm run check      # tokens → lint → typecheck → test → build 全量门禁（提交 / PR 前跑一次）
 ```
 
-| 改了什么 | 至少跑 |
+| 阶段 / 改了什么 | 至少跑 |
 |---|---|
-| 文案 / 样式 / 界面结构 | `npm run lint` + `npx vitest run src/__tests__/uiConsistency.test.ts`（UI 护栏在测试里，只跑 lint 会漏） |
-| 逻辑 / 解析 / 导出 / store | `npm run check` |
+| **迭代联调期**（真机调试 / 连续微调，未提交） | `npx vitest run <受影响模块路径>` + `npx eslint <改动文件>` + `npm run typecheck`；改了样式/令牌补 `npm run tokens:hygiene` + `npx vitest run src/__tests__/uiConsistency.test.ts`；改了移动端补 `npm run build:mobile`（约 1 秒） |
+| 文案 / 样式 / 界面结构（收尾） | `npm run tokens:hygiene` + `npm run lint` + `npx vitest run src/__tests__/uiConsistency.test.ts`（UI 护栏在测试里，只跑 lint 会漏） |
+| 逻辑 / 解析 / 导出 / store（提交 / PR 前） | `npm run check` |
 | `src-tauri/` | 在 `src-tauri/` 下 `cargo test`，再 `npm run check` |
 | 本文件 | `npx vitest run src/__tests__/agentsDoc.test.ts` |
 
 - **类型检查只认 `npm run typecheck`**（或 `check`）：根 `tsconfig.json` 是 solution 文件，裸跑 `tsc --noEmit`（含 `-p .`）检查零个文件，「通过」是假的
 - **本地绿 ≠ HEAD 绿**：提交前 `git status --short` 不能留着被引用、却没 `git add` 的新文件（`??`）；拿不准就在干净 worktree 里跑一次 typecheck（L-5）
-- 报告里写出**实际跑的命令**；没跑的写「未跑」，不能省略
+- 报告里写出**实际跑的命令**；没跑的写「未跑」，不能省略（迭代期跳过的全量检查须标明「待合 PR 前补跑 `npm run check`」）
 
 ## 界面验证（没有 Tauri 也能看）
 
@@ -68,7 +71,8 @@ npm run check      # lint → typecheck → test → build 一次跑完（CI 必
 
 | 想知道什么 | 命令 | 耗时 |
 |---|---|---|
-| 界面/交互对不对 | `npm run dev:mock`（浏览器开 `http://localhost:5173`） | 秒级热更新 |
+| 桌面界面/交互对不对 | `npm run dev:mock`（浏览器开 `http://localhost:5173`） | 秒级热更新 |
+| 移动端页面（本地预览 / 真机联调） | 本地 `npm run dev:mobile:mock`；推到手机中继先 `npm run build:mobile` 再刷新 `npm run tauri dev` | 约 1 秒构建 |
 | 真实 Tauri 内核（文件系统、Rust 命令） | 在干净 worktree 里 `npm run tauri dev` | 首次编译后热重载 |
 | 装到 `/Applications` 当日常工具用 | `npm run ship:local` | 约 10-15 分钟 |
 

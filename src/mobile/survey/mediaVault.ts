@@ -157,6 +157,32 @@ export async function estimateProjectMediaBytes(projectId: string, keys: string[
   return total;
 }
 
+/** 删除本机媒体仓中的单个 Blob（OPFS 与 IndexedDB 同步清理） */
+export async function deleteMediaBlob(projectId: string, key: string): Promise<void> {
+  const dir = await getOpfsProjectDir(projectId, false);
+  if (dir) {
+    try {
+      await dir.removeEntry(safeSegment(key));
+    } catch {
+      // 文件不存在或无权限时忽略
+    }
+  }
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      const db = await openVaultIdb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(idbKey(projectId, key));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB 删除失败'));
+      });
+      db.close();
+    } catch {
+      // 忽略清理异常
+    }
+  }
+}
+
 /** 释放指定项目的本机媒体缓存（用于已导出项目空间治理） */
 export async function purgeProjectMediaCache(projectId: string): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.getDirectory === 'function') {
