@@ -4,6 +4,8 @@ import { triggerHaptic } from '../survey/haptics';
 interface SurveyVoiceRecorderProps {
   onRecorded: (blob: Blob, durationSec: number, ext: string) => void | Promise<void>;
   onNotify?: (msg: string) => void;
+  /** 录制状态外泄：宿主据此在切换素材前拦住会丢掉录音的操作 */
+  onRecordingChange?: (recording: boolean) => void;
 }
 
 const MAX_DURATION_SEC = 60;
@@ -28,7 +30,11 @@ function pickPreferredMimeType(): { mimeType: string; ext: string } {
  * - 按 audio/mp4 → audio/webm;codecs=opus → audio/webm 协商兼容 iOS Safari 与 Chrome；
  * - 停止或卸载时严格释放所有 MediaStream tracks，避免 iPhone 顶部常亮麦克风红点。
  */
-const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({ onRecorded, onNotify }) => {
+const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({
+  onRecorded,
+  onNotify,
+  onRecordingChange,
+}) => {
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [supported] = useState(
@@ -45,6 +51,10 @@ const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({ onRecorded, o
   const timerRef = useRef<number | null>(null);
   const metaRef = useRef<{ mimeType: string; ext: string }>({ mimeType: '', ext: 'm4a' });
   const unmountedRef = useRef(false);
+  const onRecordingChangeRef = useRef(onRecordingChange);
+  useEffect(() => {
+    onRecordingChangeRef.current = onRecordingChange;
+  }, [onRecordingChange]);
 
   const releaseResources = () => {
     if (timerRef.current !== null) {
@@ -59,9 +69,15 @@ const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({ onRecorded, o
   };
 
   useEffect(() => {
+    onRecordingChangeRef.current?.(recording);
+  }, [recording]);
+
+  useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      // 卸载会强制停录并丢弃这段语音，宿主不该再以为「还在录」
+      onRecordingChangeRef.current?.(false);
       try {
         if (recorderRef.current && recorderRef.current.state !== 'inactive') {
           recorderRef.current.stop();
