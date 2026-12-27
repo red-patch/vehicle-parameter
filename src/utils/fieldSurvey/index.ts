@@ -9,4 +9,5 @@ export * from './annotator';
 export * from './manifestOps';
 export * from './agentPrompt';
 export * from './timelineView';
+export * from './navSequence';
 export * from './mediaMime';
