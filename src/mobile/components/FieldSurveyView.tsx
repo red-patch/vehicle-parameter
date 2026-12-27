@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   assignMediaBatchToSubject,
   attachRecordingAnchors,
+  buildNavSequence,
   buildUnifiedTimeline,
   calibrateRecordingToPhoto,
   promoteMediaToAnchorView,
@@ -116,6 +117,16 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeId) ?? null,
     [projects, activeId],
+  );
+
+  // 大图弹窗上下滑切换的导航序列：与时间轴同序（orderIndex → capturedAtMs），
+  // 废片被过滤但当前打开的那条保留，时间不可信的条目排在最后（见 buildNavSequence）。
+  const annotatorNavItems = useMemo(
+    () =>
+      activeProject
+        ? buildNavSequence(Object.values(activeProject.media), editingMediaId)
+        : [],
+    [activeProject, editingMediaId],
   );
 
   const {
@@ -788,6 +799,8 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
           recordingActive={recorder.status !== 'idle'}
           subjects={activeProject.subjects}
           anchorView={editingAnchorView}
+          navItems={annotatorNavItems}
+          onNavigate={setEditingMediaId}
           onClose={() => setEditingMediaId(null)}
           onUpdateMedia={(updated) => {
             commitProject({

@@ -2722,6 +2722,7 @@ button:active:not(:disabled) {
 }
 
 .m-survey-stage-wrap {
+  position: relative;
   background: var(--code-bg);
   border-radius: 12px;
   overflow: hidden;
@@ -2757,6 +2758,153 @@ button:active:not(:disabled) {
   width: 100%;
   max-height: 52vh;
   object-fit: contain;
+}
+
+/* 顶栏右侧动作组（宽屏才有「编辑/收起」按钮） */
+.m-survey-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 舞台以外的操作内容：窄屏 display:contents 完全退出盒模型，
+   子元素照旧参与 .m-survey-modal-body 的纵向流（gap 12 不受影响） */
+.m-survey-modal-side {
+  display: contents;
+}
+
+.m-btn.m-survey-panel-toggle {
+  display: none;
+}
+
+/* 大图位置指示条：舞台顶部常驻，跨天切换时靠日期看出当前落在哪一天 */
+.m-survey-nav-overlay {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.m-survey-nav-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--m-toast-border);
+  background: var(--m-toast-bg);
+  color: var(--m-toast-text);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.m-survey-nav-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-title);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-survey-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.m-survey-nav-pos {
+  font-weight: 600;
+}
+
+.m-survey-nav-time {
+  padding-left: 6px;
+  border-left: 1px solid currentColor;
+  opacity: 0.85;
+}
+
+.m-survey-nav-hint {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--m-toast-bg);
+  color: var(--m-toast-text);
+  font-size: var(--fs-caption);
+  opacity: 0.85;
+}
+
+/* 宽屏（iPhone Duo 等 >=760px）：大图优先——默认只有铺满的舞台，
+   点顶栏「编辑」才展开右侧操作面板；两栏各自撑满、各自滚动，不留空行与底部留白 */
+@media (min-width: 760px) and (min-height: 520px) {
+  .m-survey-modal {
+    --m-survey-modal-header-h: calc(56px + env(safe-area-inset-top, 0px));
+  }
+
+  .m-survey-modal-header {
+    height: var(--m-survey-modal-header-h);
+  }
+
+  .m-btn.m-survey-panel-toggle {
+    display: inline-flex;
+  }
+
+  .m-survey-nav-hint {
+    display: none;
+  }
+
+  .m-survey-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  .m-survey-stage-wrap {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+    border-radius: 0;
+  }
+
+  /* 图片按可用高度撑满，宽高比由 width:auto/height:auto 保持，不拉伸、不改坐标体系 */
+  .m-survey-stage-img,
+  .m-survey-video {
+    max-height: calc(100dvh - var(--m-survey-modal-header-h));
+  }
+
+  .m-survey-modal-side {
+    display: none;
+  }
+
+  .m-survey-modal-body-open {
+    display: grid;
+    grid-template-columns: 1.4fr minmax(340px, 1fr);
+    grid-template-rows: 100%;
+    align-items: stretch;
+  }
+
+  .m-survey-modal-body-open .m-survey-modal-side {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) 14px;
+    border-left: 1px solid var(--m-border);
+  }
 }
 
 .m-survey-overlay {

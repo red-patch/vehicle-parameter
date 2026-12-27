@@ -3,6 +3,9 @@ import { FIELD_SURVEY_OVERLAY_PALETTE } from '../../design-tokens/domains.js';
 import {
   computeWorkingDimensions,
   formatOffsetMMSS,
+  formatTimeParts,
+  navIndex,
+  neighborOf,
   type DimensionAnnotation,
   type DimensionUnit,
   type MeasureConfidence,
@@ -10,6 +13,7 @@ import {
   type SurveyManifestV1,
   type SurveyAnchorView,
   type SurveyFindingTag,
+  type SurveyNavItem,
   type SurveyPin,
   type SurveySubject,
 } from '../../utils/fieldSurvey';
@@ -28,6 +32,9 @@ interface SurveyAnnotatorModalProps {
   item: MediaAssetMeta;
   subjects: SurveySubject[];
   anchorView?: SurveyAnchorView;
+  /** 上下滑 / ‹ › 切换的导航序列（时间轴展示顺序，含废片过滤规则） */
+  navItems?: SurveyNavItem[];
+  onNavigate?: (mediaId: string) => void;
   onClose: () => void;
   onUpdateMedia: (updated: MediaAssetMeta) => void;
   onAssignSubject: (mediaId: string, subjectId: string | undefined, pinId?: string) => void;
@@ -74,6 +81,15 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/** 上下滑切换的触发阈值；到边界时只做橡皮筋反馈，不切换 */
+const SWIPE_NAV_PX = 60;
+/** 已在第一条仍继续下拉：沿用整窗下拉关闭（原语义） */
+const SWIPE_DISMISS_PX = 80;
+/** 到边界仍继续拖拽时的阻尼系数 */
+const SWIPE_EDGE_DAMPING = 0.35;
+
+const EMPTY_NAV_ITEMS: SurveyNavItem[] = [];
+
 function formatVideoTime(sec: number): string {
   const whole = Math.floor(Math.max(0, sec));
   const tenths = Math.floor((Math.max(0, sec) - whole) * 10);
@@ -87,6 +103,8 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   item,
   subjects,
   anchorView,
+  navItems = EMPTY_NAV_ITEMS,
+  onNavigate,
   onClose,
   onUpdateMedia,
   onAssignSubject,
@@ -99,7 +117,6 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   onNotify,
 }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const [voiceActive, setVoiceActive] = useState(false);
   const [mode, setMode] = useState<ToolMode>('view');
   const [draftStart, setDraftStart] = useState<{ xNorm: number; yNorm: number } | null>(null);
   const [draftEnd, setDraftEnd] = useState<{ xNorm: number; yNorm: number } | null>(null);
@@ -122,9 +139,33 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dismissOffsetY, setDismissOffsetY] = useState(0);
 
+  // 1x 上下滑切换素材时的舞台位移反馈（松手回弹）
+  const [swipeOffsetY, setSwipeOffsetY] = useState(0);
+
+  // 宽屏（Duo）操作面板默认收起，只留全屏大图；同一次弹窗内切换素材保持该状态
+  const [panelOpen, setPanelOpen] = useState(false);
+
+  // 语音备注录制中禁止切换素材（切走会强制停录并丢掉这段语音）
+  const [voiceActive, setVoiceActive] = useState(false);
+
   // 视频当前时间与截帧中状态
   const [videoTimeSec, setVideoTimeSec] = useState(0);
   const [capturingFrame, setCapturingFrame] = useState(false);
+
+  // 导航序列：当前素材的相邻项。序列为空或当前素材不在其中时两者皆为 null，
+  // 此时上下滑退化为「下拉关闭」原语义。
+  const navTotal = navItems.length;
+  const currentNavIndex = navIndex(navItems, item.id);
+  const prevNav = neighborOf(navItems, item.id, -1);
+  const nextNav = neighborOf(navItems, item.id, 1);
+  const showNavBar = navTotal > 0 && currentNavIndex >= 0;
+  const currentNav = currentNavIndex >= 0 ? navItems[currentNavIndex] : undefined;
+  // 跨天切换时靠 dayKey 让用户看出日期变了；时间不可信（file_mtime）不编日期
+  const navTimeLabel = currentNav
+    ? currentNav.dayKey
+      ? `${currentNav.dayKey.slice(5)} ${formatTimeParts(currentNav.timestampMs).hm}`
+      : '时间未知'
+    : '';
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -147,6 +188,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
     setZoomScale(1);
     setPan({ x: 0, y: 0 });
     setDismissOffsetY(0);
+    setSwipeOffsetY(0);
     setLoupePoint(null);
   }, [item.id]);
 
@@ -204,6 +246,22 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
     flushCaption();
     onClose();
   }, [flushCaption, onClose, voiceActive, onNotify]);
+
+  /**
+   * 切换到相邻素材：先落盘当前文字备注，语音备注录制中直接拦住（切走 = 停录并丢这段语音）。
+   */
+  const goToMedia = useCallback(
+    (targetId: string) => {
+      flushCaption();
+      if (voiceActive) {
+        onNotify?.('请先停止语音备注');
+        return;
+      }
+      triggerHaptic('light');
+      onNavigate?.(targetId);
+    },
+    [flushCaption, voiceActive, onNavigate, onNotify],
+  );
 
   // 以真实 <img> 的 bounding box 计算归一化坐标（已随 CSS transform 缩放自动对应，零黑边偏移）
   const getNormCoords = (clientX: number, clientY: number) => {
@@ -341,8 +399,23 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
         const dy = e.clientY - panStartRef.current.y;
         if (zoomScale > 1.05) {
           setPan({ x: panStartRef.current.startPanX + dx, y: panStartRef.current.startPanY + dy });
-        } else if (dy > 0) {
+          return;
+        }
+        // 1x：纵向拖动才参与「切换素材 / 下拉关闭」，横向留给后续手势，不做反馈
+        if (Math.abs(dy) < Math.abs(dx)) {
+          setSwipeOffsetY(0);
+          setDismissOffsetY(0);
+          return;
+        }
+        const hasTarget = dy > 0 ? Boolean(prevNav) : Boolean(nextNav);
+        if (dy > 0 && !prevNav) {
+          // 已在第一条：沿用整窗下拉关闭的位移与淡出反馈
+          setSwipeOffsetY(0);
           setDismissOffsetY(Math.min(180, dy));
+        } else {
+          setDismissOffsetY(0);
+          // 有相邻素材时 1:1 跟手，到边界则加阻尼做橡皮筋
+          setSwipeOffsetY(hasTarget ? dy : dy * SWIPE_EDGE_DAMPING);
         }
       }
     }
@@ -377,10 +450,28 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
       activePointersRef.current.delete(e.pointerId);
       if (activePointersRef.current.size < 2) pinchStartRef.current = null;
       if (activePointersRef.current.size === 0) {
+        const start = panStartRef.current;
         panStartRef.current = null;
-        if (zoomScale <= 1.05 && dismissOffsetY > 80) {
-          handleSafeClose();
-          return;
+        const dx = start ? e.clientX - start.x : 0;
+        const dy = start ? e.clientY - start.y : 0;
+        setSwipeOffsetY(0);
+        // 放大后（zoom > 1.05）只平移，不切换也不关闭
+        if (zoomScale <= 1.05 && Math.abs(dy) >= Math.abs(dx)) {
+          if (dy <= -SWIPE_NAV_PX && nextNav) {
+            setDismissOffsetY(0);
+            goToMedia(nextNav.id);
+            return;
+          }
+          if (dy >= SWIPE_NAV_PX && prevNav) {
+            setDismissOffsetY(0);
+            goToMedia(prevNav.id);
+            return;
+          }
+          // 已在第一条仍继续下拉：沿用整窗下拉关闭（原 80px 阈值）
+          if (dy > 0 && !prevNav && dismissOffsetY > SWIPE_DISMISS_PX) {
+            handleSafeClose();
+            return;
+          }
         }
         setDismissOffsetY(0);
       }
@@ -503,24 +594,66 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                 ? '语音备注'
                 : '照片详情'}
         </div>
-        <button
-          type="button"
-          className={`m-btn ${item.excluded ? 'm-btn-primary' : 'm-btn-ghost'}`}
-          onClick={() => onUpdateMedia({ ...item, excluded: !item.excluded })}
-        >
-          {item.excluded ? '恢复' : '标为废片'}
-        </button>
+        <div className="m-survey-modal-actions">
+          {/* 宽屏（Duo）才出现的操作面板开关；窄屏由 CSS 隐藏，布局与原来一致 */}
+          <button
+            type="button"
+            className="m-btn m-btn-ghost m-survey-panel-toggle"
+            aria-expanded={panelOpen}
+            onClick={() => setPanelOpen((open) => !open)}
+          >
+            {panelOpen ? '收起' : '编辑'}
+          </button>
+          <button
+            type="button"
+            className={`m-btn ${item.excluded ? 'm-btn-primary' : 'm-btn-ghost'}`}
+            onClick={() => onUpdateMedia({ ...item, excluded: !item.excluded })}
+          >
+            {item.excluded ? '恢复' : '标为废片'}
+          </button>
+        </div>
       </header>
 
-      <div className="m-survey-modal-body">
+      <div className={`m-survey-modal-body ${panelOpen ? 'm-survey-modal-body-open' : ''}`}>
         {/* 媒体展示与精确坐标画布（无黑边，彻底消除竖屏坐标偏移） */}
         <div className="m-survey-stage-wrap">
+          {showNavBar && (
+            <div className="m-survey-nav-overlay">
+              <div className="m-survey-nav-bar">
+                <button
+                  type="button"
+                  className="m-survey-nav-btn"
+                  aria-label="上一条"
+                  disabled={!prevNav}
+                  onClick={() => prevNav && goToMedia(prevNav.id)}
+                >
+                  ‹
+                </button>
+                <span className="m-survey-nav-pos">{`${currentNavIndex + 1} / ${navTotal}`}</span>
+                <button
+                  type="button"
+                  className="m-survey-nav-btn"
+                  aria-label="下一条"
+                  disabled={!nextNav}
+                  onClick={() => nextNav && goToMedia(nextNav.id)}
+                >
+                  ›
+                </button>
+                {navTimeLabel && <span className="m-survey-nav-time">{navTimeLabel}</span>}
+              </div>
+              {item.kind === 'photo' && (
+                <div className="m-survey-nav-hint">上滑下一条 · 下滑上一条</div>
+              )}
+            </div>
+          )}
           {item.kind === 'photo' ? (
             <div
               className="m-survey-stage"
               style={
-                zoomScale > 1.01 || pan.x !== 0 || pan.y !== 0
-                  ? { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomScale})` }
+                zoomScale > 1.01 || pan.x !== 0 || pan.y !== 0 || swipeOffsetY !== 0
+                  ? {
+                      transform: `translate(${pan.x}px, ${pan.y + swipeOffsetY}px) scale(${zoomScale})`,
+                    }
                   : undefined
               }
               onPointerDown={handleStagePointerDown}
@@ -651,6 +784,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
           )}
         </div>
 
+        <div className="m-survey-modal-side">
         {/* 照片模式切换栏 */}
         {item.kind === 'photo' && (
           <div className="m-survey-mode-bar">
@@ -662,7 +796,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
                 setLoupePoint(null);
               }}
             >
-              看图{zoomScale > 1.05 ? ` (${zoomScale.toFixed(1)}x)` : ''}
+              看图缩放{zoomScale > 1.05 ? ` (${zoomScale.toFixed(1)}x)` : ''}
             </button>
             <button
               type="button"
@@ -680,11 +814,10 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
             {anchorView ? (
               <button
                 type="button"
-                className={`m-chip ${mode === 'pin' ? 'm-chip-active' : ''}`}
+                className={`m-chip ${mode === 'view' ? 'm-chip-active' : ''}`}
                 onClick={() => {
-                  setMode('pin');
-                  setZoomScale(1);
-                  setPan({ x: 0, y: 0 });
+                  setMode('view');
+                  setLoupePoint(null);
                 }}
               >
                 图钉
@@ -948,7 +1081,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
             type="text"
             className="m-survey-input"
             style={{ marginTop: 10 }}
-            placeholder="添加文字备注"
+            placeholder="简短备注（自动参与命名与 INDEX.md）"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             onBlur={flushCaption}
@@ -957,6 +1090,7 @@ const SurveyAnnotatorModal: React.FC<SurveyAnnotatorModalProps> = ({
         </section>
       </div>
 
+      </div>
       {/* 2.5x 悬浮放大镜准星 */}
       <SurveyMagnifierLoupe imgEl={imgRef.current} point={loupePoint} />
     </div>
