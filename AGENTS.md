@@ -48,22 +48,13 @@ npm run check      # tokens → lint → typecheck → test → build 全量门�
 
 ## 提交与 PR
 
-- 分支从最新 `origin/main` 切：`feat/…` `fix/…` `docs/…` `chore/…` `refactor/…`
+- **所有对话统一开发**。本项目唯一长期开发分支为 `feat/vpw-integrated-dev`，跟踪 `origin/feat/vpw-integrated-dev`。新对话和续接会话动手前先运行 `git worktree list` 和 `git status -sb`，进入已检出该分支的工作树。若本地分支缺失，先从同名远端恢复。遇到分支切换或并行编辑，先重读目标文件，保留其他会话的改动，提交时只暂存本次内容。
+- 日常功能、修复、文档和 Dev 联调都在该分支完成。禁止自行另开开发分支、切换共享工作树的分支、强推或删除集成分支。推送前核对上游，出现分叉先合并并验证。正式发布仍走独立发布流程。
 - commit 用 `type(scope): 中文摘要`，需要时加「— 补充」；type 取 feat / fix / refactor / test / docs / chore / style，scope 用模块名（`asset-pool`、`data-purify`、`ui`、`release`…）
 - 新建文件和引用它的改动同批提交（L-5）
 - PR 描述写：改了什么、为什么、跑了哪些检查（没跑的写「未跑」）
-- **合并方式**：PR 建好后开自动合并（squash），CI 的 `check` 一绿就自动进 `main`：
-  ```bash
-  gh pr merge <号> --squash --auto --delete-branch
-  ```
-  `check` 现在覆盖 `npm run check`（lint → typecheck → test → **build**）与 Rust `cargo test`，
-  所以「CI 绿」就等于「前后端全量测试通过且能构建」，自动合并才站得住。改 CI 时别把 build 或 cargo test 拿掉。
-- **`--delete-branch` 不能省**：它同时删**本地和远端**同名分支。省掉（或写成
-  `--delete-branch=false`）会让远端分支留在 `origin`，本地分支也留在仓库里——见 L-10。
-- **合并后收尾**：`bash scripts/prune-merged-branches.sh` 先看，`--apply` 再删。
-  squash 会重写提交哈希，`git branch -d` 会以「未合并」拒绝，所以脚本用
-  **tree 指纹**判定内容是否已进 `origin/main`（squash 提交与分支 tip 的 tree 逐字节相同），
-  找不到才当作未合并保留。加 `--remote` 一并清理远端残留。
+- **合入主线**。从 `feat/vpw-integrated-dev` 向 `main` 提 PR，核对本轮全部提交后启用 `gh pr merge <号> --squash --auto`，等待必需检查 `check` 通过。合并后把最新 `origin/main` 合回开发分支并正常推送，保留本地和远端开发分支供后续对话继续使用。
+- **清理分支**。清理前核对分支内容、开放的 PR 和工作树。始终保留 `main` 和 `feat/vpw-integrated-dev`。旧清理脚本仅用于预览，避免批量删除长期分支。
 
 ## 本地用上最新代码
 
