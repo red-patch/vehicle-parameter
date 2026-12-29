@@ -12,7 +12,12 @@ import {
     MobileApiError,
 } from './api';
 import { resolveMobileAsset } from './assetHelpers';
-import { useMobileViewport, type LayoutOverride } from './hooks/useMobileViewport';
+import {
+    useMobileViewport,
+    useShellMode,
+    type LayoutOverride,
+    type ShellModePreference,
+} from './hooks/useMobileViewport';
 import {
     clearLabsCache,
     inspectLabsCacheStatus,
@@ -34,6 +39,7 @@ import {
     loadOfflineSnapshots,
     loadRecentAssets,
     loadRecentModules,
+    loadShellModePref,
     loadStarred,
     loadThemePref,
     MAX_COMPARE_GROUPS,
@@ -49,6 +55,7 @@ import {
     saveLayoutOverride,
     saveOfflineEnabled,
     saveOfflineSnapshot,
+    saveShellModePref,
     saveStarred,
     saveThemePref,
     switchCompareGroupState,
@@ -106,6 +113,7 @@ import type { SurveyManifestV1, SurveySubject } from '../utils/fieldSurvey/types
 
 const FieldSurveyView = React.lazy(() => import('./components/FieldSurveyView'));
 const MobileLabHost = React.lazy(() => import('./labs/MobileLabHost'));
+const DesktopShell = React.lazy(() => import('./desktop/DesktopShell'));
 
 function readInitialPairCode(): string | null {
     if (typeof window === 'undefined') return null;
@@ -127,6 +135,9 @@ const App: React.FC = () => {
     const [layoutOverride, setLayoutOverride] = useState<LayoutOverride>(() =>
         loadLayoutOverride(),
     );
+    const [shellModePref, setShellModePref] = useState<ShellModePreference>(() =>
+        loadShellModePref(),
+    );
     const [surveyMounted, setSurveyMounted] = useState<boolean>(
         () => loadLastRoute().space === 'survey',
     );
@@ -137,7 +148,9 @@ const App: React.FC = () => {
         const init = loadLastRoute();
         return init.lookupView === 'announcements' || init.lookupView === 'regulations';
     });
-    const viewport = useMobileViewport(layoutOverride);
+    const shellMode = useShellMode(shellModePref);
+    const isDesktopShell = shellMode === 'desktop';
+    const viewport = useMobileViewport(layoutOverride, !isDesktopShell);
 
     const [activeAssetFile, setActiveAssetFile] = useState<string | null>(null);
     const [focusAnnouncementKey, setFocusAnnouncementKey] = useState<string | null>(null);
@@ -366,6 +379,22 @@ const App: React.FC = () => {
     useEffect(() => {
         saveLayoutOverride(layoutOverride);
     }, [layoutOverride]);
+
+    useEffect(() => {
+        saveShellModePref(shellModePref);
+    }, [shellModePref]);
+
+    useEffect(() => {
+        const root = document.documentElement;
+        root.setAttribute('data-shell-mode', shellMode);
+        document.title =
+            shellMode === 'desktop'
+                ? '整车产品工作台 VPW · 远程桌面视图'
+                : '手机查看 · 整车产品工作台 VPW';
+        return () => {
+            root.removeAttribute('data-shell-mode');
+        };
+    }, [shellMode]);
 
     useEffect(() => {
         saveLastRoute(route);
@@ -894,6 +923,161 @@ const App: React.FC = () => {
 
     const hasFullOverlay = showPairing || showSettings || showPerfDiagnostics;
 
+    const quickSearchOverlay = (
+        <GlobalQuickSearch
+            open={quickSearchOpen}
+            resolvedAssets={resolvedAssets}
+            announcements={announcementsState.items}
+            regulations={regulationsState.items}
+            starred={starredSet}
+            compareList={compareList}
+            recentAssets={recentAssets}
+            knowledgeLoading={announcementsState.loading || regulationsState.loading}
+            onEnsureKnowledgeLoaded={ensureKnowledgeLoaded}
+            onClose={() => setQuickSearchOpen(false)}
+            onToggleCompare={toggleCompare}
+            onSelectAsset={(fileName) => {
+                closeAllOverlays();
+                handleSelectAssetFile(fileName);
+                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'assets' }));
+            }}
+            onSelectAnnouncement={(item) => {
+                closeAllOverlays();
+                setKnowledgeMounted(true);
+                setFocusAnnouncementKey(item.jsonFile || item.announceNo);
+                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'announcements' }));
+            }}
+            onSelectRegulation={(reg) => {
+                closeAllOverlays();
+                setKnowledgeMounted(true);
+                setFocusRegulationKey(`${reg.standardNo}::${reg.year ?? ''}`);
+                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'regulations' }));
+            }}
+            onSelectLab={selectLab}
+        />
+    );
+
+    if (isDesktopShell) {
+        return (
+            <>
+                <React.Suspense
+                    fallback={
+                        <div className="m-center-screen">
+                            <div className="m-empty">正在加载桌面完整视图…</div>
+                        </div>
+                    }
+                >
+                    <DesktopShell
+                        route={route}
+                        phase={phase}
+                        device={device}
+                        authReason={authReason}
+                        initialPairCode={initialPairCode}
+                        assets={assets}
+                        resolvedAssets={resolvedAssets}
+                        resolvedByFile={resolvedByFile}
+                        meta={meta}
+                        tags={tags}
+                        fieldGroups={fieldGroups}
+                        starred={starredSet}
+                        compareList={compareList}
+                        compareGroups={compareState.groups}
+                        activeCompareGroupId={compareState.activeGroupId}
+                        pinnedCompareFile={pinnedCompareFile}
+                        recentAssets={recentAssets}
+                        workspaceFiles={workspaceFiles}
+                        offlineSnapshots={snapshots}
+                        offlineEnabled={offlineEnabled}
+                        loadingAssets={loadingAssets}
+                        activeAssetFile={activeAssetFile}
+                        knowledgeMounted={knowledgeMounted}
+                        surveyMounted={surveyMounted}
+                        labsMounted={labsMounted}
+                        announcementsState={announcementsState}
+                        regulationsState={regulationsState}
+                        focusAnnouncementKey={focusAnnouncementKey}
+                        focusRegulationKey={focusRegulationKey}
+                        recordingStatus={recordingStatus}
+                        showPairing={showPairing}
+                        showSettings={showSettings}
+                        showPerfDiagnostics={showPerfDiagnostics}
+                        themePref={themePref}
+                        layoutOverride={layoutOverride}
+                        shellModePref={shellModePref}
+                        labsCacheStatus={labsCacheStatus}
+                        labsPreloading={labsPreloading}
+                        labsPreloadProgress={labsPreloadProgress}
+                        remoteVersion={remoteVersion}
+                        hasNewBuild={hasNewBuild}
+                        checkingUpdate={checkingUpdate}
+                        storageHealth={storageHealth}
+                        onSelectSpace={selectSpace}
+                        onSelectLookupView={selectLookupView}
+                        onSelectLab={selectLab}
+                        onOpenQuickSearch={() => setQuickSearchOpen(true)}
+                        onRefreshAssets={() => void loadAllData()}
+                        onRefreshAnnouncements={() => void loadAnnouncements()}
+                        onRefreshRegulations={() => void loadRegulations()}
+                        onSelectAssetFile={handleSelectAssetFile}
+                        onToggleStar={toggleStar}
+                        onToggleCompare={toggleCompare}
+                        onBatchAddCompare={batchAddCompare}
+                        onClearCompare={clearCompare}
+                        onCreateCompareGroup={handleCreateCompareGroup}
+                        onSwitchCompareGroup={handleSwitchCompareGroup}
+                        onRenameCompareGroup={handleRenameCompareGroup}
+                        onDeleteCompareGroup={handleDeleteCompareGroup}
+                        onTogglePinCompareFile={handleTogglePinCompareFile}
+                        onApplyWorkspaceCompare={applyWorkspaceCompare}
+                        onSaveSnapshot={handleSaveSnapshot}
+                        onRemoveSnapshot={handleRemoveSnapshot}
+                        onPurgeAllSnapshots={handlePurgeAllSnapshots}
+                        onToggleOfflineEnabled={handleToggleOfflineEnabled}
+                        onSendToLab={handleSendAssetToLab}
+                        onSendSubjectToDockFit={handleSendSubjectToDockFit}
+                        onRecorderStatus={setRecordingStatus}
+                        onChangeTheme={setThemePref}
+                        onChangeLayoutOverride={setLayoutOverride}
+                        onChangeShellModePref={setShellModePref}
+                        onPreloadAllLabs={handlePreloadAllLabs}
+                        onClearLabsCache={handleClearLabsCache}
+                        onCheckUpdate={handleCheckUpdate}
+                        onRequestPersistStorage={handleRequestPersistStorage}
+                        onForceRefresh={handleForceRefresh}
+                        onOpenPairing={() => {
+                            setShowSettings(false);
+                            setShowPerfDiagnostics(false);
+                            setShowPairing(true);
+                        }}
+                        onClosePairing={() => setShowPairing(false)}
+                        onPaired={() => {
+                            setAuthReason(null);
+                            setShowPairing(false);
+                            setPhase('checking');
+                            void loadAllData();
+                        }}
+                        onOpenSettings={() => {
+                            setShowPerfDiagnostics(false);
+                            setShowPairing(false);
+                            setShowSettings(true);
+                        }}
+                        onCloseSettings={() => setShowSettings(false)}
+                        onOpenPerfDiagnostics={() => {
+                            setShowSettings(false);
+                            setShowPairing(false);
+                            setShowPerfDiagnostics(true);
+                        }}
+                        onClosePerfDiagnostics={() => setShowPerfDiagnostics(false)}
+                        onAuthRevoked={handleAuthRevoked}
+                        onNotify={notify}
+                    />
+                </React.Suspense>
+                {quickSearchOverlay}
+                {toast && <div className="m-toast">{toast}</div>}
+            </>
+        );
+    }
+
     return (
         <>
         {!hasFullOverlay && (
@@ -1068,6 +1252,7 @@ const App: React.FC = () => {
                         connectionState={settingsConnectionState}
                         themePref={themePref}
                         layoutOverride={layoutOverride}
+                        shellModePref={shellModePref}
                         offlineEnabled={offlineEnabled}
                         snapshots={snapshots}
                         labsCacheStatus={labsCacheStatus}
@@ -1080,6 +1265,7 @@ const App: React.FC = () => {
                         onBack={() => setShowSettings(false)}
                         onChangeTheme={setThemePref}
                         onChangeLayoutOverride={setLayoutOverride}
+                        onChangeShellModePref={setShellModePref}
                         onToggleOfflineEnabled={handleToggleOfflineEnabled}
                         onOpenSnapshot={(snap) => {
                             setShowSettings(false);
@@ -1145,37 +1331,7 @@ const App: React.FC = () => {
             />
 
             {/* 跨三域全局快搜 */}
-            <GlobalQuickSearch
-                open={quickSearchOpen}
-                resolvedAssets={resolvedAssets}
-                announcements={announcementsState.items}
-                regulations={regulationsState.items}
-                starred={starredSet}
-                compareList={compareList}
-                recentAssets={recentAssets}
-                knowledgeLoading={announcementsState.loading || regulationsState.loading}
-                onEnsureKnowledgeLoaded={ensureKnowledgeLoaded}
-                onClose={() => setQuickSearchOpen(false)}
-                onToggleCompare={toggleCompare}
-                onSelectAsset={(fileName) => {
-                    closeAllOverlays();
-                    handleSelectAssetFile(fileName);
-                    setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'assets' }));
-                }}
-                onSelectAnnouncement={(item) => {
-                    closeAllOverlays();
-                    setKnowledgeMounted(true);
-                    setFocusAnnouncementKey(item.jsonFile || item.announceNo);
-                    setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'announcements' }));
-                }}
-                onSelectRegulation={(reg) => {
-                    closeAllOverlays();
-                    setKnowledgeMounted(true);
-                    setFocusRegulationKey(`${reg.standardNo}::${reg.year ?? ''}`);
-                    setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'regulations' }));
-                }}
-                onSelectLab={selectLab}
-            />
+            {quickSearchOverlay}
 
             {toast && <div className="m-toast">{toast}</div>}
         </div>
