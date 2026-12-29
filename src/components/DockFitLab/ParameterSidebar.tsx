@@ -132,10 +132,11 @@ const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
     ) : null;
 
   const collapseItems = useMemo(() => {
+    const direct = scenario.scenarioType === 'E_direct_floor';
     const items: Array<{ key: string; label: React.ReactNode; children: React.ReactNode; keywords: string }> = [
       {
         key: 'bay_deck',
-        keywords: scenario.scenarioType === 'D_plain_dock' ? '月台 水泥台 高度' : '月台 主板 板舌 退距 坡角 承载 翻转',
+        keywords: scenario.scenarioType === 'D_plain_dock' ? '月台 水泥台 高度' : '月台 主板 板舌 宽度 退距 坡角 承载 翻转',
         label: renderGroupHeader(
           scenario.scenarioType === 'D_plain_dock' ? '固定水泥月台' : '月台 · 主板 · 板舌',
           scenario.scenarioType === 'D_plain_dock' ? 'bay' : 'deck',
@@ -169,6 +170,9 @@ const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                 {numRow('lip.lengthMm', '板舌长度', scenario.lip.lengthMm, {
                   min: 100, max: 1000, onChange: (v) => onChange((p) => ({ ...p, lip: { ...p.lip, lengthMm: v } })),
                 })}
+                {direct && numRow('lip.widthMm', '板舌宽度', scenario.lip.widthMm, {
+                  min: 100, max: 5000, onChange: (v) => onChange((p) => ({ ...p, lip: { ...p.lip, widthMm: v } })),
+                })}
                 {numRow('lip.flipAngleDeg', '板舌翻转角', scenario.lip.flipAngleDeg, {
                   unit: '°', step: 5, min: -95, max: 10, onChange: (v) => onChange((p) => ({ ...p, lip: { ...p.lip, flipAngleDeg: v } })),
                 })}
@@ -179,8 +183,8 @@ const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
       },
       {
         key: 'vehicle_gate',
-        keywords: '车辆 货台 停车 尾板 升降 倾角 四连杆 收纳',
-        label: renderGroupHeader('车辆 · 液压尾板', 'tailgate'),
+        keywords: direct ? '车辆 货台 停车 后门 净宽' : '车辆 货台 停车 尾板 升降 倾角 四连杆 收纳',
+        label: direct ? renderGroupHeader('车辆 · 货台', 'vehicle') : renderGroupHeader('车辆 · 液压尾板', 'tailgate'),
         children: (
           <div className="space-y-0.5">
             {numRow('vehicle.cargoFloorHeightMm', '货台高度', scenario.vehicle.cargoFloorHeightMm, {
@@ -189,6 +193,10 @@ const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
             {numRow('vehicle.parkingDistanceMm', '停车距离 X', scenario.vehicle.parkingDistanceMm, {
               min: 0, max: 4000, onChange: (v) => onChange((p) => ({ ...p, vehicle: { ...p.vehicle, parkingDistanceMm: v } })),
             })}
+            {direct && numRow('vehicle.rearDoorClearWidthMm', '后门净宽', scenario.vehicle.rearDoorClearWidthMm, {
+              min: 100, max: 5000, onChange: (v) => onChange((p) => ({ ...p, vehicle: { ...p.vehicle, rearDoorClearWidthMm: v } })),
+            })}
+            {!direct && <>
             {numRow('tailgate.lengthMm', '尾板长度', scenario.tailgate.lengthMm, {
               min: 600, max: 2800, onChange: (v) => onChange((p) => ({ ...p, tailgate: { ...p.tailgate, lengthMm: v } })),
             })}
@@ -225,13 +233,14 @@ const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                 />
               </div>
             )}
+            </>}
           </div>
         ),
       },
       {
         key: 'ramp',
         keywords: '登高台 双钢台 尾板槽 槽深 槽宽 槽高 降板 轮距 后悬',
-        label: renderGroupHeader('双钢台与尾板槽', 'bay'),
+        label: renderGroupHeader(direct ? '登高台与轮组' : '双钢台与尾板槽', 'bay'),
         children: <RampFields scenario={scenario} change={(next) => onChange(() => next)} />,
       },
       {
@@ -312,8 +321,7 @@ const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
       },
     ];
 
-    if (!kw) return items;
-    return items.filter((it) => it.keywords.toLowerCase().includes(kw));
+    return items.filter((it) => !(direct && ['mechanism', 'notch'].includes(it.key)) && it.keywords.toLowerCase().includes(kw));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scenario, evaluation, focusedFieldKey, kw]);
 

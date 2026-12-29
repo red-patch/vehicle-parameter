@@ -300,6 +300,12 @@ const MobileStatusPill: React.FC<MobileStatusPillProps> = ({ assetLibraryPath })
                     <span className="text-3">通道状态</span>
                     <span className="text-1">{channelSummary}</span>
                 </div>
+                <div className="flex items-center justify-between">
+                    <span className="text-3">移动端版本</span>
+                    <span className="font-mono text-1 tabular-nums">
+                        {status.mobileUiVersion ?? '未构建'}
+                    </span>
+                </div>
             </div>
 
             {/* 3. 二维码区（直连访问 vs 一次性扫码配对） */}

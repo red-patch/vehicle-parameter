@@ -1,0 +1,248 @@
+@tailwind components;
+@tailwind utilities;
+
+/* 实验室语义工具类（仅随异步 MobileLabHost chunk 加载，绝不污染首屏核心壳 CSS） */
+.m-lab-host-body .surface-sidebar  { background-color: var(--surface-sidebar); }
+.m-lab-host-body .surface-layout   { background-color: var(--surface-1); }
+.m-lab-host-body .surface-container{ background-color: var(--surface-2); }
+.m-lab-host-body .surface-inset    { background-color: var(--surface-3); }
+.m-lab-host-body .surface-brand    { background-color: var(--brand); }
+.m-lab-host-body .surface-success  { background-color: var(--success); }
+
+.m-lab-host-body .bg-brand-weak    { background-color: var(--brand-weak); }
+.m-lab-host-body .bg-brand-fill    { background-color: var(--brand-fill); }
+.m-lab-host-body .border-brand-fill { border-color: var(--brand-fill); }
+.m-lab-host-body .bg-success-weak  { background-color: var(--success-weak); }
+.m-lab-host-body .bg-warning-weak  { background-color: var(--warning-weak); }
+.m-lab-host-body .bg-danger-weak   { background-color: var(--danger-weak); }
+
+.m-lab-host-body .border-default   { border-color: var(--border-default); }
+.m-lab-host-body .border-strong    { border-color: var(--border-strong); }
+.m-lab-host-body .border-brand     { border-color: var(--brand); }
+.m-lab-host-body .border-success   { border-color: var(--success); }
+.m-lab-host-body .border-warning   { border-color: var(--warning); }
+.m-lab-host-body .border-danger    { border-color: var(--danger); }
+
+.m-lab-host-body .text-1 { color: var(--text-1); }
+.m-lab-host-body .text-2 { color: var(--text-2); }
+.m-lab-host-body .text-3 { color: var(--text-3); }
+.m-lab-host-body .text-4 { color: var(--text-4); }
+.m-lab-host-body .text-brand { color: var(--brand); }
+.m-lab-host-body .text-success { color: var(--success); }
+.m-lab-host-body .text-warning { color: var(--warning); }
+.m-lab-host-body .text-danger { color: var(--danger); }
+.m-lab-host-body .text-success-text { color: var(--success-text); }
+.m-lab-host-body .text-warning-text { color: var(--warning-text); }
+.m-lab-host-body .text-danger-text { color: var(--danger-text); }
+.m-lab-host-body .text-info-text { color: var(--info-text); }
+
+.m-lab-host-body .popover-surface {
+  background-color: var(--surface-elevated);
+  border-color: var(--border-popover);
+  box-shadow: var(--elevation-2);
+}
+
+.m-lab-host-body .vp-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  color: var(--text-3);
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+
+/* 高度链：让桌面实验室内部 flex-1 min-h-0 overflow-hidden 正常工作 */
+.m-lab-host-body {
+  flex: 1;
+  min-height: 0;
+  height: calc(100dvh - 36px - env(safe-area-inset-top, 0px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-1);
+  color: var(--text-1);
+}
+
+.m-lab-pane-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+.m-lab-pane-wrap > * {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* iPhone Duo 画布优先降维（非 DockFitLab；DockFitLab 自带 container-query 三态切换） */
+.m-lab-pane-wrap[data-lab-layout="canvas"] aside,
+.m-lab-pane-wrap[data-lab-layout="canvas"] [data-lab-sidebar] {
+  display: none !important;
+}
+
+.m-lab-pane-wrap[data-lab-layout="params"] aside,
+.m-lab-pane-wrap[data-lab-layout="params"] [data-lab-sidebar="params"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  flex: 1 1 100% !important;
+  border-right: 0 !important;
+}
+
+.m-lab-pane-wrap[data-lab-layout="params"] aside ~ *,
+.m-lab-pane-wrap[data-lab-layout="params"] [data-lab-sidebar="params"] ~ * {
+  display: none !important;
+}
+
+.m-lab-pane-wrap[data-lab-scroll="y"] {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 10px 24px;
+}
+
+.m-lab-pane-wrap[data-lab-scroll="y"] > * {
+  flex: 0 0 auto;
+  min-height: auto;
+}
+
+/* 实验室顶栏右侧操作组 */
+.m-lab-host-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: var(--fs-aux);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.m-lab-host-ctrl-btn-active {
+  border-color: var(--brand);
+  background: var(--brand-weak);
+  color: var(--brand);
+}
+
+/* 移动端车型导入选择弹层 */
+.m-lab-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background: var(--mask);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+@media (min-width: 640px) {
+  .m-lab-picker-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+.m-lab-picker-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 82dvh;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px 16px 0 0;
+  box-shadow: var(--elevation-3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (min-width: 640px) {
+  .m-lab-picker-sheet {
+    border-radius: 14px;
+  }
+}
+
+.m-lab-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.m-lab-picker-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 保持原场景挂载，退出全屏时沿用用户的侧栏、相机和播放状态。 */
+.m-lab-host[data-dock-fullscreen="true"] {
+  position: relative;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+.m-lab-host[data-dock-fullscreen="true"] .m-lab-host-topbar {
+  position: absolute;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  right: calc(10px + var(--survey-corner-right));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.m-lab-host[data-dock-fullscreen="true"] :is(.m-lab-host-left, .dock-topbar, .dock-tabs, .dock-pane, .dock-joint) {
+  display: none;
+}
+.m-lab-host[data-dock-fullscreen="true"] .m-dock-expand {
+  height: 36px;
+  background: var(--surface-elevated);
+}
+@media (max-width: 630px) {
+  .m-lab-host[data-dock-fullscreen="true"] :is(.dock-view-tools, .dock-readings, .dock-legend) {
+    display: none;
+  }
+  .m-lab-host[data-dock-fullscreen="true"] .dock-cameras {
+    top: 6px;
+    left: 8px;
+    right: auto;
+  }
+  .m-lab-host[data-dock-fullscreen="true"] .dock-playback .dock-play-controls {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .m-lab-host[data-dock-fullscreen="true"] .dock-playback .dock-play-controls > div {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
+
+.m-lab-pane-wrap[data-lab-layout="result"] [data-lab-sidebar="params"],
+.m-lab-pane-wrap[data-lab-layout="result"] [data-lab-sidebar="params"] + * {
+  display: none;
+}
+.m-lab-pane-wrap[data-lab-layout="result"] [data-lab-sidebar="result"] {
+  width: 100%;
+}

@@ -17,6 +17,10 @@ const OPFS_ROOT_DIR = 'vpw-field-surveys';
 const IDB_NAME = 'vpw_field_survey_vault_v1';
 const IDB_STORE = 'blobs';
 
+function thumbKey(mediaId: string): string {
+  return `_thumb_${mediaId}`;
+}
+
 function safeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, '_');
 }
@@ -147,18 +151,46 @@ export async function readMediaSliceable(projectId: string, key: string): Promis
   return blob ? blobToSliceable(blob) : null;
 }
 
-/** 获取指定项目的本机媒体占用字节估算 */
-export async function estimateProjectMediaBytes(projectId: string, keys: string[]): Promise<number> {
-  let total = 0;
-  for (const key of keys) {
-    const blob = await readMediaBlob(projectId, key);
-    if (blob) total += blob.size;
+async function readMediaByteSize(projectId: string, key: string): Promise<number> {
+  const dir = await getOpfsProjectDir(projectId, false);
+  if (dir) {
+    try {
+      const fileHandle = await dir.getFileHandle(safeSegment(key));
+      const f = await fileHandle.getFile();
+      return f.size;
+    } catch {
+      // 尝试回退 IDB
+    }
   }
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      const raw = await idbGet(idbKey(projectId, key));
+      return raw ? raw.size : 0;
+    } catch {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+/** 获取指定项目的本机媒体占用字节估算（按并发 6 直接读 size，跳过 MIME 包装开销） */
+export async function estimateProjectMediaBytes(projectId: string, keys: string[]): Promise<number> {
+  if (keys.length === 0) return 0;
+  let total = 0;
+  let cursor = 0;
+  const concurrency = Math.min(6, keys.length);
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (cursor < keys.length) {
+        const key = keys[cursor++];
+        total += await readMediaByteSize(projectId, key);
+      }
+    }),
+  );
   return total;
 }
 
-/** 删除本机媒体仓中的单个 Blob（OPFS 与 IndexedDB 同步清理） */
-export async function deleteMediaBlob(projectId: string, key: string): Promise<void> {
+async function deleteRawVaultEntry(projectId: string, key: string): Promise<void> {
   const dir = await getOpfsProjectDir(projectId, false);
   if (dir) {
     try {
@@ -180,6 +212,14 @@ export async function deleteMediaBlob(projectId: string, key: string): Promise<v
     } catch {
       // 忽略清理异常
     }
+  }
+}
+
+/** 删除本机媒体仓中的单个 Blob（OPFS 与 IndexedDB 同步清理，并顺带移除持久化缩略图） */
+export async function deleteMediaBlob(projectId: string, key: string): Promise<void> {
+  await deleteRawVaultEntry(projectId, key);
+  if (!key.startsWith('_thumb_')) {
+    await deleteRawVaultEntry(projectId, thumbKey(key));
   }
 }
 
@@ -263,27 +303,19 @@ export async function createZipStageSink(
   };
 }
 
-/** 生成 360px 缩略图 DataURL，加速时间轴列表渲染 */
-export async function generateThumbnailDataUrl(blob: Blob, maxEdge = 360, isVideo = blob.type.startsWith('video/')): Promise<string | undefined> {
+/** 生成 360px 缩略图 Blob（图片优先使用 createImageBitmap 异步解码并立即释放 GPU 纹理） */
+export async function generateThumbnailBlob(
+  blob: Blob,
+  maxEdge = 360,
+  isVideo = blob.type.startsWith('video/'),
+): Promise<Blob | undefined> {
   if (typeof document === 'undefined') return undefined;
-  const url = URL.createObjectURL(blob);
-  try {
-    const img = isVideo ? await new Promise<HTMLVideoElement>((resolve,reject)=>{
-      const video=document.createElement('video');
-      video.muted=true;
-      video.playsInline=true;
-      const timeout=setTimeout(()=>{video.removeAttribute('src');reject(new Error('视频预览超时'));},4000);
-      video.onloadeddata=()=>{clearTimeout(timeout);resolve(video);};
-      video.onerror=()=>{clearTimeout(timeout);reject(new Error('无法读取视频'));};
-      video.src=url;
-    }) : await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('图片解码失败'));
-      el.src = url;
-    });
-    const w = img instanceof HTMLVideoElement ? img.videoWidth : img.naturalWidth || img.width;
-    const h = img instanceof HTMLVideoElement ? img.videoHeight : img.naturalHeight || img.height;
+
+  const drawToJpegBlob = async (
+    source: CanvasImageSource,
+    w: number,
+    h: number,
+  ): Promise<Blob | undefined> => {
     if (w <= 0 || h <= 0) return undefined;
     const scale = Math.max(w, h) > maxEdge ? maxEdge / Math.max(w, h) : 1;
     const tw = Math.max(1, Math.round(w * scale));
@@ -293,11 +325,97 @@ export async function generateThumbnailDataUrl(blob: Blob, maxEdge = 360, isVide
     canvas.height = th;
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
-    ctx.drawImage(img, 0, 0, tw, th);
-    return canvas.toDataURL('image/jpeg', 0.72);
+    ctx.drawImage(source, 0, 0, tw, th);
+    return await new Promise<Blob | undefined>((resolve) => {
+      canvas.toBlob((out) => resolve(out ?? undefined), 'image/jpeg', 0.72);
+    });
+  };
+
+  if (!isVideo && typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(blob);
+      const out = await drawToJpegBlob(bitmap, bitmap.width, bitmap.height);
+      if (out) return out;
+    } catch {
+      // 降级到 Image 解码
+    } finally {
+      bitmap?.close();
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = isVideo
+      ? await new Promise<HTMLVideoElement>((resolve, reject) => {
+          const video = document.createElement('video');
+          video.muted = true;
+          video.playsInline = true;
+          const timeout = setTimeout(() => {
+            video.removeAttribute('src');
+            reject(new Error('视频预览超时'));
+          }, 4000);
+          video.onloadeddata = () => {
+            clearTimeout(timeout);
+            resolve(video);
+          };
+          video.onerror = () => {
+            clearTimeout(timeout);
+            reject(new Error('无法读取视频'));
+          };
+          video.src = url;
+        })
+      : await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('图片解码失败'));
+          el.src = url;
+        });
+    const w = img instanceof HTMLVideoElement ? img.videoWidth : img.naturalWidth || img.width;
+    const h = img instanceof HTMLVideoElement ? img.videoHeight : img.naturalHeight || img.height;
+    return await drawToJpegBlob(img, w, h);
   } catch {
     return undefined;
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/**
+ * 读取或生成并持久化缓存 360px 缩略图，返回轻量的 ObjectURL（调用方卸载/切项目时需 revoke）。
+ */
+export async function getOrCreateThumbnailObjectUrl(
+  projectId: string,
+  mediaId: string,
+  isVideo: boolean,
+  maxEdge = 360,
+): Promise<string | undefined> {
+  const cacheKey = thumbKey(mediaId);
+  const cached = await readMediaBlob(projectId, cacheKey, { kindHint: 'image' });
+  if (cached && cached.size > 0) {
+    return URL.createObjectURL(cached);
+  }
+  const orig = await readMediaBlob(projectId, mediaId);
+  if (!orig) return undefined;
+  const thumbBlob = await generateThumbnailBlob(orig, maxEdge, isVideo);
+  if (!thumbBlob) return undefined;
+  // 后台落盘持久化缩略图，不阻塞首帧返回
+  void saveMediaBlob(projectId, cacheKey, thumbBlob).catch(() => {});
+  return URL.createObjectURL(thumbBlob);
+}
+
+/** 生成 360px 缩略图 DataURL，兼容既有调用方 */
+export async function generateThumbnailDataUrl(
+  blob: Blob,
+  maxEdge = 360,
+  isVideo = blob.type.startsWith('video/'),
+): Promise<string | undefined> {
+  const thumbBlob = await generateThumbnailBlob(blob, maxEdge, isVideo);
+  if (!thumbBlob) return undefined;
+  return await new Promise<string | undefined>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(thumbBlob);
+  });
 }

@@ -60,6 +60,8 @@ export interface MediaAssetMeta {
     videoMediaId: string;
     frameTimeSec: number;
   };
+  /** 从素材详情录制的短语音指向原素材 */
+  voiceParentId?: string;
   /** 关联的外部长录音锚点（自动按时间区间计算） */
   recordingAnchor?: {
     recordingId: string;

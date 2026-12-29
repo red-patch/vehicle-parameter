@@ -662,3 +662,34 @@
 .smx .smx-gap {
   margin-left: 4px;
 }
+
+.smx-days,
+.smx button.smx-day,
+.m-tl button.smx-day {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-top: 1px solid var(--m-border);
+  background: var(--m-bg);
+  color: var(--m-text-1);
+  font: inherit;
+  font-weight: 600;
+  font-size: var(--fs-body);
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.smx-day[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.smx-day svg { color: var(--m-text-2); }
+.smx-day span,
+.smx-controls .smx-days {
+  font-size: var(--fs-aux);
+  font-weight: 400;
+  color: var(--m-text-2);
+}
+.smx-day span,
+.smx-days button { margin-left: auto; }
+.smx-controls .smx-days { min-height: 36px; }
+.smx-days button { min-height: 36px; color: var(--brand); font-size: var(--fs-body); }

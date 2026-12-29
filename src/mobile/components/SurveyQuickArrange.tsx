@@ -57,6 +57,7 @@ export default function SurveyQuickArrange({
   });
   useEffect(() => {
     const root = pane.current;
+    const scroller = root?.closest('.m-content') ?? window;
     if (!root) return;
     const abort = new AbortController();
     const opts = { signal: abort.signal };
@@ -120,8 +121,8 @@ export default function SurveyQuickArrange({
           ?.closest<HTMLElement>('[data-drop-group],[data-survey-media]') ?? null;
       highlight(next !== origin && root?.contains(next) ? next : null);
       if (!next?.closest(tray)) {
-        if (e.clientY < 100) window.scrollBy(0, -14);
-        else if (e.clientY > window.innerHeight - 154) window.scrollBy(0, 14);
+        if (e.clientY < 100) scroller.scrollBy(0, -14);
+        else if (e.clientY > window.innerHeight - 154) scroller.scrollBy(0, 14);
       }
     }
     function end(e: PointerEvent) {

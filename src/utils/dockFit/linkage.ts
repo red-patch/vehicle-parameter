@@ -1,3 +1,4 @@
+import { noTailgate } from './ramp';
 import { clamp, degToRad, radToDeg, transformPoint } from './math3d';
 import type { DockFitScenario, DockPoseSnapshot, DockScenarioType, TailgateParams, Vec3Tuple } from './types';
 
@@ -47,7 +48,7 @@ export function normalizeMechanism(s: DockFitScenario) {
 export type Link = { a: Vec3Tuple; b: Vec3Tuple; kind: 'arm' | 'bracket' | 'lift' | 'tilt' | 'beam' };
 export function mechanismLinks(s: DockFitScenario, pose: DockPoseSnapshot): Link[] {
   const t = s.tailgate;
-  if (t.kinematicsMode !== 'cantilever_four_bar' || !pose.tailgateReachable) return [];
+  if (noTailgate(s) || t.kinematicsMode !== 'cantilever_four_bar' || !pose.tailgateReachable) return [];
   const width = Math.min(t.widthMm ?? 1800, s.vehicle.overallWidthMm ?? 1920);
   const spread = width * 0.31;
   const base = (y: number, h: number) =>

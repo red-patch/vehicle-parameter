@@ -13,6 +13,7 @@ import {
     SettingOutlined,
     ControlOutlined,
     CarOutlined,
+    InboxOutlined,
     LineChartOutlined,
     ThunderboltOutlined,
     CompassOutlined,
@@ -42,7 +43,9 @@ import { useClearWorkspace } from '../ParameterWorkbench/AssetPool/useClearWorks
 import SettingsModal from '../Settings/SettingsModal';
 import GlobalSearchModal from '../GlobalSearch/GlobalSearchModal';
 import MobileStatusPill from './MobileStatusPill';
-import { APP_NAME } from '../../constants/app';
+import { APP_COMMIT, APP_NAME, formatDesktopBuildBadge } from '../../constants/app';
+import { useDesktopBuildId } from '../../hooks/useDesktopBuildId';
+import { version as pkgVersion } from '../../../package.json';
 import { findSaveButton, findSearchInput, findTopmostCloseButton, isInsideOverlay } from '../../utils/hotkeyScope';
 import { useValueChanged } from '../../hooks/useValueChanged';
 
@@ -90,6 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
         label: '设计与仿真',
         items: [
             { key: 'designer', icon: <CarOutlined />, label: '整车设计', description: '2D/3D 概念设计，推演尺寸、盲区与装载' },
+            { key: 'cargo-box', icon: <InboxOutlined />, label: '货箱设计', description: '开门方案、内部空间测量、整车底盘预览与多方案对比' },
             { key: 'dynamics', icon: <LineChartOutlined />, label: '动力制动', description: '分析驱动爬坡、制动距离、可行域与反向选型' },
             { key: 'battery', icon: <ThunderboltOutlined />, label: '电池续航', description: '多工况续航估算、低压功耗与反向电量选型' },
             { key: 'turning', icon: <CompassOutlined />, label: '转弯半径', description: '转向运动学画板、掉头转弯场景与法规校核' },
@@ -132,6 +136,7 @@ const findNavMeta = (tabKey: string): { groupLabel: string; itemLabel: string } 
 
 const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', onTabChange }) => {
     const { isDarkMode, toggleDarkMode } = useThemeStore();
+    const desktopBuildId = useDesktopBuildId();
     const assetLibraryPath = useVehicleStore((state) => state.assetLibraryPath);
     const selectedProductNames = useVehicleStore((state) => state.selectedProductNames) ?? EMPTY_SELECTED;
     const removeActiveAsset = useVehicleStore((state) => state.removeActiveAsset);
@@ -360,6 +365,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     </button>
                 </Tooltip>
 
+                <img src="/app-icon.png" alt="" draggable={false} className="hidden md:block w-5 h-5 shrink-0 pointer-events-none" />
                 <span
                     data-testid="app-title"
                     data-tauri-drag-region
@@ -367,6 +373,17 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                 >
                     {APP_NAME}
                 </span>
+                <Tooltip
+                    placement="bottom"
+                    title={`桌面端 v${pkgVersion}${desktopBuildId ? ` · 构建 ${desktopBuildId}` : ''}${APP_COMMIT ? ` · Git ${APP_COMMIT}` : ''}`}
+                >
+                    <span
+                        data-testid="desktop-version-badge"
+                        className="hidden lg:inline font-mono text-caption text-3 tabular-nums whitespace-nowrap"
+                    >
+                        {formatDesktopBuildBadge(pkgVersion, desktopBuildId)}
+                    </span>
+                </Tooltip>
 
                 <span data-tauri-drag-region className="hidden md:inline h-3.5 w-px bg-[var(--border-default)] shrink-0" />
 

@@ -350,6 +350,13 @@ const MobileSection: React.FC = () => {
                     </Space>
                 </div>
 
+                {status?.mobileUiVersion && (
+                    <div className="flex items-center justify-between gap-2 text-aux">
+                        <span className="text-3">移动端前端版本（与手机端核对）</span>
+                        <span className="font-mono text-1 tabular-nums">{status.mobileUiVersion}</span>
+                    </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-default">
                     <div className="flex items-center justify-between gap-2">
                         <div>

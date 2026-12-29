@@ -1,3 +1,4 @@
+import { createEmptySurveyProject } from '../../survey/surveyStore';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildNavSequence, type MediaAssetMeta } from '../../../utils/fieldSurvey';
@@ -51,7 +52,7 @@ function setup(currentId: string) {
   const current = ITEMS.find((m) => m.id === currentId)!;
   render(
     <SurveyAnnotatorModal
-      projectId="p1"
+      projectId="p1" project={createEmptySurveyProject()}
       item={current}
       subjects={[]}
       navItems={buildNavSequence(ITEMS, currentId, 0)}
@@ -163,7 +164,7 @@ describe('SurveyAnnotatorModal 大图切换', () => {
     const onNavigate = vi.fn();
     render(
       <SurveyAnnotatorModal
-        projectId="p1"
+        projectId="p1" project={createEmptySurveyProject()}
         item={ITEMS[2]}
         subjects={[]}
         navItems={buildNavSequence(ITEMS, 'c', 0)}
@@ -191,7 +192,7 @@ describe('SurveyAnnotatorModal 大图切换', () => {
 
   it('标尺寸模式下的拖动不触发切换', () => {
     const { onNavigate } = setup('b');
-    // 照片默认进入「拖拽拉尺寸线」模式，无需切到看图
+    fireEvent.click(screen.getByText('标尺寸'));
     const stage = document.querySelector('.m-survey-stage')!;
 
     drag(stage, 4, 400, 200);

@@ -21,6 +21,7 @@ vi.hoisted(() => {
 
 import {
     buildCompareMatrix,
+    COMPARE_SUMMARY_MAX_DIFFS,
     generateCompareTextSummary,
     generateSingleVehicleCardHtml,
     generateStandaloneCompareHtml,
@@ -99,6 +100,24 @@ describe('移动端对比报告与矩阵', () => {
         expect(cardHtml).toContain('86.55');
         expect(cardHtml).not.toContain('整备质量');
     });
+
+    it('generateCompareTextSummary 放宽至最多输出 80 条差异', () => {
+        const makeParams = (prefix: string) =>
+            Array.from({ length: 95 }, (_, i) => ({
+                group: '参数',
+                name: `字段${i + 1}`,
+                value: `${prefix}-${i + 1}`,
+            }));
+        const entries = [
+            { fileName: 'a.json', productName: '车 A', detail: { parameters: makeParams('A') } },
+            { fileName: 'b.json', productName: '车 B', detail: { parameters: makeParams('B') } },
+        ];
+        const rows = buildCompareMatrix(entries);
+        const summary = generateCompareTextSummary(entries, rows);
+        expect(summary).toContain(`共 95 项，展示前 ${COMPARE_SUMMARY_MAX_DIFFS} 项`);
+        expect(summary).toContain('• 字段80：');
+        expect(summary).not.toContain('• 字段81：');
+    });
 });
 
 describe('移动端离线快照边界（ADR-0004）', () => {
@@ -113,7 +132,7 @@ describe('移动端离线快照边界（ADR-0004）', () => {
         expect(Object.keys(loadOfflineSnapshots())).toHaveLength(0);
     });
 
-    it('开启后硬上限 10 台车，关闭或清空时立即抹除全部快照', () => {
+    it('开启后硬上限 30 台车，存储配额满时如实报错，关闭或清空时立即抹除全部快照', () => {
         saveOfflineEnabled(true);
         for (let i = 0; i < MAX_OFFLINE_SNAPSHOTS; i++) {
             const r = saveOfflineSnapshot(`car-${i}.json`, `车 ${i}`, { parameters: [] });
@@ -125,6 +144,14 @@ describe('移动端离线快照边界（ADR-0004）', () => {
 
         purgeAllOfflineSnapshots();
         expect(Object.keys(loadOfflineSnapshots())).toHaveLength(0);
+
+        const setItemSpy = vi.spyOn(window.localStorage, 'setItem').mockImplementationOnce(() => {
+            throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        });
+        const quotaFail = saveOfflineSnapshot('car-quota.json', '配额满车', { parameters: [] });
+        expect(quotaFail.ok).toBe(false);
+        expect(quotaFail.reason).toContain('存储空间不足');
+        setItemSpy.mockRestore();
 
         saveOfflineSnapshot('car-0.json', '车 0', { parameters: [] });
         expect(Object.keys(loadOfflineSnapshots())).toHaveLength(1);

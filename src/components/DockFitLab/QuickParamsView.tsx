@@ -249,20 +249,30 @@ const QuickParamsView: React.FC<QuickParamsViewProps> = ({
               slider: true,
               apply: (v) => onChange((p) => ({ ...p, deck: { ...p.deck, pitchDeg: v } })),
             })}
-            {sType === 'A_lip_on_tailgate' &&
+            {(sType === 'A_lip_on_tailgate' || sType === 'E_direct_floor') &&
               row('lip.lengthMm', '板舌长度', scenario.lip.lengthMm, {
                 min: 150,
                 max: 800,
                 step: 10,
                 apply: (v) => onChange((p) => ({ ...p, lip: { ...p.lip, lengthMm: v } })),
               })}
-            {row('tailgate.lengthMm', '尾板长度', scenario.tailgate.lengthMm, {
+            {sType === 'E_direct_floor' && <>
+              {row('lip.widthMm', '板舌宽度', scenario.lip.widthMm, {
+                min: 100, max: 5000, step: 10,
+                apply: (v) => onChange((p) => ({ ...p, lip: { ...p.lip, widthMm: v } })),
+              })}
+              {row('vehicle.rearDoorClearWidthMm', '后门净宽', scenario.vehicle.rearDoorClearWidthMm, {
+                min: 100, max: 5000, step: 10,
+                apply: (v) => onChange((p) => ({ ...p, vehicle: { ...p.vehicle, rearDoorClearWidthMm: v } })),
+              })}
+            </>}
+            {sType !== 'E_direct_floor' && row('tailgate.lengthMm', '尾板长度', scenario.tailgate.lengthMm, {
               min: 800,
               max: 2600,
               step: 20,
               apply: (v) => onChange((p) => ({ ...p, tailgate: { ...p.tailgate, lengthMm: v } })),
             })}
-            {row('tailgate.liftOffsetMm', '尾板升降量', scenario.tailgate.liftOffsetMm, {
+            {sType !== 'E_direct_floor' && row('tailgate.liftOffsetMm', '尾板升降量', scenario.tailgate.liftOffsetMm, {
               min: -1000,
               max: 200,
               step: 10,
@@ -301,9 +311,9 @@ const QuickParamsView: React.FC<QuickParamsViewProps> = ({
             去反算尾板缺口
           </Button>
         )}
-        <Button size="small" onClick={() => onJumpFullGroup('mechanism')}>
+        {sType !== 'E_direct_floor' && <Button size="small" onClick={() => onJumpFullGroup('mechanism')}>
           调连杆机构
-        </Button>
+        </Button>}
         <Button size="small" onClick={() => onJumpFullGroup('bumper_door')}>
           调防撞块/后门
         </Button>

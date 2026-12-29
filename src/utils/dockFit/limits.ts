@@ -2,7 +2,7 @@ import { buildSceneProxies } from './geometryProxy';
 import { checkFrameInterferences } from './satCollision';
 import { collectMissingCriticalFields, evaluatePoseAt } from './kinematics';
 import { makePairKey } from './math3d';
-import { facilityErrors, plainDockMode, site, slotMode, wheelLimit } from './ramp';
+import { facilityErrors, lipOnFloor, plainDockMode, site, slotMode, wheelLimit } from './ramp';
 import type { DockFitScenario, DockPoseSnapshot } from './types';
 
 export function finalHits(s: DockFitScenario, p: DockPoseSnapshot) {
@@ -11,14 +11,14 @@ export function finalHits(s: DockFitScenario, p: DockPoseSnapshot) {
       ? [makePairKey('dock_structure', 'tailgate'), makePairKey('dock_structure', 'tailgate_rib')]
       : s.scenarioType === 'B_tailgate_on_deck'
         ? [makePairKey('deck', 'tailgate'), makePairKey('deck', 'tailgate_rib')]
-        : [makePairKey('lip', slotMode(s) ? 'vehicle_floor' : 'tailgate')],
+        : [makePairKey('lip', lipOnFloor(s) ? 'vehicle_floor' : 'tailgate')],
   );
   return checkFrameInterferences(s, buildSceneProxies(s, p), allowed, 0, 'loading', '最终姿态');
 }
 export function reach(s: DockFitScenario, p: DockPoseSnapshot) {
   const [x] = p.vehicleRearCenter;
   const limit = wheelLimit(s, p.vehicleYawDeg);
-  const target = slotMode(s)
+  const target = lipOnFloor(s)
     ? p.lipTip[0] - x
     : plainDockMode(s)
       ? 0 - p.tailgateTip[0]

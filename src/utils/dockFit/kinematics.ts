@@ -1,5 +1,5 @@
 import { rampFields, slotFields } from './surveyFields';
-import { chassis, motion, plainDockMode, rampEnd, slotMode, tailgateOnTopMode } from './ramp';
+import { chassis, lipOnFloor, noTailgate, motion, plainDockMode, rampEnd, slotMode, tailgateOnTopMode } from './ramp';
 import { armAngle, liftFromAngle } from './linkage';
 import {
   getDoorOpenTiming,
@@ -117,7 +117,8 @@ export function collectMissingCriticalFields(scenario: DockFitScenario): string[
   const isPlain = plainDockMode(scenario);
   for (const def of CRITICAL_GEOMETRY_FIELDS) {
     if (isPlain && (def.key.startsWith('deck.') || def.key.startsWith('lip.'))) continue;
-    if (def.scenarioOnly && def.scenarioOnly !== scenario.scenarioType && !slotMode(scenario)) continue;
+    if (noTailgate(scenario) && def.key.startsWith('tailgate.')) continue;
+    if (def.scenarioOnly && def.scenarioOnly !== scenario.scenarioType && !lipOnFloor(scenario)) continue;
     const primaryMissing = isFieldMissing(def.key);
     const altSatisfied = def.altKey ? !isFieldMissing(def.altKey) : false;
     if (primaryMissing && !altSatisfied) {
@@ -170,6 +171,7 @@ export function countQualityFields(scenario: DockFitScenario): {
   let estimatedCount = 0;
   let unknownCount = 0;
   for (const key of keys) {
+    if (noTailgate(scenario) && key.startsWith('tailgate.')) continue;
     const q = getFieldQuality(scenario, key);
     if (q === 'estimated') estimatedCount++;
     else if (q === 'unknown') unknownCount++;
@@ -303,30 +305,31 @@ export function evaluatePoseAt(
     vehicleRearCenter = vehicleTransform.origin;
   limitViolations.push(...body.warnings);
 
-  // 尾板
-  const tgL = resolveNumericValue(
+  // 无尾板时快照中的占位点与货台后缘重合，不读取尾板尺寸或产生缺失提示。
+  const direct = noTailgate(scenario);
+  const tgL = direct ? 0 : resolveNumericValue(
     scenario.tailgate.lengthMm,
     1600,
     'tailgate.lengthMm',
     schematicFallbackFields,
   );
-  const tgLift = resolveNumericValue(
+  const tgLift = direct ? 0 : resolveNumericValue(
     overrides.tailgateLiftOffsetMm ?? scenario.tailgate.liftOffsetMm,
     0,
     'tailgate.liftOffsetMm',
     schematicFallbackFields,
   );
-  const tgPitchDeg = resolveNumericValue(
+  const tgPitchDeg = direct ? 0 : resolveNumericValue(
     overrides.tailgatePitchDeg ?? scenario.tailgate.pitchDeg,
     0,
     'tailgate.pitchDeg',
     schematicFallbackFields,
   );
 
-  const rootLocal = computeTailgateRootLocalOffset(scenario, tgLift);
+  const rootLocal = direct ? { offsetX: 0, offsetZ: 0, reachable: true, note: undefined } : computeTailgateRootLocalOffset(scenario, tgLift);
   const tailgateRoot = transformPoint(vehicleTransform, [
     rootLocal.offsetX,
-    scenario.tailgate.lateralOffsetMm,
+    direct ? 0 : scenario.tailgate.lateralOffsetMm,
     rootLocal.offsetZ,
   ]);
   // 尾板局部系 +X 沿板尖→根铰轴，上表面局部 Z=0，故板尖在局部 (-tgL, 0, 0)
@@ -353,7 +356,7 @@ export function evaluatePoseAt(
       );
     }
   }
-  if (tgLift < scenario.tailgate.minLiftOffsetMm - 0.5 || tgLift > scenario.tailgate.maxLiftOffsetMm + 0.5) {
+  if (!direct && (tgLift < scenario.tailgate.minLiftOffsetMm - 0.5 || tgLift > scenario.tailgate.maxLiftOffsetMm + 0.5)) {
     limitViolations.push(
       `尾板升降量 ${Math.round(tgLift)} mm 超出行程 [${scenario.tailgate.minLiftOffsetMm}, ${scenario.tailgate.maxLiftOffsetMm}] mm`,
     );
@@ -362,7 +365,7 @@ export function evaluatePoseAt(
     limitViolations.push(rootLocal.note);
   }
   // 自由调试时若尾板超出工作角且非收纳态 (-90°)
-  if ((phase === 'loading' || isFreeDebug) && Math.abs(tgPitchDeg - getTailgateStowedAngle(scenario)) > 1) {
+  if (!direct && (phase === 'loading' || isFreeDebug) && Math.abs(tgPitchDeg - getTailgateStowedAngle(scenario)) > 1) {
     if (
       tgPitchDeg < scenario.tailgate.minPitchDeg - 0.1 ||
       tgPitchDeg > scenario.tailgate.maxPitchDeg + 0.1
@@ -446,7 +449,7 @@ export function buildMotionTimeline(
     ? clamp(Math.max(workDeckLandingPitch + 8, 6), scenario.deck.minPitchDeg, scenario.deck.maxPitchDeg)
     : workDeckLandingPitch;
 
-  const lipTailgatePair = makePairKey('lip', slot ? 'vehicle_floor' : 'tailgate');
+  const lipTailgatePair = makePairKey('lip', lipOnFloor(scenario) ? 'vehicle_floor' : 'tailgate');
   const tailgateDeckPair = makePairKey('tailgate', 'deck');
   const tailgateRibDeckPair = makePairKey('tailgate_rib', 'deck');
   const contactPairs: string[] = isPlain
@@ -455,7 +458,8 @@ export function buildMotionTimeline(
       ? [lipTailgatePair, makePairKey('deck', 'lip')]
       : [tailgateDeckPair, tailgateRibDeckPair];
 
-  const isParkFirst = !slot && scenario.strategy === 'park_then_deploy';
+  const direct = noTailgate(scenario);
+  const isParkFirst = !direct && !slot && scenario.strategy === 'park_then_deploy';
   const rawSegments: Array<{
     id: MotionPhaseId;
     label: string;
@@ -465,7 +469,7 @@ export function buildMotionTimeline(
   }> = [];
 
   const t = scenario.tailgate;
-  const cantilever = t.kinematicsMode === 'cantilever_four_bar' && !isStowUnderbody;
+  const cantilever = !direct && t.kinematicsMode === 'cantilever_four_bar' && !isStowUnderbody;
   const deployLift = cantilever ? (t.deployLiftMm ?? -160) : workTgLift;
   const approachPitch = slot ? keys.raisedPitchDeg : isA ? workTgPitch : (t.approachPitchDeg ?? -22);
   const swingDoor = isSwingDoor(scenario);
@@ -473,7 +477,7 @@ export function buildMotionTimeline(
   const targetDoorDeg = getTargetDoorOpenAngleDeg(scenario);
   const openBeforeDock = swingDoor && doorTiming === 'before_dock';
   const openAfterDock = swingDoor && doorTiming === 'after_dock';
-  const doorPrepPitch = openBeforeDock ? resolveDoorPrepPitchDeg(scenario, deployLift) : approachPitch;
+  const doorPrepPitch = openBeforeDock && !direct ? resolveDoorPrepPitchDeg(scenario, deployLift) : approachPitch;
   const gateOpenPitch = openBeforeDock ? doorPrepPitch : approachPitch;
 
   type Frame = Required<
@@ -534,7 +538,7 @@ export function buildMotionTimeline(
       lipFlipAngleDeg: workLipFlip,
     });
   if (cantilever) move('release_gate', '摆臂离框', 0.95, { tailgateLiftOffsetMm: deployLift });
-  move('deploy_gate', '尾板翻出', 2.3, { tailgatePitchDeg: gateOpenPitch, tailgateLiftOffsetMm: deployLift });
+  if (!direct) move('deploy_gate', '尾板翻出', 2.3, { tailgatePitchDeg: gateOpenPitch, tailgateLiftOffsetMm: deployLift });
   if (openBeforeDock) {
     move('open_doors', '开启对开门', 1.8, { doorOpenAngleDeg: targetDoorDeg });
   }
@@ -557,10 +561,10 @@ export function buildMotionTimeline(
       tailgateLiftOffsetMm: workTgLift,
       tailgatePitchDeg: approachPitch,
     });
-  } else if (openBeforeDock && Math.abs(gateOpenPitch - approachPitch) > 0.05) {
+  } else if (!direct && openBeforeDock && Math.abs(gateOpenPitch - approachPitch) > 0.05) {
     move('raise_gate', '举升臂就位', 1.0, { tailgatePitchDeg: approachPitch });
   }
-  if (!slot && !isParkFirst) move('approach', '带板倒车进场', 2.4, { parkingDistanceMm: workParking });
+  if (!slot && !isParkFirst) move('approach', direct ? '倒车进场' : '带板倒车进场', 2.4, { parkingDistanceMm: workParking });
   if (isA) {
     if (openAfterDock) {
       move('open_doors', '仓内开对开门', 1.8, { doorOpenAngleDeg: targetDoorDeg });
@@ -570,7 +574,7 @@ export function buildMotionTimeline(
   }
   move(
     'dock_contact',
-    slot ? '板舌搭货台' : isPlain ? '尾板落向水泥台' : isA ? '板舌落向尾板' : '尾板落向主板',
+    lipOnFloor(scenario) ? '板舌搭货台' : isPlain ? '尾板落向水泥台' : isA ? '板舌落向尾板' : '尾板落向主板',
     1.6,
     isPlain
       ? { tailgatePitchDeg: workTgPitch }
@@ -615,13 +619,13 @@ export function buildMotionTimeline(
       tailgateLiftOffsetMm: deployLift,
       tailgatePitchDeg: gateOpenPitch,
     });
-  } else if (openBeforeDock && Math.abs(frame.tailgatePitchDeg - gateOpenPitch) > 0.05) {
+  } else if (!direct && openBeforeDock && Math.abs(frame.tailgatePitchDeg - gateOpenPitch) > 0.05) {
     move('return_gate', '摆臂回落', 1.0, { tailgatePitchDeg: gateOpenPitch });
   }
   if (openBeforeDock) {
     move('close_doors', '关闭对开门', 1.8, { doorOpenAngleDeg: 0 });
   }
-  move('stow_gate', '翻板收起', 2.1, {
+  if (!direct) move('stow_gate', '翻板收起', 2.1, {
     tailgatePitchDeg: stowedTgPitch,
     tailgateLiftOffsetMm: cantilever ? deployLift : stowedTgLift,
   });

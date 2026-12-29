@@ -22,7 +22,7 @@ import { evaluatePoseAt } from '../../../utils/dockFit/kinematics';
 import { armAngle } from '../../../utils/dockFit/linkage';
 import { isSwingDoor } from '../../../utils/dockFit/rearDoor';
 import { toThreeVec3, transformPoint } from '../../../utils/dockFit/math3d';
-import { plainDockMode, rampEnd, site, slotMode, truck, wheelLimit } from '../../../utils/dockFit/ramp';
+import { noTailgate, plainDockMode, rampEnd, site, slotMode, truck, wheelLimit } from '../../../utils/dockFit/ramp';
 import type {
   DockFitScenario,
   DockPoseSnapshot,
@@ -338,8 +338,8 @@ const EngineeringOverlays = ({
       const t = (timeline.totalDurationSec * i) / samples;
       const { segment, overrides } = timeline.sampleAt(t);
       const p = evaluatePoseAt(scenario, overrides, segment.id, t, false);
-      tArr.push(toThreeVec3(p.tailgateTip));
-      rArr.push(toThreeVec3(p.tailgateRoot));
+      tArr.push(toThreeVec3(noTailgate(scenario) ? p.lipTip : p.tailgateTip));
+      if (!noTailgate(scenario)) rArr.push(toThreeVec3(p.tailgateRoot));
     }
     return { tipPts: tArr, rootPts: rArr };
   }, [scenario, timeline]);
@@ -420,6 +420,9 @@ const EngineeringOverlays = ({
   );
 }
 
+const cameraFit = ({ width, height }: { width: number; height: number }) =>
+  Math.max(1, (1.44 * height) / width);
+
 const CameraRig = ({
   extent,
   pose,
@@ -429,11 +432,9 @@ const CameraRig = ({
   pose: DockPoseSnapshot;
   presetSignal: { preset: CameraPreset; seq: number };
 }) => {
-  const { camera, size } = useThree();
+  const { camera, size, gl } = useThree();
   const sizeRef = useRef(size);
-  useEffect(() => {
-    sizeRef.current = size;
-  }, [size]);
+
   const center = presetSignal.preset === 'lift' ? pose.vehicleRearCenter : null;
   const cx = (center?.[0] ?? 0) / 1000;
   const cy = (center?.[2] ?? 0) / 1000;
@@ -441,11 +442,24 @@ const CameraRig = ({
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const hasSize = size.width > 0 && size.height > 0;
 
+  // 移动端旋转或收起侧栏时，按画幅变化调整距离，保留用户旋转的角度。
+  useEffect(() => {
+    const prev = sizeRef.current;
+    sizeRef.current = size;
+    const ctrl = controlsRef.current;
+    if (!ctrl || !hasSize || !prev.width || !prev.height || presetSignal.preset === 'slot') return;
+    if (!gl.domElement.closest('.m-lab-host')) return;
+    const ratio = cameraFit(size) / cameraFit(prev);
+    if (ratio === 1) return;
+    camera.position.sub(ctrl.target).multiplyScalar(ratio).add(ctrl.target);
+    ctrl.update();
+  }, [camera, gl, hasSize, presetSignal.preset, size]);
+
   useEffect(() => {
     const ctrl = controlsRef.current;
     const { width, height } = sizeRef.current;
     if (!ctrl || width <= 0 || height <= 0) return;
-    const fit = Math.max(1, (1.44 * height) / width);
+    const fit = cameraFit(sizeRef.current);
     if (presetSignal.preset === 'slot') {
       ctrl.target.set(-0.35, 0.55, 0);
       camera.position.set(1.85, 0.92, 2.85);
@@ -773,6 +787,7 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
   const primaryHit = activeInterferences[0] ?? null;
 
   const isPlain = plainDockMode(scenario);
+  const direct = noTailgate(scenario);
   const dockH = scenario.bay.dockHeightMm ?? (isPlain ? 980 : 1100);
   const floorH = scenario.vehicle.cargoFloorHeightMm ?? 1010;
   const deltaH = Math.round(floorH - dockH);
@@ -814,7 +829,7 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
 
       {/* 右侧快捷机位（避开顶部工具胶囊，防止窄画布撞车） */}
       <div
-        className="absolute top-12 right-2.5 flex items-center gap-0.5 p-1 rounded-md border border-default"
+        className="dock-cameras absolute top-12 right-2.5 flex items-center gap-0.5 p-1 rounded-md border border-default"
         style={{ background: 'var(--surface-elevated)', zIndex: 'var(--z-sticky)' }}
       >
         <Space size={0}>
@@ -822,7 +837,7 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
           {slotMode(scenario) && (
             <Button size="small" type="text" className="!px-1.5" onClick={() => triggerCamera('slot')}>槽口</Button>
           )}
-          {scenario.tailgate.kinematicsMode === 'cantilever_four_bar' && (
+          {!direct && scenario.tailgate.kinematicsMode === 'cantilever_four_bar' && (
             <Button size="small" type="text" className="!px-1.5" onClick={() => triggerCamera('lift')}>机构</Button>
           )}
           <Button size="small" type="text" className="!px-1.5" onClick={() => triggerCamera('side')}>侧视</Button>
@@ -836,7 +851,7 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
         style={{ zIndex: 'var(--z-sticky)', fontSize: 'var(--fs-caption)' }}
       >
         <div
-          className="px-2.5 py-1.5 rounded-md border border-default font-mono tabular-nums text-2 leading-snug"
+          className="dock-readings px-2.5 py-1.5 rounded-md border border-default font-mono tabular-nums text-2 leading-snug"
           style={{ background: 'var(--surface-elevated)' }}
         >
           <div>
@@ -845,11 +860,11 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
           <div>
             {isPlain
               ? `水泥月台 · 尾板 ${tgRelDeg.toFixed(1)}° (${tgPct}%)`
-              : `主板 ${pose.deckPitchDeg.toFixed(1)}° (${deckPct}%) · 板舌 ${pose.lipFlipAngleDeg.toFixed(1)}° · 尾板 ${tgRelDeg.toFixed(1)}°`}
+              : `主板 ${pose.deckPitchDeg.toFixed(1)}° (${deckPct}%) · 板舌 ${pose.lipFlipAngleDeg.toFixed(1)}°${direct ? '' : ` · 尾板 ${tgRelDeg.toFixed(1)}°`}`}
           </div>
           <div>
-            升降 {Math.round(pose.tailgateLiftOffsetMm)} mm
-            {scenario.tailgate.kinematicsMode === 'cantilever_four_bar' &&
+            {!direct && `升降 ${Math.round(pose.tailgateLiftOffsetMm)} mm`}
+            {!direct && scenario.tailgate.kinematicsMode === 'cantilever_four_bar' &&
               ` · 摆角 ${armAngle(scenario.tailgate, pose.tailgateLiftOffsetMm).toFixed(1)}°`}
             {isSwingDoor(scenario) &&
               ` · ${pose.doorOpenAngleDeg < 0.5 ? '对开门 关闭' : `对开门 ${pose.doorOpenAngleDeg.toFixed(1)}°`}`}
@@ -910,7 +925,7 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
 
       {/* 左下角极简图例 */}
       <div
-        className="absolute bottom-2.5 left-2.5 flex flex-wrap items-center gap-3 px-2.5 py-1 rounded-md border border-default text-2"
+        className="dock-legend absolute bottom-2.5 left-2.5 flex flex-wrap items-center gap-3 px-2.5 py-1 rounded-md border border-default text-2"
         style={{ background: 'var(--surface-elevated)', fontSize: 'var(--fs-caption)', zIndex: 'var(--z-sticky)' }}
       >
         {!isPlain && (
@@ -919,12 +934,14 @@ const DockScene3D: React.FC<DockScene3DProps> = (props) => {
             <span className="inline-flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: P.lipBody }} />板舌</span>
           </>
         )}
+        {!direct && <>
         <span className="inline-flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: P.tailgateBody }} />尾板</span>
         <span className="inline-flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: P.ribBody }} />加强筋</span>
+        </>}
         <span className="inline-flex items-center gap-1"><span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: P.interference }} />干涉</span>
         {props.showTrajectory && (
           <>
-            <span className="inline-flex items-center gap-1"><span className="inline-block w-3 h-0.5" style={{ background: P.tipArc }} />板尖轨迹</span>
+            <span className="inline-flex items-center gap-1"><span className="inline-block w-3 h-0.5" style={{ background: P.tipArc }} /> {direct ? '板舌轨迹' : '板尖轨迹'}</span>
             <span className="inline-flex items-center gap-1"><span className="inline-block w-3 h-0.5" style={{ background: P.stopLine }} />止步线</span>
           </>
         )}

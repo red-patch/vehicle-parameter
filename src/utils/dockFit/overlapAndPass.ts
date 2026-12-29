@@ -1,5 +1,5 @@
 import { shoulderGap, tipBounds } from './notch';
-import { plainDockMode, tailgateOnTopMode } from './ramp';
+import { lipOnFloor, plainDockMode, tailgateOnTopMode } from './ramp';
 import { computeOpenDoorClearWidthMm, isSwingDoor } from './rearDoor';
 // 搭接投影裁剪（Sutherland-Hodgman 2D 多边形裁剪）与通行设备 V1 解析近似计算（零 Three.js 依赖）
 
@@ -86,7 +86,7 @@ function getPolygonBounds(poly: Point2D[]): {
 
 /** 在指定局部坐标平面计算两板搭接投影、竖向间距、穿透、台阶及加强筋首触判断 */
 export function computeOverlapMetrics(scenario: DockFitScenario, pose: DockPoseSnapshot): OverlapMetrics {
-  const direct = scenario.scenarioType === 'C_slot';
+  const direct = lipOnFloor(scenario);
   const isPlain = plainDockMode(scenario);
   const isSceneA = !tailgateOnTopMode(scenario);
 
@@ -530,7 +530,7 @@ export function computePassabilityMetrics(
     );
   }
 
-  if (scenario.scenarioType === 'C_slot') {
+  if (lipOnFloor(scenario)) {
     const delta = pose.vehiclePitchDeg - pose.lipWorldPitchDeg;
     segments[2] = {
       id: 'floor',

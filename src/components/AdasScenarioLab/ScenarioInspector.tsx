@@ -103,6 +103,7 @@ const ScenarioInspector: React.FC<ScenarioInspectorProps> = ({
   return (
     <aside
       data-testid="scenario-inspector"
+      data-lab-sidebar="inspector"
       className="w-[316px] shrink-0 h-full min-h-0 flex flex-col rounded-lg border border-default surface-card overflow-hidden"
     >
       <div className="px-3 py-2 border-b border-default flex items-center justify-between gap-2">

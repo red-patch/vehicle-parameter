@@ -25,6 +25,8 @@ export function motion(s: DockFitScenario) {
   return { ...motionDefaults, ...s.tailgate };
 }
 export const slotMode = (s: DockFitScenario) => s.scenarioType === 'C_slot';
+export const noTailgate = (s: DockFitScenario) => s.scenarioType === 'E_direct_floor';
+export const lipOnFloor = (s: DockFitScenario) => slotMode(s) || noTailgate(s);
 export const plainDockMode = (s: DockFitScenario) => s.scenarioType === 'D_plain_dock';
 export const tailgateOnTopMode = (s: DockFitScenario) =>
   s.scenarioType === 'B_tailgate_on_deck' || s.scenarioType === 'D_plain_dock';

@@ -48,32 +48,32 @@ npm run check      # tokens → lint → typecheck → test → build 全量门�
 
 ## 提交与 PR
 
-- 分支从最新 `origin/main` 切：`feat/…` `fix/…` `docs/…` `chore/…` `refactor/…`
+- **所有对话统一开发**。本项目唯一长期开发分支为 `feat/vpw-integrated-dev`，跟踪 `origin/feat/vpw-integrated-dev`。新对话和续接会话动手前先运行 `git worktree list` 和 `git status -sb`，进入已检出该分支的工作树。若本地分支缺失，先从同名远端恢复。遇到分支切换或并行编辑，先重读目标文件，保留其他会话的改动，提交时只暂存本次内容。
+- 日常功能、修复、文档和 Dev 联调都在该分支完成。禁止自行另开开发分支、切换共享工作树的分支、强推或删除集成分支。推送前核对上游，出现分叉先合并并验证。正式发布仍走独立发布流程。
 - commit 用 `type(scope): 中文摘要`，需要时加「— 补充」；type 取 feat / fix / refactor / test / docs / chore / style，scope 用模块名（`asset-pool`、`data-purify`、`ui`、`release`…）
 - 新建文件和引用它的改动同批提交（L-5）
 - PR 描述写：改了什么、为什么、跑了哪些检查（没跑的写「未跑」）
-- **合并方式**：PR 建好后开自动合并（squash），CI 的 `check` 一绿就自动进 `main`：
-  ```bash
-  gh pr merge <号> --squash --auto --delete-branch
-  ```
-  `check` 现在覆盖 `npm run check`（lint → typecheck → test → **build**）与 Rust `cargo test`，
-  所以「CI 绿」就等于「前后端全量测试通过且能构建」，自动合并才站得住。改 CI 时别把 build 或 cargo test 拿掉。
-- **`--delete-branch` 不能省**：它同时删**本地和远端**同名分支。省掉（或写成
-  `--delete-branch=false`）会让远端分支留在 `origin`，本地分支也留在仓库里——见 L-10。
-- **合并后收尾**：`bash scripts/prune-merged-branches.sh` 先看，`--apply` 再删。
-  squash 会重写提交哈希，`git branch -d` 会以「未合并」拒绝，所以脚本用
-  **tree 指纹**判定内容是否已进 `origin/main`（squash 提交与分支 tip 的 tree 逐字节相同），
-  找不到才当作未合并保留。加 `--remote` 一并清理远端残留。
+- **合入主线**。从 `feat/vpw-integrated-dev` 向 `main` 提 PR，核对本轮全部提交后启用 `gh pr merge <号> --squash --auto`，等待必需检查 `check` 通过。合并后把最新 `origin/main` 合回开发分支并正常推送，保留本地和远端开发分支供后续对话继续使用。
+- **清理分支**。清理前核对分支内容、开放的 PR 和工作树。始终保留 `main` 和 `feat/vpw-integrated-dev`。旧清理脚本仅用于预览，避免批量删除长期分支。
 
 ## 本地用上最新代码
 
-改完 bug 想在本地验证，按代价从低到高选一条，**别一上来就打包**：
+**默认交付到 Dev**。新功能、功能调整、界面改动和 bug 修复，每轮交给用户试用前，代理主动完成以下步骤，无需用户再提醒。纯文档改动或用户明确要求不重启时跳过。
+
+1. **开发中快速验证**。按上方验证表跑受影响的检查，连续微调用 mock 和热更新。每轮交付前统一重启一次，提交 / PR 前仍跑全量门禁。
+2. **编译并重启**。确认工作树包含本次改动，核对旧进程的工作目录，只正常停止本项目对应的 Dev 实例。涉及移动端或其共享依赖时，先跑 `npm run build:mobile`，让 Rust 编译时嵌入新资源。再运行 `npm run tauri dev`（未运行则直接启动），等待增量编译完成、桌面应用就绪，保持运行供用户试用。避免误关正式版、其他会话或丢失未保存内容。
+3. **核对实际版本**。桌面看侧栏或设置中的版本与构建号，可用 `http://localhost:5173/__vpw_dev_build_id` 核对构建号。移动端对照 src-tauri/mobile-dist/version.json 和运行中手机查看服务的 `/version.json`，核对 version、buildId。两端构建号分别读取，不手动递增正式版本号。
+4. **交付时说清楚**。在 Dev 复测本次改动，回报「改动点 · Dev 启动状态 · 各端实际 v版本号 + 构建号 · 测试入口与结果」。只验证到服务端就写明真机未测。启动失败、版本不符或无法核实时说明卡点，不能仅凭 mock 通过或构建成功宣称已更新。
+
+后续发现能稳定缩短开发或测试时间的方法，验证后把适用条件、命令和成功判据补到本节，替换过时步骤。
+
+### 联调与安装命令速查
 
 | 想知道什么 | 命令 | 耗时 |
 |---|---|---|
 | 桌面界面/交互对不对 | `npm run dev:mock`（浏览器开 `http://localhost:5173`） | 秒级热更新 |
-| 移动端页面（本地预览 / 真机联调） | 本地 `npm run dev:mobile:mock`；推到手机中继先 `npm run build:mobile` 再刷新 `npm run tauri dev` | 约 1 秒构建 |
-| 真实 Tauri 内核（文件系统、Rust 命令） | 在干净 worktree 里 `npm run tauri dev` | 首次编译后热重载 |
+| 移动端页面（本地预览 / 真机联调） | 本地 `npm run dev:mobile:mock`，真机联调按上方步骤构建并重启 | 约 1 秒构建 |
+| 真实 Tauri 内核（文件系统、Rust 命令） | 在包含本次改动的工作树里 `npm run tauri dev` | 首次编译后热重载 |
 | 装到 `/Applications` 当日常工具用 | `npm run ship:local` | 约 10-15 分钟 |
 
 `ship:local` 会从 **`origin/main`** 建临时 worktree 打包再安装，**不读当前工作区**——
@@ -117,8 +117,9 @@ npm run check      # tokens → lint → typecheck → test → build 全量门�
 | 公告中心（`announcement`） | `src/components/AnnouncementQuery/`：入口 `AnnouncementQuery.tsx`；归档 / 分组表、批量导入、迁移、批次比对分别在 `AnnouncementArchiveList.tsx`、`AnnouncementGroupedTable.tsx`、`AnnouncementBatchImportModal.tsx`、`AnnouncementMigrationModal.tsx`、`AnnouncementBatchDiffDrawer.tsx` | `announcementStore`（扫描结果缓存，磁盘即事实源、不持久化） | `scan_announcements`、`move_to_trash`、`copy_files_to_clipboard`（`announcements.rs`）；新 PDF 探测 `scan_pdf_candidates` / `probe_downloads` / `cancel_pdf_scan`（`pdf_sniff.rs`） | `announcementRecord`、`announcementParamParse`、`announcementScan`、`announcementGrouping`、`announcementCompare`、`announcementMigration` |
 | 法规标准（`regulation`） | `src/components/RegulationLibrary/`：入口 `RegulationLibrary.tsx`；表格 / 筛选 / 详情 / 导入 / 核验为 `RegulationTable.tsx`、`RegulationFilterPanel.tsx`、`RegulationDetailDrawer.tsx`、`RegulationImportModal.tsx`、`RegulationVerifyModal.tsx` | `regulationStore`（目录统一派生自 `{assetLibraryPath}/法规标准`，仅持久化旧版迁移路径 `legacyRootPath`，记录与词表在 `_regulations.json` sidecar） | `read_regulation_sidecar`、`write_regulation_sidecar`、`scan_regulations`、`extract_regulation_hints`、`inspect_external_regulation_files`、`archive_regulation_files`、`migrate_regulation_library`（`regulations.rs`）；国标核验 `verify_gb_standard`（`regulation_verify.rs`） | `regulationIO`、`regulationTypes` |
 | 字段与词表（`dict`） | 入口不在 `Settings/`：`src/components/SmartFiller/ConfigManagerView.tsx`；三个 Tab 为枚举字典配置、核心字段配置、标签分组配置。招标映射不在这里，在智能填报 → `BidMappingDrawer.tsx` | `vehicleStore`（库路径）+ `attributeEnums` 的模块级缓存 | 无专属命令；配置文件（如 `custom_enums.json`）走 FS 插件 | `fieldLists`、`attributeEnums`、`fieldMapping`、`enumImportRowMapping`、`assetTagGroups` |
-| 整车设计（`designer`） | `src/components/VehicleDesigner/`：入口 `VehicleDesigner.tsx`；`Canvas/`、`ParameterPanel/`、`modals/` | `useSavedConfigs.ts`（页内保存配置）；不写 `vehicleStore` | 无 | `parseParams`、`deriveParams`；3D 用 three.js / React Three Fiber |
-| 月台适配（`dock-fit`） | `src/components/DockFitLab/`：入口 `DockFitLab.tsx`；`Canvas/`（`DockScene3D`、`SideSectionView`、`TopProjectionView`）、`ParameterSidebar`、`ParameterTransfer`（复制与粘贴测量清单，解析见 `parameterSheet.ts`）、`VerdictPanel`、`LimitsPanel`、`TimingSearchDrawer`（V1.5 反算停车与降板时机抽屉，后台 Worker 在 `src/workers/dockFitSearch.worker.ts`）、`TimelineBar`、`modals/`（[设计基线](docs/plans/2026-12-25-月台适配仿真-design.md)，V1 亮色版） | `vehicleStore`（`pendingDockFitTransfer` / `latestDockFitSnapshot`，不持久化）；场景经 `storage.ts` 落盘 `{assetLibraryPath}/dock-fit/` | 无（FS 走 plugin-fs） | `src/utils/dockFit/`（纯 TS 零 Three.js：`kinematics`、`geometryProxy`、`ramp` 和 `limits`（登高台、入槽及极限反算，界面 `RampFields`）、`timingSolver`（V1.5 四层子段缓存反算）、`notch` 和 `notchSolver`（尾板缺口与肩台避让反算）、`satCollision`、`overlapAndPass`、`evaluator`、`storage`、`assetBridge`、`presets`） |
+| 整车设计（`designer`） | `src/components/VehicleDesigner/`：入口 `VehicleDesigner.tsx`；`Canvas/`、`ParameterPanel/`、`modals/` | `useSavedConfigs.ts`（页内保存配置）；向其他模块镜像快照至 `vehicleStore` | 无 | `parseParams`、`deriveParams`；3D 用 three.js / React Three Fiber |
+| 货箱设计（`cargo-box`） | `src/components/CargoBoxLab/`：入口 `CargoBoxLab.tsx`、`CargoTopBar.tsx`、`CargoObjectTree.tsx`、`CargoInspector.tsx`、`CargoBottomBar.tsx`；`Canvas/`（`CargoScene3D`、`CargoOrtho2D`、`CargoCompareView`）、`modals/`（`CargoImportModal`、`CargoExportModal`）；[设计基线](docs/plans/2026-12-29-货箱设计-design.md) | `vehicleStore`（`pendingCargoBoxTransfer` / `latestCargoBoxSnapshot`，不持久化）；项目与方案经 `storage.ts` 落盘 `{assetLibraryPath}/cargo-box/` | 移动端只读 `GET /api/cargo-box/projects`（`mobile.rs`） | `src/utils/geometry3d/`（与月台适配共用 3D 变换与 SAT 核）；`src/utils/cargoBox/`（纯 TS 零 Three.js：`boxModel`、`doorKinematics`、`measurements`、`collision`、`comparison`、`templates`、`storage`、`bridge`、`exports`）；后台 Worker `src/workers/cargoBoxCuboid.worker.ts` |
+| 月台适配（`dock-fit`） | `src/components/DockFitLab/`：入口 `DockFitLab.tsx`，桥接方式见 `DockTopBar.tsx`（含[无尾板直搭](docs/plans/2026-12-27-无尾板直搭-design.md)）；`Canvas/`（`DockScene3D`、`SideSectionView`、`TopProjectionView`）、`ParameterSidebar`、`ParameterTransfer`（复制与粘贴测量清单，解析见 `parameterSheet.ts`）、`VerdictPanel`、`LimitsPanel`、`TimingSearchDrawer`（V1.5 反算停车与降板时机抽屉，后台 Worker 在 `src/workers/dockFitSearch.worker.ts`）、`TimelineBar`、`modals/`（[设计基线](docs/plans/2026-12-25-月台适配仿真-design.md)，V1 亮色版） | `vehicleStore`（`pendingDockFitTransfer` / `latestDockFitSnapshot`，不持久化）；场景经 `storage.ts` 落盘 `{assetLibraryPath}/dock-fit/` | 无（FS 走 plugin-fs） | `src/utils/dockFit/`（纯 TS 零 Three.js：`kinematics`、`geometryProxy`、`ramp` 和 `limits`（登高台、入槽及极限反算，界面 `RampFields`）、`timingSolver`（V1.5 四层子段缓存反算）、`notch` 和 `notchSolver`（尾板缺口与肩台避让反算）、`satCollision`、`overlapAndPass`、`evaluator`、`storage`、`assetBridge`、`presets`） |
 | 全局搜索（`⌘K`） | `src/components/GlobalSearch/`：入口 `GlobalSearchModal.tsx`，由 `src/components/Layout/MainLayout.tsx` 挂载 | `globalSearchStore`（只管面板开合）；三域数据读 `useAssetLibrarySnapshot` / `announcementStore` / `regulationStore`；跳页信号 `vehicleStore.pendingGlobalSearch` | 无 | `globalSearch`、`assetAlias`、`assetGovernance` |
 | 设置（含手机查看 / Agent 接入） | `src/components/Settings/`：入口 `SettingsModal.tsx` → `sections/`（`AppearanceSection` / `PathsSection` / `MobileSection` / `AgentSection` / `ShortcutsSection` / `DataSection`） | `settingsStore`（开关、字号、当前分区）、`themeStore`；资产库路径在 `vehicleStore.assetLibraryPath` | 手机查看：`start_mobile_server`、`mobile_server_status`、`set_mobile_server_enabled`、`set_mobile_public_url`、`create_mobile_pairing_code`、`revoke_all_mobile_devices`（`mobile.rs`）；自建中继：`set_mobile_relay`、`regenerate_mobile_relay_token`（`mobile_relay.rs`） | `constants/shortcuts`、`libraryPathPrompt`、`mcpSetupSnippet` |
 | 参数导入（跨页面，不占顶层 tab） | 现行入口在车型资产左栏 `AssetSidebar.tsx` → `FileManager.tsx`；`src/components/FileUpload/ExcelUploader.tsx` 只服务旧版 `LegacyDiffPanel` | `vehicleStore`（工作集；会话由 `sessionPersistence` 恢复到 `appDataDir/session.json`） | `read_workbook`（`excel.rs`） | `excelParser`、`excelParserAsync`、`excelParserHorizontal`、`src/workers/excelParser.worker.ts`、`assetImportDedup`、`importTransients` |
@@ -126,13 +127,14 @@ npm run check      # tokens → lint → typecheck → test → build 全量门�
 - **共用底座**：`App.tsx` 负责 tab 分发与全局主题；`Layout/MainLayout.tsx` 挂全局搜索、设置、快捷键；`common/` 是列表页与控件的统一构件（见「UI 构件」）；车辆身份键与显示名统一走 `vehicleInstance` + `store/vehicleSelectors`，各页不要自己拼。
 - **改功能先找页**：先在上表定位入口组件，再顺着它的 import 找 utils / store；`src/components/AssetLibrary/` 只装筛选面板和弹窗抽屉，不是页面入口。
 
-- **移动端调研**：`src/mobile/components/FieldSurveyView.tsx` → `SurveyTimelineTab.tsx`（编排矩阵 `SurveyTimelineMatrix.tsx`、列表 `SurveyTimelineRow.tsx`）。长按归组、拖动及废片恢复见 `SurveyQuickArrange.tsx`，批量补录见 `src/mobile/survey/useSurveyImport.ts` 和 `src/utils/fieldSurvey/grouping.ts`，时间分段见 `src/utils/fieldSurvey/timelineMatrix.ts`。
+- **移动端三空间**：`src/mobile/App.tsx` → `components/ModuleSwitcher.tsx`，查数和对比见 `components/LookupWorkspace.tsx`、`components/CompareReadingBar.tsx`，跨空间录音返回见 `components/RecordingReturn.tsx`，仿真与工程及月台全屏见 `labs/MobileLabHost.tsx` 和 `labs/labHost.css`，[内屏右侧导航](docs/plans/2026-12-28-内屏右侧避让-design.md)与模块切换共用 `components/ModuleSwitcher.tsx`，内容宽度分档和视口恢复见 `hooks/useMobileViewport.ts`。共用交互样式见 `src/mobile/workspace.css`。
+- **移动端调研**：`src/mobile/components/FieldSurveyView.tsx` → `SurveyTimelineTab.tsx`（按天折叠 `useTimelineDays.tsx`、编排矩阵 `SurveyTimelineMatrix.tsx`、列表 `SurveyTimelineRow.tsx`）。现场采集与录音控制见 `SurveyCaptureMenu.tsx`、`SurveyLiveRecorderBar.tsx` 和 `src/mobile/survey/useFieldRecorder.ts`。图片详情与关联录音见 `SurveyAnnotatorModal.tsx` 和 `SurveyMediaInfo.tsx`。长按归组、拖动及废片恢复见 `SurveyQuickArrange.tsx`，批量补录见 `src/mobile/survey/useSurveyImport.ts` 和 `src/utils/fieldSurvey/grouping.ts`，时间分段见 `src/utils/fieldSurvey/timelineMatrix.ts`。
 
 ## 目录地图
 
 | 路径 | 说明 |
 |---|---|
-| `src/components/` | 功能模块（ParameterWorkbench / SmartFiller / DiffViewer / DataPurify / AssetLibrary / AnnouncementQuery / RegulationLibrary / FileUpload / GlobalSearch / Settings / Layout / VehicleDesigner），通用构件在 `common/` |
+| `src/components/` | 功能模块（ParameterWorkbench / SmartFiller / DiffViewer / DataPurify / AssetLibrary / AnnouncementQuery / RegulationLibrary / FileUpload / GlobalSearch / Settings / Layout / VehicleDesigner / CargoBoxLab / DockFitLab），通用构件在 `common/` |
 | `src/store/` | 全局状态 |
 | `src/workers/` | Web Worker（解析等重计算） |
 | `src/utils/` | 纯函数工具，优先把逻辑放这里方便测试 |

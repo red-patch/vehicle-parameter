@@ -11,7 +11,7 @@ import {
 } from './recordingDraftVault';
 import { createId } from './surveyStore';
 
-export type FieldRecorderStatus = 'idle' | 'recording' | 'paused' | 'saving';
+export type FieldRecorderStatus = 'idle' | 'starting' | 'recording' | 'paused' | 'saving';
 
 export interface FinalizedDirectRecording {
   blob: Blob;
@@ -277,6 +277,7 @@ export function useFieldRecorder({
       }
       if (startingRef.current || status !== 'idle') return;
       startingRef.current = true;
+      setStatus('starting');
 
       setInterruptedNotice(null);
       try {
@@ -385,7 +386,7 @@ export function useFieldRecorder({
           }
         };
 
-        recorder.onstop = () => {
+        recorder.onstop = async () => {
           const durationSec = Math.max(0.5, Math.round((computeElapsedMs() / 1000) * 10) / 10);
           const endedAtMs = Date.now();
           const finalMime = recorder.mimeType || chosen.mimeType || 'audio/mp4';
@@ -399,41 +400,34 @@ export function useFieldRecorder({
           releaseResources();
           sessionIdRef.current = null;
           finalizeReasonRef.current = undefined;
-          finalizingRef.current = false;
-
-          if (!unmountedRef.current) {
-            setStatus('idle');
-            setElapsedSec(0);
-            setMarks([]);
-          }
-
-          if (blob.size > 0 && activeSessionId) {
-            void onFinalizeRef
-              .current({
-                blob,
-                startedAtMs,
-                endedAtMs,
-                durationSec,
-                ext,
-                title: finalTitle,
-                marks: finalMarks,
-                interruptedReason: finalReason,
-              })
-              .then(async (savedId) => {
-                if (savedId) {
-                  await clearDraft(activeSessionId);
-                }
-                if (!unmountedRef.current && savedId && finalReason === 'background_auto_saved') {
-                  setInterruptedNotice({
-                    recordingId: savedId,
-                    title: finalTitle,
-                    durationSec,
-                    reason: 'background_auto_saved',
-                  });
-                }
+          // 返回相机的照片须等本段录音提交完成，再写入同一个项目。
+          if (!unmountedRef.current) setStatus('saving');
+          try {
+            if (!activeSessionId || !blob.size) {
+              if (activeSessionId) await clearDraft(activeSessionId);
+              onNotifyRef.current('未收到录音数据，请重新录制');
+              return;
+            }
+            const savedId = await onFinalizeRef.current({
+              blob, startedAtMs, endedAtMs, durationSec, ext,
+              title: finalTitle, marks: finalMarks, interruptedReason: finalReason,
+            });
+            if (!savedId) throw new Error('录音未入库');
+            if (!unmountedRef.current && finalReason === 'background_auto_saved') {
+              setInterruptedNotice({
+                recordingId: savedId, title: finalTitle, durationSec, reason: 'background_auto_saved',
               });
-          } else if (activeSessionId) {
-            void clearDraft(activeSessionId);
+            }
+            await clearDraft(activeSessionId);
+          } catch {
+            onNotifyRef.current('录音保存遇到问题，请检查时间轴与本机空间');
+          } finally {
+            finalizingRef.current = false;
+            if (!unmountedRef.current) {
+              setStatus('idle');
+              setElapsedSec(0);
+              setMarks([]);
+            }
           }
         };
 

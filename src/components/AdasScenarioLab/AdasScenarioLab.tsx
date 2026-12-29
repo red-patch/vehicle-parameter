@@ -31,7 +31,7 @@ import {
   serializeStandaloneSvg,
 } from '../../utils/adasScenario/exportUtils';
 import { ADAS_PRESET_SCENES } from '../../utils/adasScenario/presets';
-import { isPresetScenarioId, sanitizeUserScenarioId } from '../../utils/adasScenario/schema';
+import { AdasSceneSchema, isPresetScenarioId, sanitizeUserScenarioId } from '../../utils/adasScenario/schema';
 import {
   deleteScenario,
   deleteScenarioAsset,
@@ -149,9 +149,32 @@ const AdasScenarioLab: React.FC<AdasScenarioLabProps> = ({ active }) => {
     [diskAssetDataUrls, pendingAssetsByScene, baseScene.id],
   );
 
-  // Load custom scenarios from <SCENARIOS_ROOT>/adas-scenarios/
+  // Load custom scenarios from <SCENARIOS_ROOT>/adas-scenarios/ (or readonly mobile API)
   const refreshCustomScenarios = useCallback(async () => {
-    if (!isDesktop) return;
+    if (!isDesktop) {
+      if (
+        typeof window !== 'undefined' &&
+        (window as { __VPW_MOBILE_MODE__?: boolean }).__VPW_MOBILE_MODE__
+      ) {
+        try {
+          const res = await fetch('./api/adas-scenario/scenarios', { credentials: 'same-origin' });
+          if (res.ok) {
+            const raw = (await res.json()) as unknown;
+            if (Array.isArray(raw)) {
+              const valid: AdasSceneDocument[] = [];
+              for (const item of raw) {
+                const parsed = AdasSceneSchema.safeParse(item);
+                if (parsed.success) valid.push(parsed.data);
+              }
+              setCustomScenes(valid);
+            }
+          }
+        } catch {
+          // Offline or unpaired: presets remain fully usable
+        }
+      }
+      return;
+    }
     try {
       const rootDir = await resolveAdasScenariosDir(assetLibraryPath);
       if (!rootDir) return;

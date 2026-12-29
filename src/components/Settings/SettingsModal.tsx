@@ -3,6 +3,7 @@ import { Modal, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import { version } from '../../../package.json';
 import { APP_NAME, APP_TAGLINE, formatAppVersion } from '../../constants/app';
+import { useDesktopBuildId } from '../../hooks/useDesktopBuildId';
 import { useSettingsStore } from '../../store/settingsStore';
 import { SETTINGS_SECTIONS } from './sections';
 import { useSettingsHotkey } from './useSettingsHotkey';
@@ -26,6 +27,7 @@ const SettingsModal: React.FC = () => {
     const close = useSettingsStore(s => s.close);
     const activeSection = useSettingsStore(s => s.activeSection);
     const setActiveSection = useSettingsStore(s => s.setActiveSection);
+    const desktopBuildId = useDesktopBuildId();
 
     useSettingsHotkey();
 
@@ -104,6 +106,11 @@ const SettingsModal: React.FC = () => {
                         <div className="font-mono tabular-nums truncate" title={formatAppVersion(version)}>
                             {formatAppVersion(version)}
                         </div>
+                        {desktopBuildId && (
+                            <div className="font-mono tabular-nums truncate">
+                                构建 {desktopBuildId}
+                            </div>
+                        )}
                         <div className="tabular-nums">© {new Date().getFullYear()} 计皓琛</div>
                     </div>
                 </aside>

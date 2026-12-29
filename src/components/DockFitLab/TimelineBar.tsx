@@ -105,6 +105,7 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
                 { label: '自由调试', value: 'free_debug' },
               ]}
             />
+            {scenarioType !== 'E_direct_floor' && <>
             <Button size="small" onClick={() => onChangeFreeDebug({ tailgatePitchDeg: 0 })}>
               板面调平
             </Button>
@@ -114,6 +115,7 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
             >
               回到货台高度
             </Button>
+            </>}
           </div>
           {limitViolations.length > 0 ? (
             <Tag color="error" className="m-0">{limitViolations[0]}</Tag>
@@ -122,7 +124,7 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
           )}
         </div>
         <div className="grid grid-cols-4 xl:grid-cols-8 gap-3">
-          {gate.kinematicsMode === 'cantilever_four_bar' && (
+          {scenarioType !== 'E_direct_floor' && gate.kinematicsMode === 'cantilever_four_bar' && (
             <div>
               <span>摆角 {armAngle(gate, freeDebug.tailgateLiftOffsetMm).toFixed(1)}°</span>
               <Slider
@@ -146,8 +148,10 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
                   { key: 'lipFlipAngleDeg', label: '板舌翻角', min: -95, max: 5, step: 2, unit: '°' },
                 ]
               : []),
+            ...(scenarioType === 'E_direct_floor' ? [] : [
             { key: 'tailgateLiftOffsetMm', label: '尾板升降', min: gate.minLiftOffsetMm, max: gate.maxLiftOffsetMm, step: 10, unit: 'mm' },
             { key: 'tailgatePitchDeg', label: '尾板倾角', min: -90, max: gate.maxPitchDeg, step: 0.5, unit: '°' },
+            ]),
             ...(rearDoorType !== 'roller'
               ? [{ key: 'doorOpenAngleDeg', label: '对开门角', min: 0, max: getMaxDoorAngleDeg(rearDoorType), step: 1, unit: '°' }]
               : []),
@@ -190,7 +194,7 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
 
   return (
     <div
-      className="border-t border-default px-3 py-1.5 shrink-0 flex flex-col gap-1"
+      className="dock-playback border-t border-default px-3 py-1.5 shrink-0 flex flex-col gap-1"
       style={{ background: 'var(--surface-2)' }}
     >
       <div className="dock-play-controls flex items-center justify-between gap-2">
@@ -255,7 +259,7 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {scenarioType !== 'C_slot' && (
+          {scenarioType !== 'C_slot' && scenarioType !== 'E_direct_floor' && (
             <Segmented
               size="small"
               value={strategy}

@@ -30,11 +30,7 @@ function pickPreferredMimeType(): { mimeType: string; ext: string } {
  * - 按 audio/mp4 → audio/webm;codecs=opus → audio/webm 协商兼容 iOS Safari 与 Chrome；
  * - 停止或卸载时严格释放所有 MediaStream tracks，避免 iPhone 顶部常亮麦克风红点。
  */
-const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({
-  onRecorded,
-  onNotify,
-  onRecordingChange,
-}) => {
+const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({ onRecorded, onNotify, onRecordingChange }) => {
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [supported] = useState(
@@ -172,10 +168,10 @@ const SurveyVoiceRecorder: React.FC<SurveyVoiceRecorderProps> = ({
         onClick={() => (recording ? stopRecording() : void startRecording())}
         disabled={!supported}
       >
-        {recording ? `停止录音 (${elapsedSec}s / ${MAX_DURATION_SEC}s)` : '录短语音备注'}
+        {recording ? `停止录音 (${elapsedSec}s / ${MAX_DURATION_SEC}s)` : '录语音备注'}
       </button>
       {!supported && (
-        <span className="m-subtitle">当前浏览器不支持 MediaRecorder</span>
+        <span className="m-subtitle">当前浏览器不支持录音</span>
       )}
     </div>
   );

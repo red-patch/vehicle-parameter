@@ -244,7 +244,7 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
             : null;
 
     return (
-        <div>
+        <div className="m-diagnostics-page">
             <header className="m-header">
                 <div className="m-header-row">
                     <button type="button" className="m-btn m-btn-sm" onClick={onBack}>

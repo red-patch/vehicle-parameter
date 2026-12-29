@@ -143,7 +143,7 @@ const ParameterPanel = ({
   const causalPreview = recentDeltas.slice(0, 3);
 
   return (
-    <div className="w-[308px] xl:w-[356px] shrink-0 surface-container border-r border-default flex flex-col min-h-0">
+    <div data-lab-sidebar="params" className="w-[308px] xl:w-[356px] shrink-0 surface-container border-r border-default flex flex-col min-h-0">
       {/* 顶部域切换 + 全局参数检索 */}
       <div className="p-3 border-b border-default flex flex-col gap-2 shrink-0">
         <Segmented

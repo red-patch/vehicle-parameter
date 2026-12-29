@@ -6,16 +6,16 @@ import {
   type MediaAssetMeta,
   type SurveyManifestV1,
   type TimelineBreakSuggestion,
-  type UnifiedTimelineEntry,
 } from '../../utils/fieldSurvey';
 import { matrixRows } from '../../utils/fieldSurvey/timelineMatrix';
 import { IconEdit, IconMic, IconPause, IconPhoto, IconPlay, IconTrash, IconVideo } from './Icons';
+import type { useTimelineDays } from './useTimelineDays';
 import './surveyMatrix.css';
 
 const REC_WAVE = [36, 70, 52, 94, 60, 80, 44];
 
 interface Props {
-  entries: UnifiedTimelineEntry[];
+  days: ReturnType<typeof useTimelineDays>;
   project: SurveyManifestV1;
   thumbs: Record<string, string>;
   breaks: TimelineBreakSuggestion[];
@@ -36,7 +36,7 @@ interface Props {
 }
 
 export default function SurveyTimelineMatrix({
-  entries,
+  days,
   project,
   thumbs,
   breaks,
@@ -65,6 +65,7 @@ export default function SurveyTimelineMatrix({
     initial: Set<string>;
   } | null>(null);
   const byNext = new Map(breaks.map((b) => [b.nextMediaId, b]));
+  const { entries } = days;
   const rows = matrixRows(entries, minutes, new Set(byNext.keys()));
   const visible = entries.flatMap((e) => (e.entryType === 'media' ? [e] : []));
   const subjects = new Map(project.subjects.map((s) => [s.id, s.name]));
@@ -116,8 +117,8 @@ export default function SurveyTimelineMatrix({
       )}
       {batch && <div className="smx-help">滑过缩略图连选，点左侧时间选整段</div>}
       {rows.map((row, index) => {
-        const date = rows[index - 1]?.dayKey !== row.dayKey &&
-          (index > 0 || row.dayKey !== project.surveyDate) && <h3>{row.dayKey || '时间未知'}</h3>;
+        const date = rows[index - 1]?.dayKey !== row.dayKey && days.header(row.dayKey);
+        if (days.folded(row.dayKey)) return date && <section key={row.key}>{date}</section>;
         if (row.entryType === 'recording') {
           const rec = row.recording;
           const bins = density.get(rec.id);
@@ -161,7 +162,7 @@ export default function SurveyTimelineMatrix({
                         <div className="smx-rec-rename-row">
                           <input
                             type="text"
-                            autoFocus
+                            ref={focusRenameInput}
                             value={renameDraft}
                             onChange={(e) => setRenameDraft(e.target.value)}
                             onKeyDown={(e) => {
@@ -513,4 +514,8 @@ export default function SurveyTimelineMatrix({
       })}
     </div>
   );
+}
+
+function focusRenameInput(input: HTMLInputElement | null) {
+  input?.focus({ preventScroll: true });
 }

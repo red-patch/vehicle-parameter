@@ -12,9 +12,10 @@ import {
 } from '../../utils/fieldSurvey';
 import { readMediaBlob } from '../survey/mediaVault';
 import { triggerHaptic } from '../survey/haptics';
+import { useTimelineDays } from './useTimelineDays';
 import SurveyTimelineMatrix from './SurveyTimelineMatrix';
 import SurveyTimelineRow from './SurveyTimelineRow';
-import { IconChevronDown, IconLock, IconMic, IconPause, IconSliders, IconSort, IconUpload } from './Icons';
+import { IconChevronDown, IconLock, IconPause, IconSliders, IconSort } from './Icons';
 
 import SurveyQuickArrange from './SurveyQuickArrange';
 
@@ -27,12 +28,11 @@ export interface SurveyTimelineTabProps {
   breaks: TimelineBreakSuggestion[];
   timestampedPhotos: MediaAssetMeta[];
   selectedKey: string | null;
+  previewOpen?: boolean;
+  recordingActive: boolean;
   isWideLayout: boolean;
-  isRecordingActive: boolean;
   onSelectEntry: (entry: UnifiedTimelineEntry) => void;
   onOpenMedia: (mediaId: string) => void;
-  onStartRecording: () => void;
-  onImportAudio: () => void;
   onSplitFromIndex: (orderedIds: string[], startIdx: number) => void;
   onReorder: (orderedIds: string[], fromIdx: number, toIdx: number) => void;
   onNewGroup: (ids: string[]) => void;
@@ -53,12 +53,11 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
   breaks,
   timestampedPhotos,
   selectedKey,
+  previewOpen,
+  recordingActive,
   isWideLayout,
-  isRecordingActive,
   onSelectEntry,
   onOpenMedia,
-  onStartRecording,
-  onImportAudio,
   onSplitFromIndex,
   onReorder,
   onNewGroup,
@@ -104,6 +103,12 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
   const request = useRef(0);
 
   const [playingKey, setPlayingKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!recordingActive && !previewOpen) return;
+    request.current++;
+    audioRef.current?.pause();
+  }, [recordingActive, previewOpen]);
 
   const audioTargets = useMemo(() => {
     const list: Array<{ key: string; hintPath: string }> = [];
@@ -182,11 +187,13 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
     return set;
   }, [project.subjects]);
 
-  const { entries, counts } = useMemo(
+  const { entries: filtered, counts } = useMemo(
     () => buildUnifiedTimeline(orderedMedia, project.recordings, category, scope),
     [orderedMedia, project.recordings, category, scope],
   );
 
+  const days = useTimelineDays(filtered, batchMode || sortMode);
+  const { entries } = days;
   const visibleIds = entries.flatMap((e) => (e.entryType === 'media' ? [e.id] : []));
   const targetSubject = subjectById.get(targetSubjectId);
   const availablePins: Array<{ pin: SurveyPin; viewTitle: string }> = [];
@@ -199,12 +206,20 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
   }
 
   const togglePlayAudio = async (entryKey: string, blobKey: string, offset?: number) => {
+    if (recordingActive) {
+      onNotify?.('请先结束现场录音再播放');
+      return;
+    }
     const token = ++request.current;
     // 在同步点击手势内立刻创建/复用持久 audio 元素，防止 iOS Safari 拒绝跨 await 的播放
     let el = audioRef.current;
     if (!el) {
       el = new Audio();
       el.setAttribute('playsinline', '');
+      const player = el;
+      player.onpause = () => {
+        if (audioRef.current === player && player.paused) setPlayingKey(null);
+      };
       audioRef.current = el;
     }
 
@@ -321,7 +336,7 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
     return (
       <section className="m-card m-tl-empty">
         <div className="m-insp-title">还没有素材</div>
-        <div className="m-subtitle">点「采集」开始拍摄，或导入已有照片、视频和录音。</div>
+        <div className="m-subtitle">现场可直接录音、拍照或拍视频，补录可选相册或音频。</div>
       </section>
     );
   }
@@ -344,6 +359,7 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
     <div
       ref={pane}
       className="m-tl-pane"
+      data-arranging={batchMode || sortMode || undefined}
       style={{ paddingBottom: batchMode && selectedIds.length ? 146 : 0 }}
     >
       {!batchMode && !sortMode && (
@@ -437,6 +453,7 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
             </>
           )}
         </div>
+        {days.overview}
         {panel === 'filter' && (
           <div className="smx-options">
             <div role="group" aria-label="素材类型">
@@ -493,22 +510,10 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
           </div>
         )}
       </div>
-      {category === 'audio' && !isRecordingActive && (
-        <div className="m-tl-audio-toolbar">
-          <div className="m-tl-audio-actions">
-            <button type="button" className="m-btn m-btn-sm m-btn-primary" onClick={onStartRecording}>
-              <IconMic size={13} />
-              <span>开始现场直录</span>
-            </button>
-            <button type="button" className="m-btn m-btn-sm" onClick={onImportAudio}>
-              <IconUpload size={13} />
-              <span>导入语音备忘录</span>
-            </button>
-          </div>
-          <div className="m-tl-audio-hint">
-            <IconLock size={11} />
-            <span>亮屏直录防丢自动存；锁屏/边拍边录请用系统语音备忘录后导入自动对齐照片</span>
-          </div>
+      {category === 'audio' && (
+        <div className="m-tl-audio-hint">
+          <IconLock size={14} />
+          <span>如需锁屏长录，请用系统语音备忘录录好，再点「音频」导入。</span>
         </div>
       )}
       {/* 左侧时间轴 + 右侧分类排序卡片流 */}
@@ -529,7 +534,7 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
       ) : matrix ? (
         <SurveyTimelineMatrix
           key={sortMode ? 'sort' : batchMode ? 'batch' : 'browse'}
-          entries={entries}
+          days={days}
           project={project}
           thumbs={thumbs}
           minutes={minutes}
@@ -566,6 +571,8 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
       ) : (
         <div className="m-tl" role="list" aria-label="现场调研时间轴">
           {entries.map((entry, idx) => {
+            const header = entries[idx - 1]?.dayKey !== entry.dayKey && days.header(entry.dayKey);
+            if (days.folded(entry.dayKey)) return header && <React.Fragment key={entry.key}>{header}</React.Fragment>;
             const mediaId = entry.entryType === 'media' ? entry.media.id : undefined;
             const sub =
               entry.entryType === 'media' && entry.media.subjectId
@@ -575,7 +582,7 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
               <SurveyTimelineRow
                 key={entry.key}
                 entry={entry}
-                entryIndex={idx}
+                header={header}
                 subject={sub}
                 isOverview={
                   entry.entryType === 'media' &&
@@ -684,4 +691,4 @@ const SurveyTimelineTab: React.FC<SurveyTimelineTabProps> = ({
   );
 };
 
-export default SurveyTimelineTab;
+export default React.memo(SurveyTimelineTab);

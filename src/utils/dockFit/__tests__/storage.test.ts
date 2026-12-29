@@ -6,7 +6,7 @@ import {
   saveDockFitScenario,
   type DockFitFsDriver,
 } from '../storage';
-import { createScenarioAPreset } from '../presets';
+import { createScenarioAPreset, createPassingDemoEPreset } from '../presets';
 
 function createMemoryDriver(): { driver: DockFitFsDriver; files: Map<string, string> } {
   const files = new Map<string, string>();
@@ -65,6 +65,15 @@ describe('dockFit storage driver', () => {
 
     await deleteDockFitScenario('site-alpha-01', { driver, dir });
     expect(await listDockFitScenarios({ driver, dir })).toHaveLength(0);
+  });
+
+  it('无尾板直搭场景保存并重开后仍以货台为搭接面', async () => {
+    const { driver } = createMemoryDriver();
+    const dir = '/mock-lib/dock-fit';
+    await saveDockFitScenario({ ...createPassingDemoEPreset(), id: 'site-e' }, { driver, dir });
+    const [saved] = await listDockFitScenarios({ driver, dir });
+    expect(saved.scenarioType).toBe('E_direct_floor');
+    expect(saved.vehicle.parkingDistanceMm).toBe(200);
   });
 
   it('拦截路径穿越访问', () => {

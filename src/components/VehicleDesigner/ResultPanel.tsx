@@ -160,6 +160,7 @@ const ResultPanel = ({
 
   return (
     <div
+      data-lab-sidebar="result"
       className="w-[264px] xl:w-[296px] shrink-0 surface-container border-l border-default flex flex-col gap-3 overflow-y-auto p-3"
     >
       {/* 标题 */}

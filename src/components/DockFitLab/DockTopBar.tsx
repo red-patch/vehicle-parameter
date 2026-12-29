@@ -142,7 +142,7 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
 
   return (
     <div
-      className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-default shrink-0 overflow-x-auto"
+      className="dock-topbar flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-default shrink-0 overflow-x-auto"
       style={{ background: 'var(--surface-2)' }}
     >
       <div className="flex items-center gap-2 shrink-0">
@@ -191,6 +191,7 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
             { label: '尾板搭主板', value: 'B_tailgate_on_deck' },
             { label: '尾板入槽', value: 'C_slot' },
             { label: '普货水泥台', value: 'D_plain_dock' },
+            { label: '无尾板直搭', value: 'E_direct_floor' },
           ]}
         />
       </div>

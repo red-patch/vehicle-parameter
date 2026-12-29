@@ -185,6 +185,32 @@ export async function fetchWorkspace(): Promise<MobileWorkspacePayload> {
     }
 }
 
+/** 只读拉取桌面端已保存的月台适配场景（ADR-0004：仅 GET，离线返回空数组） */
+export async function fetchDockFitScenarios<T = unknown>(): Promise<T[]> {
+    try {
+        const list = await requestJson<T[]>('./api/dock-fit/scenarios');
+        return Array.isArray(list) ? list : [];
+    } catch (err) {
+        if (err instanceof MobileApiError && err.kind === 'auth') {
+            throw err;
+        }
+        return [];
+    }
+}
+
+/** 只读拉取桌面端已保存的智驾自定义场景（ADR-0004：仅 GET，离线返回空数组） */
+export async function fetchAdasScenarios<T = unknown>(): Promise<T[]> {
+    try {
+        const list = await requestJson<T[]>('./api/adas-scenario/scenarios');
+        return Array.isArray(list) ? list : [];
+    } catch (err) {
+        if (err instanceof MobileApiError && err.kind === 'auth') {
+            throw err;
+        }
+        return [];
+    }
+}
+
 export async function fetchAnnouncements(): Promise<MobileAnnouncementInfo[]> {
     return requestJson('./api/announcements');
 }

@@ -28,20 +28,81 @@ const tauriMock = (): Plugin => ({
   ],
 })
 
-export default defineConfig({
-  define: {
-    __APP_COMMIT__: JSON.stringify(resolveGitShortCommit()),
-  },
-  plugins: [react(), tauriMock()],
-  build: {
-    chunkSizeWarningLimit: 1200,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          'vendor-antd': ['antd', '@ant-design/icons'],
-          'vendor-xlsx': ['xlsx'],
+function formatBuildStamp(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
+}
+
+/**
+ * 开发态实时构建号插件：
+ * - 启动时生成 `MMDD-HHmm` 初始构建号并经 `/__vpw_dev_build_id` 提供最新值；
+ * - 每当 `src/` 下非测试代码变动触发 HMR 时自动递增或刷新构建号并推送给前端。
+ */
+const devBuildStampPlugin = (initialBuildId: string): Plugin => {
+  let latestBuildId = initialBuildId
+  let lastMinuteKey = initialBuildId
+  let revInMinute = 0
+
+  return {
+    name: 'vpw-desktop-dev-build-stamp',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__vpw_dev_build_id', (_req, res) => {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json; charset=utf-8')
+        res.setHeader('Cache-Control', 'no-store, max-age=0')
+        res.end(JSON.stringify({ buildId: latestBuildId }))
+      })
+    },
+    handleHotUpdate({ file, server }) {
+      const normalized = file.replace(/\\/g, '/')
+      if (!normalized.includes('/src/') || normalized.includes('/__tests__/')) return
+      const stamp = formatBuildStamp()
+      if (stamp === lastMinuteKey) {
+        revInMinute += 1
+        latestBuildId = `${stamp}.${revInMinute}`
+      } else {
+        lastMinuteKey = stamp
+        revInMinute = 0
+        latestBuildId = stamp
+      }
+      server.ws.send({
+        type: 'custom',
+        event: 'vpw:desktop-build-id',
+        data: { buildId: latestBuildId },
+      })
+    },
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const initialBuildId = formatBuildStamp()
+  return {
+    cacheDir: mode === 'mock' ? 'node_modules/.vite-desktop-mock' : 'node_modules/.vite-desktop',
+    define: {
+      __APP_COMMIT__: JSON.stringify(resolveGitShortCommit()),
+      __APP_BUILD_ID__: JSON.stringify(initialBuildId),
+    },
+    optimizeDeps: {
+      include: [
+        'three',
+        '@react-three/fiber',
+        '@react-three/drei',
+        '@tauri-apps/plugin-dialog',
+        '@tauri-apps/plugin-fs',
+      ],
+    },
+    plugins: [react(), tauriMock(), devBuildStampPlugin(initialBuildId)],
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-antd': ['antd', '@ant-design/icons'],
+            'vendor-xlsx': ['xlsx'],
+          },
         },
       },
     },
-  },
+  }
 })
