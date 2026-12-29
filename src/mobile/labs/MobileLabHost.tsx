@@ -90,6 +90,7 @@ export interface MobileLabHostProps {
     themePref: MobileThemePref;
     switcherTrigger: React.ReactNode;
     versionBadge?: React.ReactNode;
+    desktopMode?: boolean;
     resolvedAssets: ResolvedMobileAsset[];
     offlineSnapshots: Record<string, OfflineSnapshot>;
     onSelectLab: (labId: MobileLabId) => void;
@@ -105,6 +106,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     themePref,
     switcherTrigger,
     versionBadge,
+    desktopMode = false,
     resolvedAssets,
     offlineSnapshots,
     onSelectLab,
@@ -115,6 +117,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     const meta = getLabMeta(activeLab);
     const [dockExpanded, setDockExpanded] = useState(false);
     const fullscreen = activeLab === 'dock-fit' && dockExpanded;
+    const effectiveTier: ViewportTier = desktopMode ? 'expanded' : tier;
 
     // 同步主题到桌面实验室依赖的 themeStore 与 .dark class
     useEffect(() => {
@@ -200,12 +203,12 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
 
     // 画布优先降维状态：expanded 默认双栏，compact/medium 默认专注画布并可切到参数视图
     const [labLayoutPref, setLabLayoutPref] = useState<'canvas' | 'params' | 'split' | 'result'>(() =>
-        tier === 'expanded' ? 'split' : 'canvas',
+        effectiveTier === 'expanded' ? 'split' : 'canvas',
     );
-    const narrowLayout = labLayoutPref === 'result' && activeLab === 'designer' && tier === 'medium'
+    const narrowLayout = labLayoutPref === 'result' && activeLab === 'designer' && effectiveTier === 'medium'
         ? 'result'
         : labLayoutPref === 'params' ? 'params' : 'canvas';
-    const effectiveLayout = tier === 'expanded'
+    const effectiveLayout = effectiveTier === 'expanded'
         ? (labLayoutPref === 'canvas' ? 'canvas' : 'split')
         : narrowLayout;
 
@@ -288,7 +291,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     const showLayoutBtn = LAYOUT_TOGGLE_LABS.has(activeLab);
 
     const layoutToggleLabel =
-        tier === 'expanded'
+        effectiveTier === 'expanded'
             ? effectiveLayout === 'canvas'
                 ? '展开双栏'
                 : '专注画布'
@@ -303,11 +306,20 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
             button={BUTTON_CONFIG}
             empty={EMPTY_CONFIG}
         >
-            <div className="m-lab-host" data-dock-fullscreen={fullscreen}>
+            <div className="m-lab-host" data-dock-fullscreen={fullscreen} data-desktop-host={desktopMode ? 'true' : undefined}>
                 <header className="m-lab-host-topbar">
                     <div className="m-lab-host-left">
-                        {switcherTrigger}
-                        {tier !== 'compact' && versionBadge}
+                        {desktopMode ? (
+                            <div className="d-lab-host-title-wrap">
+                                <span className="d-lab-host-title">{meta.name}</span>
+                                <span className="d-lab-host-desc">{meta.description}</span>
+                            </div>
+                        ) : (
+                            <>
+                                {switcherTrigger}
+                                {effectiveTier !== 'compact' && versionBadge}
+                            </>
+                        )}
                     </div>
                     <div className="m-lab-host-right">
                         {activeLab === 'dock-fit' && (
@@ -327,10 +339,10 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                                 onClick={() => setPickerOpen(true)}
                             >
                                 <IconAssets size={13} />
-                                <span>导入车型</span>
+                                <span>{desktopMode ? '只读导入车型' : '导入车型'}</span>
                             </button>
                         )}
-                        {activeLab === 'designer' && tier === 'medium' && (
+                        {activeLab === 'designer' && effectiveTier === 'medium' && (
                             <button type="button" className="m-lab-host-ctrl-btn"
                                 onClick={() => setLabLayoutPref(effectiveLayout === 'result' ? 'canvas' : 'result')}>
                                 {effectiveLayout === 'result' ? '看画布' : '看指标'}
@@ -341,7 +353,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                                 type="button"
                                 className={`m-lab-host-ctrl-btn ${effectiveLayout !== 'split' ? 'm-lab-host-ctrl-btn-active' : ''}`}
                                 onClick={() => {
-                                    if (tier === 'expanded') {
+                                    if (effectiveTier === 'expanded') {
                                         setLabLayoutPref(effectiveLayout === 'canvas' ? 'split' : 'canvas');
                                     } else {
                                         setLabLayoutPref((p) => (p === 'params' ? 'canvas' : 'params'));
@@ -355,7 +367,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                     </div>
                 </header>
 
-                {!fullscreen && tier === 'compact' && meta.needsWideHint && (
+                {!fullscreen && effectiveTier === 'compact' && meta.needsWideHint && (
                     <div className="m-status-strip m-status-strip-info" role="note">
                         <span>展开内屏可查看完整画布</span>
                     </div>

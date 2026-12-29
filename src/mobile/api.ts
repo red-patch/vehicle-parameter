@@ -308,6 +308,8 @@ export function guessDeviceName(): string {
     if (/HarmonyOS/i.test(ua)) return '华为手机';
     if (/MicroMessenger/i.test(ua)) return '微信内置浏览器';
     if (/Android/i.test(ua)) return 'Android 手机';
+    if (/Windows NT/i.test(ua)) return 'Windows 浏览器';
     if (/Macintosh/i.test(ua)) return 'Mac 浏览器';
+    if (/Linux|CrOS/i.test(ua)) return 'Linux 浏览器';
     return '移动设备';
 }

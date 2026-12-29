@@ -1,6 +1,6 @@
 import { scrollPanelTo } from '../localScroll';
 import React from 'react';
-import type { LayoutOverride } from '../hooks/useMobileViewport';
+import type { LayoutOverride, ShellModePreference } from '../hooks/useMobileViewport';
 import {
     formatBytesMB,
     type LabsCacheStatus,
@@ -21,6 +21,7 @@ interface SettingsViewProps {
     connectionState: 'online' | 'offline' | 'paused' | 'unpaired';
     themePref: MobileThemePref;
     layoutOverride?: LayoutOverride;
+    shellModePref?: ShellModePreference;
     offlineEnabled: boolean;
     snapshots: Record<string, OfflineSnapshot>;
     labsCacheStatus?: LabsCacheStatus | null;
@@ -33,6 +34,7 @@ interface SettingsViewProps {
     onBack?: () => void;
     onChangeTheme: (pref: MobileThemePref) => void;
     onChangeLayoutOverride?: (pref: LayoutOverride) => void;
+    onChangeShellModePref?: (pref: ShellModePreference) => void;
     onToggleOfflineEnabled: (enabled: boolean) => void;
     onOpenSnapshot: (snap: OfflineSnapshot) => void;
     onRemoveSnapshot: (fileName: string) => void;
@@ -52,6 +54,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     connectionState,
     themePref,
     layoutOverride = 'auto',
+    shellModePref = 'auto',
     offlineEnabled,
     snapshots,
     labsCacheStatus = null,
@@ -64,6 +67,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     onBack,
     onChangeTheme,
     onChangeLayoutOverride,
+    onChangeShellModePref,
     onToggleOfflineEnabled,
     onOpenSnapshot,
     onRemoveSnapshot,
@@ -225,6 +229,30 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                             ))}
                         </div>
                     </div>
+                    {onChangeShellModePref && (
+                        <div className="m-setting-row">
+                            <div>
+                                <div style={{ fontWeight: 600 }}>视图模式</div>
+                                <div className="m-subtitle" style={{ marginTop: 2 }}>
+                                    宽屏电脑自动展示完整桌面视图，手机保持移动三空间布局
+                                </div>
+                            </div>
+                            <div className="m-seg" role="radiogroup" aria-label="视图模式">
+                                {(['auto', 'desktop', 'mobile'] as const).map((opt) => (
+                                    <button
+                                        key={opt}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={shellModePref === opt}
+                                        className={`m-seg-btn ${shellModePref === opt ? 'm-seg-btn-active' : ''}`}
+                                        onClick={() => onChangeShellModePref(opt)}
+                                    >
+                                        {opt === 'auto' ? '自动' : opt === 'desktop' ? '桌面' : '移动'}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                     {onChangeLayoutOverride && (
                         <div className="m-setting-row">
                             <div>

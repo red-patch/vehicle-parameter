@@ -2,9 +2,104 @@ import { useEffect, useState } from 'react';
 
 export type ViewportTier = 'compact' | 'medium' | 'expanded';
 export type LayoutOverride = 'auto' | 'single' | 'split';
+export type ShellModePreference = 'auto' | 'desktop' | 'mobile';
+export type ResolvedShellMode = 'desktop' | 'mobile';
 
 export const MEDIUM_MIN_WIDTH = 640;
 export const EXPANDED_MIN_WIDTH = 900;
+export const DESKTOP_SHELL_MIN_WIDTH = 1024;
+
+export interface ShellEnvInput {
+    width: number;
+    userAgent: string;
+    hasFinePointer: boolean;
+    maxTouchPoints: number;
+}
+
+const MOBILE_UA_RE = /iPhone|iPod|iPad|Android|Mobile|HarmonyOS|Windows Phone|MicroMessenger/i;
+const DESKTOP_UA_RE = /Windows NT|Macintosh|X11|Linux|CrOS/i;
+
+/** 判断运行环境是否为桌面浏览器（排除手机、平板、微信及伪装成 Mac 的 iPadOS 触控屏） */
+export function isDesktopBrowserEnv(env: Omit<ShellEnvInput, 'width'>): boolean {
+    const ua = env.userAgent || '';
+    if (MOBILE_UA_RE.test(ua)) return false;
+    if (/Macintosh/i.test(ua) && env.maxTouchPoints > 1 && !env.hasFinePointer) return false;
+    if (DESKTOP_UA_RE.test(ua)) return true;
+    return env.hasFinePointer && env.maxTouchPoints === 0;
+}
+
+/** 从 URL 查询参数 `?view=desktop|mobile` 读取临时壳模式覆盖 */
+export function readQueryShellMode(search?: string): ResolvedShellMode | null {
+    const rawSearch = search ?? (typeof window !== 'undefined' ? window.location.search : '');
+    if (!rawSearch) return null;
+    try {
+        const view = new URLSearchParams(rawSearch).get('view')?.trim().toLowerCase();
+        if (view === 'desktop' || view === 'mobile') return view;
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * 解析最终壳模式：
+ * 优先级：URL `?view=` > 用户手动偏好 > 自动判断（桌面浏览器 + 视口 >= 1024px）。
+ */
+export function resolveShellMode(
+    input: ShellEnvInput & { pref?: ShellModePreference; queryOverride?: ResolvedShellMode | null },
+): ResolvedShellMode {
+    if (input.queryOverride === 'desktop' || input.queryOverride === 'mobile') {
+        return input.queryOverride;
+    }
+    if (input.pref === 'desktop') return 'desktop';
+    if (input.pref === 'mobile') return 'mobile';
+    return input.width >= DESKTOP_SHELL_MIN_WIDTH && isDesktopBrowserEnv(input)
+        ? 'desktop'
+        : 'mobile';
+}
+
+function readShellEnvSnapshot(): ShellEnvInput & { queryOverride: ResolvedShellMode | null } {
+    if (typeof window === 'undefined') {
+        return {
+            width: 390,
+            userAgent: '',
+            hasFinePointer: false,
+            maxTouchPoints: 0,
+            queryOverride: null,
+        };
+    }
+    return {
+        width: window.innerWidth,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent || '' : '',
+        hasFinePointer:
+            typeof window.matchMedia === 'function'
+                ? window.matchMedia('(pointer: fine)').matches
+                : false,
+        maxTouchPoints:
+            typeof navigator !== 'undefined' ? Number(navigator.maxTouchPoints) || 0 : 0,
+        queryOverride: readQueryShellMode(),
+    };
+}
+
+export function useShellMode(pref: ShellModePreference = 'auto'): ResolvedShellMode {
+    const [env, setEnv] = useState(() => readShellEnvSnapshot());
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const update = () => setEnv(readShellEnvSnapshot());
+        update();
+        window.addEventListener('resize', update);
+        window.addEventListener('orientationchange', update);
+        window.addEventListener('popstate', update);
+        return () => {
+            window.removeEventListener('resize', update);
+            window.removeEventListener('orientationchange', update);
+            window.removeEventListener('popstate', update);
+        };
+    }, []);
+
+    return resolveShellMode({ ...env, pref });
+}
 
 export interface MobileViewportState {
     tier: ViewportTier;
@@ -60,14 +155,24 @@ function readViewportWidth() {
     return typeof window === 'undefined' ? 390 : window.innerWidth - railWidth();
 }
 
-export function useMobileViewport(override: LayoutOverride = 'auto'): MobileViewportState {
-    const [width, setWidth] = useState<number>(() => readViewportWidth());
+export function useMobileViewport(
+    override: LayoutOverride = 'auto',
+    enabled = true,
+): MobileViewportState {
+    const [width, setWidth] = useState<number>(() => (enabled ? readViewportWidth() : (typeof window === 'undefined' ? 1280 : window.innerWidth)));
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
+        const root = document.documentElement;
+
+        if (!enabled) {
+            root.removeAttribute('data-mobile-rail');
+            root.style.removeProperty('--mobile-rail');
+            root.style.removeProperty('--mobile-height');
+            return;
+        }
 
         const viewport = window.visualViewport;
-        const root = document.documentElement;
         const recover = () => {
             if (document.hidden || (viewport && viewport.scale !== 1)) return;
             const rail = railWidth();
@@ -120,7 +225,7 @@ export function useMobileViewport(override: LayoutOverride = 'auto'): MobileView
             root.style.removeProperty('--mobile-rail');
             root.style.removeProperty('--mobile-height');
         };
-    }, []);
+    }, [enabled]);
 
     return resolveViewportState(width, override);
 }

@@ -1,5 +1,5 @@
 import type { MobileAssetDetail, OfflineSnapshot } from './types';
-import type { LayoutOverride } from './hooks/useMobileViewport';
+import type { LayoutOverride, ShellModePreference } from './hooks/useMobileViewport';
 
 const KEY_STARRED = 'vpw_mobile_starred_v1';
 const KEY_COMPARE = 'vpw_mobile_compare_v1';
@@ -10,6 +10,8 @@ const KEY_OFFLINE_SNAPSHOTS = 'vpw_mobile_offline_snapshots_v1';
 const KEY_LAST_ROUTE = 'vpw_mobile_last_route_v1';
 const KEY_RECENT_MODULES = 'vpw_mobile_recent_v1';
 const KEY_LAYOUT_OVERRIDE = 'vpw_mobile_layout_override_v1';
+const KEY_SHELL_MODE = 'vpw_mobile_shell_mode_v1';
+const KEY_DESKTOP_SIDEBAR_COLLAPSED = 'vpw_desktop_sidebar_collapsed_v1';
 const KEY_RECENT_SEARCHES = 'vpw_mobile_recent_searches_v1';
 const KEY_RECENT_ASSETS = 'vpw_mobile_recent_assets_v1';
 const KEY_FILTER_PRESETS = 'vpw_mobile_filter_presets_v1';
@@ -329,6 +331,23 @@ export function loadLayoutOverride(): LayoutOverride {
 
 export function saveLayoutOverride(pref: LayoutOverride): void {
     safeSet(KEY_LAYOUT_OVERRIDE, pref);
+}
+
+export function loadShellModePref(): ShellModePreference {
+    const raw = safeGet(KEY_SHELL_MODE);
+    return raw === 'desktop' || raw === 'mobile' || raw === 'auto' ? raw : 'auto';
+}
+
+export function saveShellModePref(pref: ShellModePreference): void {
+    safeSet(KEY_SHELL_MODE, pref);
+}
+
+export function loadDesktopSidebarCollapsed(): boolean {
+    return safeGet(KEY_DESKTOP_SIDEBAR_COLLAPSED) === 'true';
+}
+
+export function saveDesktopSidebarCollapsed(collapsed: boolean): void {
+    safeSet(KEY_DESKTOP_SIDEBAR_COLLAPSED, collapsed ? 'true' : 'false');
 }
 
 // ---------------------------------------------------------------------------

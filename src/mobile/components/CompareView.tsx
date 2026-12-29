@@ -34,6 +34,7 @@ interface CompareViewProps {
     offlineSnapshots: Record<string, OfflineSnapshot>;
     isSplit?: boolean;
     embedded?: boolean;
+    desktopMode?: boolean;
     onToggleCompare: (fileName: string) => void;
     onRemoveFromCompare: (fileName: string) => void;
     onClearCompare: () => void;
@@ -61,6 +62,7 @@ const CompareView: React.FC<CompareViewProps> = ({
     offlineSnapshots,
     isSplit = false,
     embedded = false,
+    desktopMode = false,
     onToggleCompare,
     onRemoveFromCompare,
     onClearCompare,
@@ -93,14 +95,14 @@ const CompareView: React.FC<CompareViewProps> = ({
     const deferredQuery = useDeferredValue(query);
     // 搜索、已选车型增删、导出报告收进可展开工具抽屉，默认释放 ~150px 顶部高度给对比正文
     const [expanded, setExpanded] = useState(false);
-    const reading = compareList.length >= 2 && !expanded;
+    const reading = !desktopMode && compareList.length >= 2 && !expanded;
     const [toolsOpen, setToolsOpen] = useState(false);
-    // 展示模式：宽屏多车默认全宽横向表格；窄屏 2 车默认表格，3+ 车默认逐项卡片
+    // 展示模式：桌面或宽屏多车默认全宽横向表格；窄屏 2 车默认表格，3+ 车默认逐项卡片
     const [viewModeOverride, setViewModeOverride] = useState<{ count: number; mode: 'table' | 'cards' } | null>(null);
     const viewMode: 'table' | 'cards' =
         viewModeOverride?.count === compareList.length
             ? viewModeOverride.mode
-            : (isSplit ? 'table' : compareList.length >= 3 ? 'cards' : 'table');
+            : (desktopMode || isSplit ? 'table' : compareList.length >= 3 ? 'cards' : 'table');
 
     // 对比页内「+ 加车」快搜弹窗
     const [addModalOpen, setAddModalOpen] = useState(false);
@@ -327,7 +329,7 @@ const CompareView: React.FC<CompareViewProps> = ({
         compareList.length >= 2 && !loading && !error && visibleRows.length > 0 && viewMode === 'table';
 
     return (
-        <div className={`${isTableFillMode ? 'm-compare-page-table' : ''} ${embedded ? 'm-compare-embedded' : ''}`.trim() || undefined}>
+        <div className={`${isTableFillMode ? 'm-compare-page-table' : ''} ${embedded ? 'm-compare-embedded' : ''} ${desktopMode ? 'd-compare-view' : ''}`.trim() || undefined}>
             {reading && (
                 <CompareReadingBar name={activeFieldGroup?.name || activeGroup?.name || '对比组'}
                     onToggle={() => setExpanded(true)} diff={diffCount} onlyDiff={effectiveOnlyDiff}
@@ -337,7 +339,7 @@ const CompareView: React.FC<CompareViewProps> = ({
             {!reading && <header className={`${embedded ? 'm-pane-header' : 'm-header'} m-compare-header`}>
                 {/* 多对比组标签栏 */}
                 <div className="m-compare-groups-bar" role="tablist" aria-label="对比组切换">
-                    {compareList.length >= 2 && (
+                    {!desktopMode && compareList.length >= 2 && (
                         <button type="button" className="m-reading-done" onClick={() => setExpanded(false)}>完成</button>
                     )}
                     <div className="m-compare-groups-scroll">
