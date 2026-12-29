@@ -32,6 +32,7 @@ export interface LabsCacheStatus {
 
 const LAB_CHUNK_PREFIX: Record<MobileLabId, string> = {
     'dock-fit': 'DockFitLab-',
+    'cargo-box': 'CargoBoxLab-',
     dynamics: 'DynamicsSelection-',
     battery: 'BatteryRangeLab-',
     turning: 'TurningRadiusLab-',
@@ -41,7 +42,7 @@ const LAB_CHUNK_PREFIX: Record<MobileLabId, string> = {
     process: 'StructureProcessLab-',
 };
 
-const LABS_3D_IDS = new Set<MobileLabId>(['dock-fit', 'designer']);
+const LABS_3D_IDS = new Set<MobileLabId>(['dock-fit', 'cargo-box', 'designer']);
 const ALL_LAB_IDS = Object.keys(LAB_CHUNK_PREFIX) as MobileLabId[];
 
 export function formatBytesMB(bytes: number): string {

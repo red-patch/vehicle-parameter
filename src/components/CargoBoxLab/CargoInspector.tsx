@@ -1,0 +1,542 @@
+import { useState } from 'react';
+import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, Switch } from 'antd';
+import StatusDot from '../common/StatusDot';
+import {
+  previewDriveModeSwitch,
+  type AxisKey,
+  type CargoScheme,
+  type ChassisPreviewResult,
+  type DoorOpening,
+  type DoorType,
+  type DriveMode,
+  type InternalMember,
+  type MemberEndBinding,
+  type MemberKind,
+  type MemberSide,
+  type ModelingBasis,
+  type OpeningMetrics,
+  type ResolvedBoxGeometry,
+  type ValidationIssue,
+  type WallFace,
+} from '../../utils/cargoBox';
+import type { SelectedEntity } from './useCargoBoxState';
+
+interface CargoInspectorProps {
+  scheme: CargoScheme;
+  boxGeo: ResolvedBoxGeometry;
+  openings: OpeningMetrics[];
+  chassisResult: ChassisPreviewResult | null;
+  issues: ValidationIssue[];
+  selected: SelectedEntity;
+  onUpdate: (fn: (prev: CargoScheme) => CargoScheme) => void;
+  onSelect: (entity: SelectedEntity) => void;
+  onMirrorDoor: (doorId: string) => void;
+  onDuplicateDoor: (doorId: string) => void;
+  onDistributeFace: (face: WallFace) => void;
+}
+
+const DOOR_TYPE_OPTIONS: Array<{ label: string; value: DoorType }> = [
+  { label: '单开门', value: 'swing_single' },
+  { label: '对开门', value: 'swing_double' },
+  { label: '侧滑门', value: 'sliding' },
+  { label: '卷帘门', value: 'roller' },
+  { label: '上掀门', value: 'flip_up' },
+  { label: '下翻门', value: 'drop_down' },
+  { label: '飞翼门', value: 'gullwing' },
+];
+
+const MEMBER_KIND_OPTIONS: Array<{ label: string; value: MemberKind }> = [
+  { label: '管货槽', value: 'cargo_rail' },
+  { label: '防撞条', value: 'bumper_strip' },
+  { label: '加强筋', value: 'rib' },
+  { label: '立柱', value: 'pillar' },
+  { label: '轮包', value: 'wheel_arch' },
+  { label: '前壁凸起', value: 'front_bump' },
+  { label: '顶梁', value: 'roof_beam' },
+  { label: '蒸发器', value: 'evaporator' },
+  { label: '门框内凸', value: 'frame_protrusion' },
+  { label: '地板抬高', value: 'raised_floor' },
+  { label: '隔断', value: 'partition' },
+  { label: '自定义长方体', value: 'custom_box' },
+  { label: '异形斜面（估算）', value: 'sloped_prism' },
+];
+
+function NumRow({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  step = 10,
+  unit = 'mm',
+}: {
+  label: string;
+  value: number | null;
+  onChange: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 text-caption">
+      <span className="text-2 truncate">{label}</span>
+      <InputNumber
+        size="small"
+        className="w-[126px]"
+        value={value}
+        min={min}
+        max={max}
+        step={step}
+        addonAfter={unit}
+        onChange={(v) => {
+          if (typeof v === 'number' && Number.isFinite(v)) onChange(v);
+        }}
+      />
+    </div>
+  );
+}
+
+export function CargoInspector({
+  scheme,
+  boxGeo,
+  openings,
+  chassisResult,
+  issues,
+  selected,
+  onUpdate,
+  onMirrorDoor,
+  onDuplicateDoor,
+  onDistributeFace,
+}: CargoInspectorProps) {
+  const [detailMode, setDetailMode] = useState<'basic' | 'detail'>('basic');
+  const [pendingMode, setPendingMode] = useState<DriveMode | null>(null);
+
+  const selDoor =
+    selected?.kind === 'door' ? scheme.doors.find((d) => d.id === selected.id) : undefined;
+  const selDoorMetrics = selDoor ? openings.find((o) => o.doorId === selDoor.id) : undefined;
+  const selMember =
+    selected?.kind === 'member' ? scheme.members.find((m) => m.id === selected.id) : undefined;
+  const selEnv =
+    selected?.kind === 'env' ? scheme.envObjects.find((e) => e.id === selected.id) : undefined;
+
+  const updateDoor = (id: string, fn: (d: DoorOpening) => DoorOpening) => {
+    onUpdate((prev) => ({ ...prev, doors: prev.doors.map((d) => (d.id === id ? fn(d) : d)) }));
+  };
+
+  const updateMember = (id: string, fn: (m: InternalMember) => InternalMember) => {
+    onUpdate((prev) => ({ ...prev, members: prev.members.map((m) => (m.id === id ? fn(m) : m)) }));
+  };
+
+  const modePreviewDeltas = pendingMode ? previewDriveModeSwitch(scheme.box, pendingMode) : [];
+
+  return (
+    <div className="cargo-box-panel">
+      <div className="cargo-box-panel-head">
+        <span>
+          {selDoor
+            ? `门洞 · ${selDoor.code}`
+            : selMember
+              ? `构件 · ${selMember.label}`
+              : selEnv
+                ? `参照/障碍 · ${selEnv.label}`
+                : selected?.kind === 'chassis'
+                  ? 'L 型底盘与标准框'
+                  : '货箱参数'}
+        </span>
+        <Segmented
+          size="small"
+          value={detailMode}
+          onChange={(v) => setDetailMode(v as 'basic' | 'detail')}
+          options={[
+            { label: '基础', value: 'basic' },
+            { label: '详细', value: 'detail' },
+          ]}
+        />
+      </div>
+
+      <div className="cargo-box-panel-body space-y-3">
+        {issues.length > 0 && (
+          <div className="space-y-1 pb-2 border-b border-line">
+            {issues.slice(0, 4).map((it) => (
+              <div key={it.id} className="text-caption">
+                <StatusDot tone={it.severity === 'error' ? 'danger' : 'warning'}>
+                  {it.message}
+                </StatusDot>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 货箱本体参数 */}
+        {(!selected || selected.kind === 'box') && (
+          <div className="space-y-2">
+            <Segmented
+              size="small"
+              block
+              value={scheme.box.driveMode}
+              onChange={(v) => {
+                const target = v as DriveMode;
+                if (target !== scheme.box.driveMode) setPendingMode(target);
+              }}
+              options={[
+                { label: '内尺寸驱动', value: 'inner' },
+                { label: '外尺寸驱动', value: 'outer' },
+                { label: '实测模式', value: 'measured' },
+              ]}
+            />
+
+            {pendingMode && (
+              <div className="p-2 rounded border border-line bg-surface-3 space-y-1.5 text-caption">
+                <div className="font-medium text-1">切换为「{pendingMode}」预览</div>
+                {modePreviewDeltas.length === 0 ? (
+                  <div className="text-3">当前建模数值无变化</div>
+                ) : (
+                  modePreviewDeltas.map((d) => (
+                    <div key={d.field} className="flex justify-between tabular-nums">
+                      <span>{d.field}</span>
+                      <span>{d.prev} → {d.next} mm</span>
+                    </div>
+                  ))
+                )}
+                <Space size={6}>
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => {
+                      onUpdate((prev) => ({
+                        ...prev,
+                        box: {
+                          ...prev.box,
+                          driveMode: pendingMode,
+                          innerInput: pendingMode === 'inner' ? { ...boxGeo.inner } : prev.box.innerInput,
+                          outerInput: pendingMode === 'outer' ? { ...boxGeo.outer } : prev.box.outerInput,
+                        },
+                      }));
+                      setPendingMode(null);
+                    }}
+                  >
+                    确认切换
+                  </Button>
+                  <Button size="small" onClick={() => setPendingMode(null)}>取消</Button>
+                </Space>
+              </div>
+            )}
+
+            {scheme.box.driveMode === 'inner' && (
+              <>
+                <NumRow label="主体内长 (X)" value={scheme.box.innerInput.length} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, innerInput: { ...p.box.innerInput, length: v } } }))} />
+                <NumRow label="主体内宽 (Y)" value={scheme.box.innerInput.width} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, innerInput: { ...p.box.innerInput, width: v } } }))} />
+                <NumRow label="主体内高 (Z)" value={scheme.box.innerInput.height} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, innerInput: { ...p.box.innerInput, height: v } } }))} />
+              </>
+            )}
+
+            {scheme.box.driveMode === 'outer' && (
+              <>
+                <NumRow label="外长 (X)" value={scheme.box.outerInput.length} min={300} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, outerInput: { ...p.box.outerInput, length: v } } }))} />
+                <NumRow label="外宽 (Y)" value={scheme.box.outerInput.width} min={300} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, outerInput: { ...p.box.outerInput, width: v } } }))} />
+                <NumRow label="外高 (Z)" value={scheme.box.outerInput.height} min={300} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, outerInput: { ...p.box.outerInput, height: v } } }))} />
+              </>
+            )}
+
+            {scheme.box.driveMode === 'measured' && (
+              <div className="space-y-2">
+                <div className="text-caption text-3">实测内尺寸（mm）</div>
+                <NumRow label="实测内长" value={scheme.box.measuredInner.length} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredInner: { ...p.box.measuredInner, length: v } } }))} />
+                <NumRow label="实测内宽" value={scheme.box.measuredInner.width} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredInner: { ...p.box.measuredInner, width: v } } }))} />
+                <NumRow label="实测内高" value={scheme.box.measuredInner.height} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredInner: { ...p.box.measuredInner, height: v } } }))} />
+                <div className="text-caption text-3">实测外尺寸（mm）</div>
+                <NumRow label="实测外长" value={scheme.box.measuredOuter.length} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredOuter: { ...p.box.measuredOuter, length: v } } }))} />
+                <NumRow label="实测外宽" value={scheme.box.measuredOuter.width} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredOuter: { ...p.box.measuredOuter, width: v } } }))} />
+                <NumRow label="实测外高" value={scheme.box.measuredOuter.height} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredOuter: { ...p.box.measuredOuter, height: v } } }))} />
+                <div className="flex items-center justify-between text-caption">
+                  <span className="text-3">整箱建模基准</span>
+                  <Space size={4}>
+                    <Button size="small" onClick={() => onUpdate((p) => ({ ...p, box: { ...p.box, modelingBasis: { x: 'inner', y: 'inner', z: 'inner' } } }))}>全以内</Button>
+                    <Button size="small" onClick={() => onUpdate((p) => ({ ...p, box: { ...p.box, modelingBasis: { x: 'outer', y: 'outer', z: 'outer' } } }))}>全以外</Button>
+                  </Space>
+                </div>
+                {(['x', 'y', 'z'] as AxisKey[]).map((ax) => (
+                  <div key={ax} className="flex items-center justify-between text-caption">
+                    <span className="text-2">{ax.toUpperCase()} 轴残差 {boxGeo.residuals[ax]}</span>
+                    <Segmented
+                      size="small"
+                      value={scheme.box.modelingBasis[ax]}
+                      onChange={(v) =>
+                        onUpdate((p) => ({
+                          ...p,
+                          box: { ...p.box, modelingBasis: { ...p.box.modelingBasis, [ax]: v as ModelingBasis } },
+                        }))
+                      }
+                      options={[
+                        { label: '内', value: 'inner' },
+                        { label: '外', value: 'outer' },
+                      ]}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <NumRow label="地板离地高" value={scheme.box.floorHeightMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, floorHeightMm: v } }))} />
+            <div className="text-caption text-3 tabular-nums">
+              建模外廓：{Math.round(boxGeo.outer.length)} × {Math.round(boxGeo.outer.width)} × {Math.round(boxGeo.outer.height)} mm
+            </div>
+
+            {detailMode === 'detail' && (
+              <>
+                <Divider className="my-2" />
+                <div className="text-caption text-3">六面独立板厚</div>
+                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, front: v } } }))} />
+                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, rear: v } } }))} />
+                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, left: v } } }))} />
+                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, right: v } } }))} />
+                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, floor: v } } }))} />
+                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, roof: v } } }))} />
+              </>
+            )}
+          </div>
+        )}
+
+        {/* L 型底盘与标准外廓参数 */}
+        {selected?.kind === 'chassis' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-caption">
+              <span>启用整车预览底盘</span>
+              <Switch
+                size="small"
+                checked={scheme.chassisPreview.enabled}
+                onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, enabled: v } }))}
+              />
+            </div>
+            <div className="flex items-center justify-between text-caption">
+              <span>显示底盘</span>
+              <Switch
+                size="small"
+                checked={scheme.chassisPreview.visible}
+                onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, visible: v } }))}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-caption">
+              <span className="text-2">底盘不透明度</span>
+              <Slider
+                className="w-[120px] m-0"
+                min={5}
+                max={60}
+                value={Math.round(scheme.chassisPreview.opacity * 100)}
+                onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, opacity: v / 100 } }))}
+              />
+            </div>
+            <div className="flex items-center justify-between text-caption">
+              <span>标准外廓虚线框</span>
+              <Switch
+                size="small"
+                checked={scheme.chassisPreview.showStandardEnvelope}
+                onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, showStandardEnvelope: v } }))}
+              />
+            </div>
+            <Divider className="my-2" />
+            <NumRow label="前模块长" value={scheme.chassisPreview.chassis.frontModuleLengthMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, frontModuleLengthMm: v } } }))} />
+            <NumRow label="厢前间隙" value={scheme.chassisPreview.chassis.cargoGapMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, cargoGapMm: v } } }))} />
+            <NumRow label="承载平台高" value={scheme.chassisPreview.chassis.platformHeightMm} min={100} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, platformHeightMm: v } } }))} />
+            <NumRow label="承载平台长" value={scheme.chassisPreview.chassis.platformLengthMm} min={500} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, platformLengthMm: v } } }))} />
+            <NumRow label="轴距" value={scheme.chassisPreview.chassis.wheelbaseMm} min={500} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, wheelbaseMm: v } } }))} />
+            <Divider className="my-2" />
+            <div className="text-caption text-3">标准外廓对照（可留空）</div>
+            <div className="flex items-center justify-between gap-2 text-caption">
+              <span className="text-2">标准长</span>
+              <InputNumber size="small" className="w-[126px]" addonAfter="mm" value={scheme.chassisPreview.standardEnvelope.lengthMm} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, lengthMm: v ?? null } } }))} />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-caption">
+              <span className="text-2">标准宽</span>
+              <InputNumber size="small" className="w-[126px]" addonAfter="mm" value={scheme.chassisPreview.standardEnvelope.widthMm} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, widthMm: v ?? null } } }))} />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-caption">
+              <span className="text-2">标准高</span>
+              <InputNumber size="small" className="w-[126px]" addonAfter="mm" value={scheme.chassisPreview.standardEnvelope.heightMm} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, heightMm: v ?? null } } }))} />
+            </div>
+            {chassisResult && (
+              <div className="p-2 rounded bg-surface-3 text-caption space-y-0.5 tabular-nums">
+                <div>外前面距车头：{Math.round(chassisResult.boxOuterFrontXMm)} mm</div>
+                <div>厢尾距车头：{Math.round(chassisResult.boxOuterRearXMm)} mm</div>
+                <div>内地板离地：{Math.round(chassisResult.innerFloorHeightMm)} mm</div>
+                <div>厢顶离地：{Math.round(chassisResult.boxTopHeightMm)} mm</div>
+                <div>联合外廓：{Math.round(chassisResult.combinedLengthMm)}×{Math.round(chassisResult.combinedWidthMm)}×{Math.round(chassisResult.combinedHeightMm)} mm</div>
+                {chassisResult.exceedHeightMm > 0 && (
+                  <div className="text-danger">顶部超出 +{Math.round(chassisResult.exceedHeightMm)} mm</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 门洞与门扇参数 */}
+        {selDoor && (
+          <div className="space-y-2">
+            <Input
+              size="small"
+              value={selDoor.label}
+              onChange={(e) => updateDoor(selDoor.id, (d) => ({ ...d, label: e.target.value }))}
+            />
+            <div className="flex items-center justify-between text-caption">
+              <span className="text-2">所在面</span>
+              <Select
+                size="small"
+                className="w-[126px]"
+                value={selDoor.face}
+                onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, face: v as WallFace }))}
+                options={[
+                  { label: '右侧', value: 'right' },
+                  { label: '左侧', value: 'left' },
+                  { label: '尾部', value: 'rear' },
+                  { label: '前面', value: 'front' },
+                  { label: '顶面', value: 'roof' },
+                ]}
+              />
+            </div>
+            <div className="flex items-center justify-between text-caption">
+              <span className="text-2">门型</span>
+              <Select
+                size="small"
+                className="w-[126px]"
+                value={selDoor.doorType}
+                onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, doorType: v as DoorType }))}
+                options={DOOR_TYPE_OPTIONS}
+              />
+            </div>
+            <NumRow label="水平偏距" value={selDoor.hOffsetMm} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, hOffsetMm: v }))} />
+            <NumRow label="竖直偏距" value={selDoor.vOffsetMm} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, vOffsetMm: v }))} />
+            <NumRow label="结构开口宽" value={selDoor.structWidthMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structWidthMm: v }))} />
+            <NumRow label="结构开口高" value={selDoor.structHeightMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structHeightMm: v }))} />
+
+            {selDoorMetrics && (
+              <div className="p-2 rounded bg-surface-3 text-caption space-y-0.5 tabular-nums">
+                <div>静态净口：{Math.round(selDoorMetrics.staticClearWidthMm)} × {Math.round(selDoorMetrics.staticClearHeightMm)} mm</div>
+                <div>有效通行：{Math.round(selDoorMetrics.effectiveClearWidthMm)} × {Math.round(selDoorMetrics.effectiveClearHeightMm)} mm</div>
+                <div>净面积：{selDoorMetrics.staticClearAreaM2.toFixed(2)} m²（占面 {(selDoorMetrics.faceAreaRatio * 100).toFixed(1)}%）</div>
+              </div>
+            )}
+
+            <Space size={4} wrap>
+              <Button size="small" onClick={() => onDuplicateDoor(selDoor.id)}>复制门洞</Button>
+              <Button size="small" onClick={() => onDistributeFace(selDoor.face)}>同面等距</Button>
+              <Button size="small" onClick={() => onMirrorDoor(selDoor.id)}>镜像</Button>
+            </Space>
+
+            {detailMode === 'detail' && (
+              <>
+                <Divider className="my-2" />
+                <div className="text-caption text-3">门框与门槛（重叠只扣一次）</div>
+                <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
+                <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
+                <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
+                <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
+                <NumRow label="门槛高" value={selDoor.frame.sillHeightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                {selDoor.leaves.map((l, idx) => (
+                  <div key={l.id} className="space-y-1.5 pt-2 border-t border-line/60">
+                    <div className="text-caption font-medium text-1">{l.label}</div>
+                    <NumRow label="扇厚" value={l.thicknessMm} min={10} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, thicknessMm: v } : x)) }))} />
+                    <NumRow label="最大开角" value={l.maxOpenAngleDeg} min={10} max={270} step={5} unit="°" onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, maxOpenAngleDeg: v } : x)) }))} />
+                    {selDoor.doorType === 'gullwing' && (
+                      <NumRow label="顶板参与宽" value={l.roofParticipationMm ?? 450} min={0} max={1000} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, roofParticipationMm: v } : x)) }))} />
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* 内部构件参数 */}
+        {selMember && (
+          <div className="space-y-2">
+            <Input
+              size="small"
+              value={selMember.label}
+              onChange={(e) => updateMember(selMember.id, (m) => ({ ...m, label: e.target.value }))}
+            />
+            <div className="flex items-center justify-between text-caption">
+              <span className="text-2">类型</span>
+              <Select
+                size="small"
+                className="w-[140px]"
+                value={selMember.kind}
+                onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, kind: v as MemberKind, isIrregular: v === 'sloped_prism' }))}
+                options={MEMBER_KIND_OPTIONS}
+              />
+            </div>
+            <div className="flex items-center justify-between text-caption">
+              <span className="text-2">侧别</span>
+              <Select
+                size="small"
+                className="w-[140px]"
+                value={selMember.side}
+                onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, side: v as MemberSide }))}
+                options={[
+                  { label: '双侧对称', value: 'both' },
+                  { label: '左侧', value: 'left' },
+                  { label: '右侧', value: 'right' },
+                  { label: '居中', value: 'center' },
+                  { label: '自由范围', value: 'free' },
+                ]}
+              />
+            </div>
+            <div className="flex items-center justify-between text-caption">
+              <span className="text-2">纵向绑定</span>
+              <Select
+                size="small"
+                className="w-[140px]"
+                value={selMember.xBinding}
+                onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xBinding: v as MemberEndBinding }))}
+                options={[
+                  { label: '通长随动', value: 'full_length' },
+                  { label: '固定坐标', value: 'fixed' },
+                  { label: '贴齐前端', value: 'flush_front' },
+                  { label: '贴齐后端', value: 'flush_rear' },
+                ]}
+              />
+            </div>
+            {selMember.xBinding !== 'full_length' && (
+              <>
+                <NumRow label="起始 X" value={selMember.xStartMm} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xStartMm: v }))} />
+                <NumRow label="结束 X" value={selMember.xEndMm} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xEndMm: v }))} />
+              </>
+            )}
+            <NumRow label="离地板高度" value={selMember.zBottomMm} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, zBottomMm: v }))} />
+            <NumRow label="凸出深度" value={selMember.depthMm} min={1} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, depthMm: v }))} />
+            <NumRow label="自身高度" value={selMember.heightMm} min={1} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, heightMm: v }))} />
+            <NumRow label="重复数量" value={selMember.count ?? 1} min={1} max={12} step={1} unit="根" onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, count: v }))} />
+            {(selMember.count ?? 1) > 1 && (
+              <NumRow label="排间净距" value={selMember.verticalGapMm ?? 100} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, verticalGapMm: v }))} />
+            )}
+          </div>
+        )}
+
+        {/* 作业环境参照物与障碍 */}
+        {selEnv && (
+          <div className="space-y-2">
+            <Input
+              size="small"
+              value={selEnv.label}
+              onChange={(e) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, label: e.target.value } : x)) }))}
+            />
+            <div className="flex items-center justify-between text-caption">
+              <span>作为碰撞障碍</span>
+              <Switch
+                size="small"
+                checked={selEnv.isObstacle}
+                onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, isObstacle: v } : x)) }))}
+              />
+            </div>
+            <NumRow label="中心 X" value={selEnv.xMm} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, xMm: v } : x)) }))} />
+            <NumRow label="中心 Y" value={selEnv.yMm} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, yMm: v } : x)) }))} />
+            <NumRow label="底面 Z" value={selEnv.zMm} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, zMm: v } : x)) }))} />
+            <NumRow label="长" value={selEnv.lengthMm} min={50} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, lengthMm: v } : x)) }))} />
+            <NumRow label="宽" value={selEnv.widthMm} min={50} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, widthMm: v } : x)) }))} />
+            <NumRow label="高" value={selEnv.heightMm} min={50} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, heightMm: v } : x)) }))} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

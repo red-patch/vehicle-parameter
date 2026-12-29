@@ -49,6 +49,8 @@ const BID_MAPPINGS_FILE: &str = "custom_bid_field_mappings.json";
 const DOCK_FIT_DIR: &str = "dock-fit";
 /// 智驾场景只读目录（`{assetLibraryPath}/adas-scenarios/<id>/scene.json`）
 const ADAS_SCENARIOS_DIR: &str = "adas-scenarios";
+/// 货箱设计只读目录（`{assetLibraryPath}/cargo-box/<projectId>/{project.json,schemes/*.json}`）
+const CARGO_BOX_DIR: &str = "cargo-box";
 
 const COOKIE_NAME: &str = "vp_device";
 /// 中继代理在转发到 127.0.0.1 时注入的可信前缀头（用于收窄 Cookie Path）
@@ -602,6 +604,80 @@ fn read_dock_fit_scenarios_json(dir: &Path) -> String {
     serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// 只读扫描 `{assetLibraryPath}/cargo-box/<projectId>/{project.json,schemes/*.json}`：过滤隐藏/临时/损坏 JSON
+fn read_cargo_box_projects_json(dir: &Path) -> String {
+    let target = dir.join(CARGO_BOX_DIR);
+    let Ok(entries) = std::fs::read_dir(&target) else {
+        return r#"{"projects":[],"schemes":[]}"#.to_string();
+    };
+    let mut projects: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut schemes: Vec<(String, serde_json::Value)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let proj_dir = entry.path();
+        let proj_file = proj_dir.join("project.json");
+        if let Ok(text) = std::fs::read_to_string(&proj_file) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                let valid = val.get("schemaVersion").and_then(|v| v.as_u64()) == Some(1)
+                    && val.get("id").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                if valid {
+                    let ua = val.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    projects.push((ua, val));
+                }
+            }
+        }
+        let schemes_dir = proj_dir.join("schemes");
+        if let Ok(s_entries) = std::fs::read_dir(&schemes_dir) {
+            for se in s_entries.flatten() {
+                let Ok(s_type) = se.file_type() else {
+                    continue;
+                };
+                if !s_type.is_file() {
+                    continue;
+                }
+                let s_name = se.file_name();
+                let Some(s_str) = s_name.to_str() else {
+                    continue;
+                };
+                if s_str.starts_with('.') || !s_str.ends_with(".json") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(se.path()) else {
+                    continue;
+                };
+                let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                let valid = val.get("schemaVersion").and_then(|v| v.as_u64()) == Some(1)
+                    && val.get("id").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                if valid {
+                    let ua = val.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    schemes.push((ua, val));
+                }
+            }
+        }
+    }
+    projects.sort_by(|a, b| b.0.cmp(&a.0));
+    schemes.sort_by(|a, b| b.0.cmp(&a.0));
+    let out = serde_json::json!({
+        "projects": projects.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "schemes": schemes.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+    });
+    serde_json::to_string(&out).unwrap_or_else(|_| r#"{"projects":[],"schemes":[]}"#.to_string())
+}
+
 /// 只读扫描 `{assetLibraryPath}/adas-scenarios/<id>/scene.json`：跳过隐藏/临时目录与 `preset-*`，按 mtime 降序
 fn read_adas_scenarios_json(dir: &Path) -> String {
     let target = dir.join(ADAS_SCENARIOS_DIR);
@@ -1048,6 +1124,16 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
         }
         ["api", "dock-fit", "scenarios"] => {
             let body = read_dock_fit_scenarios_json(&dir);
+            build_cached_response(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                body.as_bytes(),
+            )
+        }
+        ["api", "cargo-box", "projects"] => {
+            let body = read_cargo_box_projects_json(&dir);
             build_cached_response(
                 req.headers(),
                 is_head,
@@ -2750,6 +2836,79 @@ mod tests {
         assert_eq!(arr.len(), 2);
         assert_eq!(arr[0]["id"], "sc-new");
         assert_eq!(arr[1]["id"], "sc-old");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cargo_box_projects_readonly_endpoint() {
+        let dir = temp_dir("cargo-box-readonly");
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        // 1. 未认证 GET → 401
+        let (c, _, _) = get(port, "/api/cargo-box/projects", None);
+        assert_eq!(c, 401);
+
+        // 2. 配对拿 token
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "CARGO001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"CARGO001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        // 3. ADR-0004 红线：POST → 405
+        let (c, _, _) = raw_http(
+            port,
+            &format!(
+                "POST /api/cargo-box/projects HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Cookie: {COOKIE_NAME}={token}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            ),
+        );
+        assert_eq!(c, 405);
+
+        // 4. 目录不存在时返回空集合
+        let (c, _, b) = get(port, "/api/cargo-box/projects", Some(&token));
+        assert_eq!(c, 200);
+        let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["projects"].as_array().unwrap().len(), 0);
+        assert_eq!(v["schemes"].as_array().unwrap().len(), 0);
+
+        // 5. 写入 1 个项目 + 1 个合法方案 + 1 个隐藏临时文件
+        let p_dir = dir.join(CARGO_BOX_DIR).join("proj-a");
+        let s_dir = p_dir.join("schemes");
+        std::fs::create_dir_all(&s_dir).unwrap();
+        std::fs::write(
+            p_dir.join("project.json"),
+            serde_json::json!({
+                "schemaVersion": 1,
+                "id": "proj-a",
+                "name": "项目 A",
+                "updatedAt": "2026-12-29T10:00:00.000Z"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            s_dir.join("s1.json"),
+            serde_json::json!({
+                "schemaVersion": 1,
+                "id": "s1",
+                "projectId": "proj-a",
+                "name": "双小飞翼方案",
+                "updatedAt": "2026-12-29T11:00:00.000Z"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(s_dir.join(".tmp.json"), r#"{"schemaVersion":1,"id":"tmp"}"#).unwrap();
+
+        let (c, _, b) = get(port, "/api/cargo-box/projects", Some(&token));
+        assert_eq!(c, 200);
+        let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(v["schemes"].as_array().unwrap().len(), 1);
+        assert_eq!(v["schemes"][0]["id"], "s1");
 
         std::fs::remove_dir_all(&dir).ok();
     }

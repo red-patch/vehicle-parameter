@@ -70,6 +70,16 @@ export const MOBILE_LABS: readonly MobileLabMeta[] = [
         needsWideHint: true,
     },
     {
+        id: 'cargo-box',
+        name: '货箱开门与空间设计',
+        shortName: '货箱设计',
+        group: 'design',
+        batch: 2,
+        description: '开门方案、内部空间测量、整车底盘预览与多方案对比',
+        keywords: ['货箱', '飞翼', '管货槽', '开门', '容积', 'cargo'],
+        needsWideHint: true,
+    },
+    {
         id: 'adas-scenario',
         name: '智驾场景图谱',
         shortName: '智驾场景',

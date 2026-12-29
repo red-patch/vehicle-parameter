@@ -17,6 +17,7 @@ import BottomBar from './BottomBar';
 import { FrontView, SideView, TopView } from './Canvas';
 import { buildAssetParametersFromDesign } from './engine/assetBridge';
 import { buildDockFitTransferFromDesigner } from '../../utils/dockFit/assetBridge';
+import { buildCargoTransferFromDesigner } from '../../utils/cargoBox/bridge';
 import { exportDesignHtmlReport, exportDesignMarkdownReport } from './engine/designReport';
 import { evaluateHealth } from './engine/healthChecks';
 import { mapDesignerToDynamics, resolveDesignerTransferPatch } from '../DynamicsSelection/engine/designerBridge';
@@ -116,6 +117,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
     setLatestTurningSnapshot,
     setPendingDockFitTransfer,
     setLatestDockFitSnapshot,
+    setPendingCargoBoxTransfer,
+    setLatestCargoBoxSnapshot,
   } = useVehicleStore(
     useShallow(s => ({
       assetLibraryPath: s.assetLibraryPath,
@@ -129,6 +132,8 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       setLatestTurningSnapshot: s.setLatestTurningSnapshot,
       setPendingDockFitTransfer: s.setPendingDockFitTransfer,
       setLatestDockFitSnapshot: s.setLatestDockFitSnapshot,
+      setPendingCargoBoxTransfer: s.setPendingCargoBoxTransfer,
+      setLatestCargoBoxSnapshot: s.setLatestCargoBoxSnapshot,
     })),
   );
 
@@ -222,7 +227,13 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
         `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
       ),
     );
-  }, [params, effectiveDerived, setLatestDesignerSnapshot, setLatestTurningSnapshot, setLatestDockFitSnapshot]);
+    setLatestCargoBoxSnapshot(
+      buildCargoTransferFromDesigner(
+        params,
+        `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
+      ),
+    );
+  }, [params, effectiveDerived, setLatestDesignerSnapshot, setLatestTurningSnapshot, setLatestDockFitSnapshot, setLatestCargoBoxSnapshot]);
 
   useEffect(() => {
     if (!pendingDesignerTransfer) return;
@@ -271,6 +282,15 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
       ),
     );
   }, [params, effectiveDerived, setPendingDockFitTransfer]);
+
+  const handleSendToCargoBox = useCallback(() => {
+    setPendingCargoBoxTransfer(
+      buildCargoTransferFromDesigner(
+        params,
+        `整车设计·${BODY_TYPE_META[params.bodyType].label}`,
+      ),
+    );
+  }, [params, setPendingCargoBoxTransfer]);
 
   const groundY = Math.min(viewDimensions.height * 0.78, viewDimensions.height - 112);
 
@@ -381,6 +401,7 @@ const VehicleDesigner = ({ active = true }: VehicleDesignerProps) => {
         onSendToDynamics={handleSendToDynamics}
         onSendToTurning={handleSendToTurning}
         onSendToDockFit={handleSendToDockFit}
+        onSendToCargoBox={handleSendToCargoBox}
         onUndo={undo}
         onRedo={redo}
         canUndo={canUndo}

@@ -39,6 +39,7 @@ interface TopBarProps {
   onSendToDynamics: () => void;
   onSendToTurning: () => void;
   onSendToDockFit: () => void;
+  onSendToCargoBox: () => void;
   onUndo: () => void;
   onRedo: () => void;
   canUndo: boolean;
@@ -69,6 +70,7 @@ const TopBar = ({
   onSendToDynamics,
   onSendToTurning,
   onSendToDockFit,
+  onSendToCargoBox,
   onUndo,
   onRedo,
   canUndo,
@@ -209,6 +211,12 @@ const TopBar = ({
         <Tooltip title="将当前轴距、轮距、前后悬与转角参数发送至转弯半径研究工作台">
           <Button size="small" icon={<CompassOutlined />} onClick={onSendToTurning}>
             转弯半径研究
+          </Button>
+        </Tooltip>
+
+        <Tooltip title="将当前底盘尺寸、厢前间隙与标准外廓发送至货箱设计（不回写原设计）">
+          <Button size="small" icon={<AppstoreOutlined />} onClick={onSendToCargoBox}>
+            货箱设计
           </Button>
         </Tooltip>
 

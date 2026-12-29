@@ -84,7 +84,7 @@ export interface ProcessGuideTransferPayload {
   keyword?: string;
 }
 
-/** 整车设计 / 车型资产 / 现场调研 -> 月台适配仿真单向传输载荷（永不回写原数据） */
+/** 整车设计 / 车型资产 / 现场调研 / 货箱设计 -> 月台适配仿真单向传输载荷（永不回写原数据） */
 export interface DockFitTransferPayload {
   sourceLabel: string;
   platformHeightMm?: number;
@@ -95,6 +95,10 @@ export interface DockFitTransferPayload {
   rearOverhangMm?: number;
   rearMinGroundClearanceMm?: number;
   wheelRadiusMm?: number;
+  rearDoorClearWidthMm?: number;
+  rearDoorType?: 'roller' | 'swing_270' | 'swing_180';
+  doorThicknessMm?: number;
+  doorOpenAngleDeg?: number;
   tailgateLengthMm?: number;
   tailgateWidthMm?: number;
   tailgateRatedLoadKg?: number;
@@ -104,4 +108,37 @@ export interface DockFitTransferPayload {
   bayUnderClearanceHeightMm?: number;
   stationName?: string;
   bayCode?: string;
+}
+
+/** 整车设计 / 车型资产 -> 货箱设计单向传输载荷（永不回写原数据） */
+export interface CargoBoxTransferPayload {
+  sourceLabel: string;
+  chassisOnly?: boolean;
+  cargoInnerLengthMm?: number;
+  cargoInnerWidthMm?: number;
+  cargoInnerHeightMm?: number;
+  cargoWallThicknessMm?: number;
+  /** 内地板离地高（来自整车设计时 = platformHeight + cargoWallThickness） */
+  floorHeightMm?: number;
+  chassis?: {
+    frontModuleLengthMm: number;
+    frontModuleHeightMm: number;
+    frontModuleWidthMm: number;
+    cargoGapMm: number;
+    platformHeightMm: number;
+    platformLengthMm: number;
+    platformWidthMm: number;
+    wheelbaseMm: number;
+    frontOverhangMm: number;
+    wheelRadiusMm: number;
+    wheelWidthMm: number;
+    trackWidthMm: number;
+    sourceLabel?: string;
+  };
+  standardEnvelope?: {
+    lengthMm: number | null;
+    widthMm: number | null;
+    heightMm: number | null;
+    sourceLabel?: string;
+  };
 }

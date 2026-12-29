@@ -131,13 +131,14 @@ describe('移动端路由记忆、最近使用与布局覆盖持久化', () => {
 });
 
 describe('模块注册表与跨三域全局快搜', () => {
-    it('完整登记 8 个实验室（第一批 5 个 + 第二批 3 个）', () => {
-        expect(MOBILE_LABS).toHaveLength(8);
+    it('完整登记 9 个实验室（第一批 5 个 + 第二批 4 个，含货箱设计）', () => {
+        expect(MOBILE_LABS).toHaveLength(9);
         expect(MOBILE_LABS.filter((l) => l.batch === 1)).toHaveLength(5);
-        expect(MOBILE_LABS.filter((l) => l.batch === 2)).toHaveLength(3);
+        expect(MOBILE_LABS.filter((l) => l.batch === 2)).toHaveLength(4);
         expect(getRouteLabel({ space: 'lookup', lookupView: 'regulations', activeLab: 'dock-fit' }, false)).toBe('资料');
         expect(getRouteLabel({ space: 'lookup', lookupView: 'regulations', activeLab: 'dock-fit' }, true)).toBe('法规');
         expect(getRouteLabel({ space: 'labs', lookupView: 'assets', activeLab: 'dock-fit' }, true)).toBe('月台适配');
+        expect(getRouteLabel({ space: 'labs', lookupView: 'assets', activeLab: 'cargo-box' }, true)).toBe('货箱设计');
     });
 
     it('同时命中车型资产、公告记录、法规标准与仿真实验室', () => {

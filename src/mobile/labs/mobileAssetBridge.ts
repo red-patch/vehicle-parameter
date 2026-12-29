@@ -5,18 +5,20 @@ import { useVehicleStore } from '../../store/vehicleStore';
 import type { SheetData, VehicleParameter } from '../../types';
 import type {
     BatteryTransferPayload,
+    CargoBoxTransferPayload,
     DesignerTransferPayload,
     DockFitTransferPayload,
     DynamicsTransferPayload,
     TurningTransferPayload,
 } from '../../types/moduleBridge';
 import { extractTurningConfigFromAsset, firstNumber } from '../../utils/assetGeometryBridge';
+import { extractCargoTransferFromAsset } from '../../utils/cargoBox/bridge';
 import { extractDockVehicleFromAsset } from '../../utils/dockFit/assetBridge';
 import type { MobileLabId } from '../storage';
 import type { MobileAssetDetail } from '../types';
 
 export type Batch1LabId = 'dock-fit' | 'dynamics' | 'battery' | 'turning' | 'designer';
-export type SupportedImportLabId = Batch1LabId | 'adas-scenario';
+export type SupportedImportLabId = Batch1LabId | 'cargo-box' | 'adas-scenario';
 
 function stringifyParamValue(val: unknown): string {
     if (val === null || val === undefined) return '';
@@ -59,6 +61,7 @@ export interface LabTransferBuildResult {
     labId: SupportedImportLabId;
     matchedCount: number;
     dockFit?: DockFitTransferPayload;
+    cargoBox?: CargoBoxTransferPayload;
     dynamics?: DynamicsTransferPayload;
     battery?: BatteryTransferPayload;
     turning?: TurningTransferPayload;
@@ -202,6 +205,15 @@ export function buildLabTransferFromMobileAsset(
         };
     }
 
+    if (labId === 'cargo-box') {
+        const extracted = extractCargoTransferFromAsset(sheet, displayName);
+        return {
+            labId: 'cargo-box',
+            matchedCount: extracted.mapped.length,
+            cargoBox: extracted.payload,
+        };
+    }
+
     return null;
 }
 
@@ -229,6 +241,8 @@ export function dispatchMobileAssetToLab(
         store.setPendingTurningTransfer(built.turning);
     } else if (built.labId === 'designer' && built.designer) {
         store.setPendingDesignerTransfer(built.designer);
+    } else if (built.labId === 'cargo-box' && built.cargoBox) {
+        store.setPendingCargoBoxTransfer(built.cargoBox);
     }
     return built;
 }

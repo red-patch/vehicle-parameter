@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { SheetData, DiffResult, MatchItem, VehicleParameter, CompareMode, RepairContext, AssetUpgradeDraft } from '../types';
-import type { BatteryTransferPayload, DesignerTransferPayload, DockFitTransferPayload, DynamicsTransferPayload, ProcessGuideTransferPayload, TurningTransferPayload } from '../types/moduleBridge';
+import type { BatteryTransferPayload, CargoBoxTransferPayload, DesignerTransferPayload, DockFitTransferPayload, DynamicsTransferPayload, ProcessGuideTransferPayload, TurningTransferPayload } from '../types/moduleBridge';
 import { calculateProductConfidence } from '../utils/productConfidence';
 import { DEFAULT_POOL_SIDEBAR_WIDTH, DEFAULT_POOL_WORKSPACE_HEIGHT } from '../utils/poolLayout';
 import { buildVehicleInstanceKey, getVehicleInstanceMetaFromParam, parseVehicleInstanceKey } from '../utils/vehicleInstance';
@@ -114,6 +114,12 @@ export interface VehicleStore {
     /** 整车设计当前实时参数镜像（供月台适配仿真「从整车设计导入」即刻读取，不持久化） */
     latestDockFitSnapshot: DockFitTransferPayload | null;
     setLatestDockFitSnapshot: (payload: DockFitTransferPayload | null) => void;
+    /** 整车设计 -> 货箱设计一次性传输信号（消费后清空，不持久化） */
+    pendingCargoBoxTransfer: CargoBoxTransferPayload | null;
+    setPendingCargoBoxTransfer: (payload: CargoBoxTransferPayload | null) => void;
+    /** 整车设计当前实时参数镜像（供货箱设计「从整车设计快照导入」，不持久化） */
+    latestCargoBoxSnapshot: CargoBoxTransferPayload | null;
+    setLatestCargoBoxSnapshot: (payload: CargoBoxTransferPayload | null) => void;
 
     // V6.2 Global Module Selections (Synchronization)
     activeAssets: string[];
@@ -545,6 +551,10 @@ export const useVehicleStore = create<VehicleStore>()(
     setPendingDockFitTransfer: (payload) => set({ pendingDockFitTransfer: payload }),
     latestDockFitSnapshot: null,
     setLatestDockFitSnapshot: (payload) => set({ latestDockFitSnapshot: payload }),
+    pendingCargoBoxTransfer: null,
+    setPendingCargoBoxTransfer: (payload) => set({ pendingCargoBoxTransfer: payload }),
+    latestCargoBoxSnapshot: null,
+    setLatestCargoBoxSnapshot: (payload) => set({ latestCargoBoxSnapshot: payload }),
 
     reset: () => set({
         baseFile: null,

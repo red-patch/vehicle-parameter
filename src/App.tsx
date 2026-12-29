@@ -27,6 +27,7 @@ const RegulationLibrary = React.lazy(() => import('./components/RegulationLibrar
 const FieldSurveyHub = React.lazy(() => import('./components/FieldSurvey/FieldSurveyHub'));
 const ConfigManagerView = React.lazy(() => import('./components/SmartFiller/ConfigManagerView'));
 const VehicleDesigner = React.lazy(() => import('./components/VehicleDesigner/VehicleDesigner'));
+const CargoBoxLab = React.lazy(() => import('./components/CargoBoxLab/CargoBoxLab'));
 const DynamicsSelection = React.lazy(() => import('./components/DynamicsSelection/DynamicsSelection'));
 const BatteryRangeLab = React.lazy(() => import('./components/BatteryRangeLab/BatteryRangeLab'));
 const TurningRadiusLab = React.lazy(() => import('./components/TurningRadiusLab/TurningRadiusLab'));
@@ -57,6 +58,7 @@ const MemoFieldSurveyHub = React.memo(() => <FieldSurveyHub />);
 const MemoConfigManager = React.memo(() => <ConfigManagerView />);
 /** active 只在进出本页时变化：设计器的快捷键据此只在可见时绑定（见 useDesignerHotkeys） */
 const MemoVehicleDesigner = React.memo(({ active }: { active: boolean }) => <VehicleDesigner active={active} />);
+const MemoCargoBoxLab = React.memo(({ active }: { active: boolean }) => <CargoBoxLab active={active} />);
 const MemoDynamicsSelection = React.memo(({ active }: { active: boolean }) => <DynamicsSelection active={active} />);
 const MemoBatteryRangeLab = React.memo(({ active }: { active: boolean }) => <BatteryRangeLab active={active} />);
 const MemoTurningRadiusLab = React.memo(({ active }: { active: boolean }) => <TurningRadiusLab active={active} />);
@@ -84,6 +86,7 @@ const App: React.FC = () => {
     pendingDesignerTransfer,
     pendingTurningTransfer,
     pendingDockFitTransfer,
+    pendingCargoBoxTransfer,
     pendingBatteryTransfer,
     pendingProcessGuideTransfer,
   } = useVehicleStore(useShallow(state => ({
@@ -96,6 +99,7 @@ const App: React.FC = () => {
     pendingDesignerTransfer: state.pendingDesignerTransfer,
     pendingTurningTransfer: state.pendingTurningTransfer,
     pendingDockFitTransfer: state.pendingDockFitTransfer,
+    pendingCargoBoxTransfer: state.pendingCargoBoxTransfer,
     pendingBatteryTransfer: state.pendingBatteryTransfer,
     pendingProcessGuideTransfer: state.pendingProcessGuideTransfer,
   })));
@@ -170,6 +174,12 @@ const App: React.FC = () => {
       handleTabChange('dock-fit');
     }
   }, [pendingDockFitTransfer, handleTabChange]);
+
+  React.useEffect(() => {
+    if (pendingCargoBoxTransfer) {
+      handleTabChange('cargo-box');
+    }
+  }, [pendingCargoBoxTransfer, handleTabChange]);
 
   React.useEffect(() => {
     if (pendingBatteryTransfer) {
@@ -277,6 +287,16 @@ const App: React.FC = () => {
               <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'designer' ? undefined : 'none' }}>
                 <MemoVehicleDesigner active={activeTab === 'designer'} />
               </div>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('cargo-box') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'cargo-box'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'cargo-box' ? undefined : 'none' }}>
+                  <MemoCargoBoxLab active={activeTab === 'cargo-box'} />
+                </div>
+              </ModuleActiveContext.Provider>
             </React.Suspense>
           )}
 

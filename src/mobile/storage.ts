@@ -64,6 +64,7 @@ export type MobileSpace = 'lookup' | 'survey' | 'labs';
 export type LookupSubView = 'assets' | 'compare' | 'announcements' | 'regulations';
 export type MobileLabId =
     | 'dock-fit'
+    | 'cargo-box'
     | 'dynamics'
     | 'battery'
     | 'turning'
@@ -97,6 +98,7 @@ const VALID_SPACES = new Set<string>(['lookup', 'survey', 'labs']);
 const VALID_LOOKUP_VIEWS = new Set<string>(['assets', 'compare', 'announcements', 'regulations']);
 const VALID_LAB_IDS = new Set<string>([
     'dock-fit',
+    'cargo-box',
     'dynamics',
     'battery',
     'turning',

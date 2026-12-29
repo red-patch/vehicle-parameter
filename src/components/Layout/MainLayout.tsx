@@ -13,6 +13,7 @@ import {
     SettingOutlined,
     ControlOutlined,
     CarOutlined,
+    InboxOutlined,
     LineChartOutlined,
     ThunderboltOutlined,
     CompassOutlined,
@@ -92,6 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
         label: '设计与仿真',
         items: [
             { key: 'designer', icon: <CarOutlined />, label: '整车设计', description: '2D/3D 概念设计，推演尺寸、盲区与装载' },
+            { key: 'cargo-box', icon: <InboxOutlined />, label: '货箱设计', description: '开门方案、内部空间测量、整车底盘预览与多方案对比' },
             { key: 'dynamics', icon: <LineChartOutlined />, label: '动力制动', description: '分析驱动爬坡、制动距离、可行域与反向选型' },
             { key: 'battery', icon: <ThunderboltOutlined />, label: '电池续航', description: '多工况续航估算、低压功耗与反向电量选型' },
             { key: 'turning', icon: <CompassOutlined />, label: '转弯半径', description: '转向运动学画板、掉头转弯场景与法规校核' },

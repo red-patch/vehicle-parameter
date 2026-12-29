@@ -248,9 +248,14 @@ export function applyDockFitTransfer(
         : {}),
       cargoFloorHeightMm: payload.platformHeightMm ?? scenario.vehicle.cargoFloorHeightMm,
       overallWidthMm: payload.overallWidthMm ?? scenario.vehicle.overallWidthMm,
-      rearDoorClearWidthMm: payload.cargoWidthMm
-        ? Math.max(800, payload.cargoWidthMm - 140)
-        : scenario.vehicle.rearDoorClearWidthMm,
+      rearDoorClearWidthMm:
+        payload.rearDoorClearWidthMm ??
+        (payload.cargoWidthMm
+          ? Math.max(800, payload.cargoWidthMm - 140)
+          : scenario.vehicle.rearDoorClearWidthMm),
+      rearDoorType: payload.rearDoorType ?? scenario.vehicle.rearDoorType,
+      doorThicknessMm: payload.doorThicknessMm ?? scenario.vehicle.doorThicknessMm,
+      doorOpenAngleDeg: payload.doorOpenAngleDeg ?? scenario.vehicle.doorOpenAngleDeg,
       cargoLengthMm: payload.cargoLengthMm ?? scenario.vehicle.cargoLengthMm,
       cargoHeightMm: payload.cargoHeightMm ?? scenario.vehicle.cargoHeightMm,
       rearOverhangMm: payload.rearOverhangMm ?? scenario.vehicle.rearOverhangMm,

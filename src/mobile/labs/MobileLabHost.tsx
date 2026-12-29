@@ -30,6 +30,9 @@ const TurningRadiusLab = React.lazy(
 const VehicleDesigner = React.lazy(
     () => import('../../components/VehicleDesigner/VehicleDesigner'),
 );
+const CargoBoxLab = React.lazy(
+    () => import('../../components/CargoBoxLab/CargoBoxLab'),
+);
 const AdasScenarioLab = React.lazy(
     () => import('../../components/AdasScenarioLab/AdasScenarioLab'),
 );
@@ -43,6 +46,7 @@ const EMPTY_CONFIG = { image: Empty.PRESENTED_IMAGE_SIMPLE };
 
 const IMPORT_ENABLED_LABS = new Set<MobileLabId>([
     'dock-fit',
+    'cargo-box',
     'dynamics',
     'battery',
     'turning',
@@ -145,6 +149,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
         pendingBatteryTransfer,
         pendingTurningTransfer,
         pendingDockFitTransfer,
+        pendingCargoBoxTransfer,
         pendingProcessGuideTransfer,
     } = useVehicleStore(
         useShallow((s) => ({
@@ -153,6 +158,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
             pendingBatteryTransfer: s.pendingBatteryTransfer,
             pendingTurningTransfer: s.pendingTurningTransfer,
             pendingDockFitTransfer: s.pendingDockFitTransfer,
+            pendingCargoBoxTransfer: s.pendingCargoBoxTransfer,
             pendingProcessGuideTransfer: s.pendingProcessGuideTransfer,
         })),
     );
@@ -161,6 +167,11 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
         if (!hostActive) return;
         if (pendingDockFitTransfer && activeLab !== 'dock-fit') onSelectLab('dock-fit');
     }, [hostActive, pendingDockFitTransfer, activeLab, onSelectLab]);
+
+    useEffect(() => {
+        if (!hostActive) return;
+        if (pendingCargoBoxTransfer && activeLab !== 'cargo-box') onSelectLab('cargo-box');
+    }, [hostActive, pendingCargoBoxTransfer, activeLab, onSelectLab]);
 
     useEffect(() => {
         if (!hostActive) return;
@@ -415,6 +426,20 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                             >
                                 <Suspense fallback={fallbackNode}>
                                     <VehicleDesigner active={hostActive && activeLab === 'designer'} />
+                                </Suspense>
+                            </div>
+                        </ModuleActiveContext.Provider>
+                    )}
+
+                    {mountedLabs.has('cargo-box') && (
+                        <ModuleActiveContext.Provider value={hostActive && activeLab === 'cargo-box'}>
+                            <div
+                                className="m-lab-pane-wrap"
+                                data-lab-scroll="y"
+                                style={{ display: activeLab === 'cargo-box' ? 'flex' : 'none' }}
+                            >
+                                <Suspense fallback={fallbackNode}>
+                                    <CargoBoxLab active={hostActive && activeLab === 'cargo-box'} />
                                 </Suspense>
                             </div>
                         </ModuleActiveContext.Provider>

@@ -175,3 +175,66 @@ export interface DockFitPalette {
 
 export declare const LIGHT_DOCK_PALETTE: DockFitPalette;
 export declare const FIELD_SURVEY_OVERLAY_PALETTE: FieldSurveyOverlayPalette;
+
+export interface CargoBoxPalette {
+  readonly canvasBg: string;
+  readonly studioBg: string;
+  readonly ground: string;
+  readonly gridMinor: string;
+  readonly gridMajor: string;
+  readonly panelOuter: string;
+  readonly panelInner: string;
+  readonly panelEdge: string;
+  readonly panelCut: string;
+  readonly panelHatch: string;
+  readonly floor: string;
+  readonly floorTop: string;
+  readonly frame: string;
+  readonly sill: string;
+  readonly doorLeaf: string;
+  readonly doorLeafStroke: string;
+  readonly doorWing: string;
+  readonly doorWingTop: string;
+  readonly doorSliding: string;
+  readonly doorRoller: string;
+  readonly doorFlip: string;
+  readonly doorSelected: string;
+  readonly doorSelectedFill: string;
+  readonly memberRail: string;
+  readonly memberRailFill: string;
+  readonly memberBox: string;
+  readonly memberBoxFill: string;
+  readonly memberPartition: string;
+  readonly memberPartitionFill: string;
+  readonly cuboidFill: string;
+  readonly cuboidStroke: string;
+  readonly obstacleFill: string;
+  readonly obstacleStroke: string;
+  readonly chassisFill: string;
+  readonly chassisStroke: string;
+  readonly wheelFill: string;
+  readonly standardEnvelope: string;
+  readonly exceedStroke: string;
+  readonly exceedFill: string;
+  readonly collisionStroke: string;
+  readonly collisionFill: string;
+  readonly sweepStroke: string;
+  readonly sweepFill: string;
+  readonly measureHighlight: string;
+  readonly dimLine: string;
+  readonly dimMuted: string;
+  readonly dimLabelBg: string;
+  readonly sliceLine: string;
+  readonly textPrimary: string;
+  readonly textSecondary: string;
+  readonly axisX: string;
+  readonly axisY: string;
+  readonly axisZ: string;
+  readonly white: string;
+  readonly okStroke: string;
+  readonly warnStroke: string;
+}
+
+export declare const LIGHT_CARGO_PALETTE: CargoBoxPalette;
+export declare const DARK_CARGO_PALETTE: CargoBoxPalette;
+export declare function getCargoPalette(isDark: boolean): CargoBoxPalette;
