@@ -487,6 +487,64 @@ export interface CargoScheme {
   versions: SchemeVersion[];
   /** 经验边距（mm） */
   defaultEdgeMarginMm: number;
+  /** 容积测算结构拆解与法规红线配置（可选，老方案自动推导） */
+  volumeBreakdown?: VolumeBreakdownConfig;
+}
+
+export type DoorFrameOverlapMode = 'cover_roof_beam' | 'below_roof_beam';
+export type BreakdownPriority = 'P0-1' | 'P0' | 'P1' | 'P2' | 'none';
+export type BreakdownItemKey =
+  | 'doorClearHeight'
+  | 'platformHeight'
+  | 'doorFrameHeader'
+  | 'innerHeight'
+  | 'roofCorrugation'
+  | 'roofBeam'
+  | 'floorSheet'
+  | 'innerLength'
+  | 'innerWidth'
+  | 'volume'
+  | 'vehicleHeight';
+
+export interface VolumeConstraints {
+  maxVehicleHeightMm: number | null;
+  maxOuterWidthMm: number | null;
+  maxOuterLengthMm: number | null;
+  minPlatformHeightMm: number | null;
+  minDoorClearHeightMm: number | null;
+  minInnerHeightMm: number | null;
+  minVolumeM3: number | null;
+  maxVolumeM3: number | null;
+}
+
+export interface VolumeBreakdownItemNote {
+  priority?: BreakdownPriority;
+  note?: string;
+}
+
+export interface VolumeBreakdownConfig {
+  /** 货台高度（空载，地面 → 货箱底板底面，mm） */
+  platformHeightMm: number;
+  /** 货箱地板料厚（底板结构厚，mm） */
+  floorSheetMm: number;
+  /** 顶部横梁高（mm） */
+  roofBeamMm: number;
+  /** 瓦楞高（顶板波纹/浅瓦楞，mm） */
+  roofCorrugationMm: number;
+  /** 瓦楞备注（如：浅瓦楞部分兼顾安装 30mm 高度的天线） */
+  roofCorrugationNote?: string;
+  /** 绑定的主门洞 ID（通常为尾门），为 null 时仅按数值推导 */
+  linkedDoorId?: string | null;
+  /** 门框上梁总厚度（mm） */
+  doorFrameHeaderMm: number;
+  /** 门框下门槛高（相对内地板，mm） */
+  doorSillMm: number;
+  /** 门框与顶横梁搭接方式：覆盖顶横梁 / 位于顶横梁下方 */
+  doorFrameOverlapMode: DoorFrameOverlapMode;
+  /** 法规与工程约束红线（null 为不限） */
+  constraints: VolumeConstraints;
+  /** 各尺寸项优先级与工程说明 */
+  itemNotes?: Partial<Record<BreakdownItemKey, VolumeBreakdownItemNote>>;
 }
 
 export interface CargoProject {
@@ -671,3 +729,5 @@ export interface DoorCollisionScanResult {
   travelStepMm: number;
   hasObstacleCollision: boolean;
 }
+
+export type CargoStyle = 'realistic' | 'drawing';

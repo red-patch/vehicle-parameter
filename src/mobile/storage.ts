@@ -1,5 +1,5 @@
 import type { MobileAssetDetail, OfflineSnapshot } from './types';
-import type { LayoutOverride, ShellModePreference } from './hooks/useMobileViewport';
+import type { LayoutOverride, RailOverride, ShellModePreference } from './hooks/useMobileViewport';
 
 const KEY_STARRED = 'vpw_mobile_starred_v1';
 const KEY_COMPARE = 'vpw_mobile_compare_v1';
@@ -10,6 +10,7 @@ const KEY_OFFLINE_SNAPSHOTS = 'vpw_mobile_offline_snapshots_v1';
 const KEY_LAST_ROUTE = 'vpw_mobile_last_route_v1';
 const KEY_RECENT_MODULES = 'vpw_mobile_recent_v1';
 const KEY_LAYOUT_OVERRIDE = 'vpw_mobile_layout_override_v1';
+const KEY_RAIL_OVERRIDE = 'vpw_mobile_rail_override_v1';
 const KEY_SHELL_MODE = 'vpw_mobile_shell_mode_v1';
 const KEY_DESKTOP_SIDEBAR_COLLAPSED = 'vpw_desktop_sidebar_collapsed_v1';
 const KEY_RECENT_SEARCHES = 'vpw_mobile_recent_searches_v1';
@@ -331,6 +332,15 @@ export function loadLayoutOverride(): LayoutOverride {
 
 export function saveLayoutOverride(pref: LayoutOverride): void {
     safeSet(KEY_LAYOUT_OVERRIDE, pref);
+}
+
+export function loadRailOverride(): RailOverride {
+    const raw = safeGet(KEY_RAIL_OVERRIDE);
+    return raw === 'on' || raw === 'off' || raw === 'auto' ? raw : 'auto';
+}
+
+export function saveRailOverride(pref: RailOverride): void {
+    safeSet(KEY_RAIL_OVERRIDE, pref);
 }
 
 export function loadShellModePref(): ShellModePreference {

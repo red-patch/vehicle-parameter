@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    fetchAnnouncements,
     fetchAssetFacets,
     fetchAssetMeta,
     fetchAssets,
     fetchAssetTags,
+    fetchBootstrap,
     fetchFieldGroups,
-    fetchRegulations,
     fetchWorkspace,
+    fetchAnnouncements,
+    fetchRegulations,
     getAuthStatus,
     MobileApiError,
 } from './api';
@@ -16,6 +17,7 @@ import {
     useMobileViewport,
     useShellMode,
     type LayoutOverride,
+    type RailOverride,
     type ShellModePreference,
 } from './hooks/useMobileViewport';
 import {
@@ -35,6 +37,7 @@ import {
     loadCompareState,
     loadLastRoute,
     loadLayoutOverride,
+    loadRailOverride,
     loadOfflineEnabled,
     loadOfflineSnapshots,
     loadRecentAssets,
@@ -53,6 +56,7 @@ import {
     saveCompareState,
     saveLastRoute,
     saveLayoutOverride,
+    saveRailOverride,
     saveOfflineEnabled,
     saveOfflineSnapshot,
     saveShellModePref,
@@ -81,7 +85,6 @@ import type {
     MobileRegulationRecord,
     OfflineSnapshot,
 } from './types';
-import GlobalQuickSearch from './components/GlobalQuickSearch';
 import LookupWorkspace from './components/LookupWorkspace';
 import {
     MobileVersionChip,
@@ -91,8 +94,6 @@ import {
     type ConnectionPhase,
 } from './components/ModuleSwitcher';
 import PairingView from './components/PairingView';
-import PerfDiagnosticsView from './components/PerfDiagnosticsView';
-import SettingsView from './components/SettingsView';
 import { getLabMeta } from './navigation';
 import {
     inspectStorageHealth,
@@ -114,6 +115,57 @@ import type { SurveyManifestV1, SurveySubject } from '../utils/fieldSurvey/types
 const FieldSurveyView = React.lazy(() => import('./components/FieldSurveyView'));
 const MobileLabHost = React.lazy(() => import('./labs/MobileLabHost'));
 const DesktopShell = React.lazy(() => import('./desktop/DesktopShell'));
+const SettingsView = React.lazy(() => import('./components/SettingsView'));
+const PerfDiagnosticsView = React.lazy(() => import('./components/PerfDiagnosticsView'));
+const GlobalQuickSearch = React.lazy(() => import('./components/GlobalQuickSearch'));
+
+interface MobileToastHostHandle {
+    show: (msg: string) => void;
+}
+
+/** 独立 Toast 状态容器：每次轻提示不再触发 App 顶层重渲染 */
+const MobileToastHost = React.forwardRef<MobileToastHostHandle>((_props, ref) => {
+    const [message, setMessage] = useState<string | null>(null);
+    const timerRef = useRef<number | null>(null);
+
+    React.useImperativeHandle(
+        ref,
+        () => ({
+            show(msg: string) {
+                setMessage(msg);
+                if (timerRef.current !== null) {
+                    window.clearTimeout(timerRef.current);
+                }
+                timerRef.current = window.setTimeout(() => {
+                    setMessage(null);
+                    timerRef.current = null;
+                }, 2200);
+            },
+        }),
+        [],
+    );
+
+    useEffect(() => {
+        return () => {
+            if (timerRef.current !== null) {
+                window.clearTimeout(timerRef.current);
+            }
+        };
+    }, []);
+
+    if (!message) return null;
+    return <div className="m-toast">{message}</div>;
+});
+
+const LAB_IMPORT_ENABLED = new Set<MobileLabId>([
+    'dock-fit',
+    'cargo-box',
+    'dynamics',
+    'battery',
+    'turning',
+    'designer',
+    'adas-scenario',
+]);
 
 function readInitialPairCode(): string | null {
     if (typeof window === 'undefined') return null;
@@ -135,6 +187,11 @@ const App: React.FC = () => {
     const [layoutOverride, setLayoutOverride] = useState<LayoutOverride>(() =>
         loadLayoutOverride(),
     );
+    const [railOverride, setRailOverride] = useState<RailOverride>(() =>
+        loadRailOverride(),
+    );
+    const [labDockFullscreen, setLabDockFullscreen] = useState(false);
+    const [labImportOpen, setLabImportOpen] = useState(false);
     const [shellModePref, setShellModePref] = useState<ShellModePreference>(() =>
         loadShellModePref(),
     );
@@ -150,7 +207,7 @@ const App: React.FC = () => {
     });
     const shellMode = useShellMode(shellModePref);
     const isDesktopShell = shellMode === 'desktop';
-    const viewport = useMobileViewport(layoutOverride, !isDesktopShell);
+    const viewport = useMobileViewport(layoutOverride, !isDesktopShell, railOverride);
 
     const [activeAssetFile, setActiveAssetFile] = useState<string | null>(null);
     const [focusAnnouncementKey, setFocusAnnouncementKey] = useState<string | null>(null);
@@ -194,7 +251,7 @@ const App: React.FC = () => {
     const [snapshots, setSnapshots] = useState<Record<string, OfflineSnapshot>>(() =>
         loadOfflineSnapshots(),
     );
-    const [toast, setToast] = useState<string | null>(null);
+    const toastRef = useRef<MobileToastHostHandle | null>(null);
     const [labsCacheStatus, setLabsCacheStatus] = useState<LabsCacheStatus | null>(null);
     const [labsPreloading, setLabsPreloading] = useState(false);
     const [labsPreloadProgress, setLabsPreloadProgress] = useState<LabsPreloadProgress | null>(null);
@@ -204,7 +261,7 @@ const App: React.FC = () => {
     const [storageHealth, setStorageHealth] = useState<StorageHealthSnapshot | null>(null);
 
     const notify = useCallback((msg: string) => {
-        setToast(msg);
+        toastRef.current?.show(msg);
     }, []);
 
     // 启动时静默申请持久化存储，降低浏览器在低空间时自动驱逐调研数据的风险
@@ -361,12 +418,6 @@ const App: React.FC = () => {
     }, [notify]);
 
     useEffect(() => {
-        if (!toast) return;
-        const t = window.setTimeout(() => setToast(null), 2200);
-        return () => window.clearTimeout(t);
-    }, [toast]);
-
-    useEffect(() => {
         const root = document.documentElement;
         if (themePref === 'system') {
             root.removeAttribute('data-theme');
@@ -381,6 +432,10 @@ const App: React.FC = () => {
     }, [layoutOverride]);
 
     useEffect(() => {
+        saveRailOverride(railOverride);
+    }, [railOverride]);
+
+    useEffect(() => {
         saveShellModePref(shellModePref);
     }, [shellModePref]);
 
@@ -389,8 +444,8 @@ const App: React.FC = () => {
         root.setAttribute('data-shell-mode', shellMode);
         document.title =
             shellMode === 'desktop'
-                ? '整车产品工作台 VPW · 远程桌面视图'
-                : '手机查看 · 整车产品工作台 VPW';
+                ? 'VPW · 远程桌面视图'
+                : '手机查看 · VPW';
         return () => {
             root.removeAttribute('data-shell-mode');
         };
@@ -438,24 +493,56 @@ const App: React.FC = () => {
         clearMobileDetailCache();
         setLoadingAssets(true);
         try {
-            // 与身份探测并行发起全部只读首屏请求，省掉 1 个完整往返 RTT
-            const [auth, assetList, metaMap, tagsPayload, facetsPayload, groups, workspace] =
-                await Promise.all([
-                    getAuthStatus(),
-                    fetchAssets(),
-                    fetchAssetMeta(),
-                    fetchAssetTags(),
-                    fetchAssetFacets(),
-                    fetchFieldGroups(),
-                    fetchWorkspace(),
-                ]);
-            setDevice(auth.device);
+            let nextDevice: MobileDeviceSession;
+            let assetList: MobileAssetSummary[];
+            let metaMap: MobileAssetMetaMap;
+            let nextTags: Record<string, string[]>;
+            let facetsPayload: MobileFacetsPayload;
+            let groups: MobileFieldGroup[];
+            let wsProducts: string[];
+
+            try {
+                // 首选单 RTT 聚合端点 `/api/bootstrap`（省 6 个往返 + 共享 gzip 字典）
+                const boot = await fetchBootstrap();
+                nextDevice = boot.device;
+                assetList = boot.assets;
+                metaMap = boot.meta;
+                nextTags = boot.tags;
+                facetsPayload = boot.facets;
+                groups = boot.fieldGroups;
+                wsProducts = boot.workspace.products;
+            } catch (bootErr) {
+                if (bootErr instanceof MobileApiError && bootErr.status === 404) {
+                    // 兼容旧版桌面端服务：回退 7 路并行只读拉取
+                    const [auth, assetsRes, metaRes, tagsRes, facetsRes, groupsRes, wsRes] =
+                        await Promise.all([
+                            getAuthStatus(),
+                            fetchAssets(),
+                            fetchAssetMeta(),
+                            fetchAssetTags(),
+                            fetchAssetFacets(),
+                            fetchFieldGroups(),
+                            fetchWorkspace(),
+                        ]);
+                    nextDevice = auth.device;
+                    assetList = assetsRes;
+                    metaMap = metaRes;
+                    nextTags = tagsRes.tags ?? {};
+                    facetsPayload = facetsRes;
+                    groups = groupsRes;
+                    wsProducts = wsRes.products ?? [];
+                } else {
+                    throw bootErr;
+                }
+            }
+
+            setDevice(nextDevice);
             setAssets(assetList);
             setMeta(metaMap);
-            setTags(tagsPayload.tags ?? {});
+            setTags(nextTags);
             setFacets(facetsPayload);
             setFieldGroups(groups);
-            setWorkspaceProducts(workspace.products ?? []);
+            setWorkspaceProducts(wsProducts);
 
             const assetMap = new Map(assetList.map((a) => [a.fileName, a]));
             const currentSnapshots = loadOfflineSnapshots();
@@ -825,6 +912,7 @@ const App: React.FC = () => {
     const selectLab = useCallback(
         (labId: MobileLabId) => {
             closeAllOverlays();
+            setLabDockFullscreen(false);
             setRoute((prev) => ({ ...prev, space: 'labs', activeLab: labId }));
         },
         [closeAllOverlays],
@@ -850,8 +938,8 @@ const App: React.FC = () => {
             closeAllOverlays();
             setLabsMounted(true);
             setRoute((prev) => ({ ...prev, space: 'labs', activeLab: labId }));
-            void import('./labs/mobileAssetBridge').then(({ dispatchMobileAssetToLab }) => {
-                const res = dispatchMobileAssetToLab(labId, fileName, productName, detail);
+            void import('./labs/mobileAssetBridge').then(async ({ dispatchMobileAssetToLab }) => {
+                const res = await dispatchMobileAssetToLab(labId, fileName, productName, detail);
                 const label = getLabMeta(labId).shortName;
                 notify(
                     res && res.matchedCount > 0
@@ -884,31 +972,44 @@ const App: React.FC = () => {
         [closeAllOverlays, notify],
     );
 
-    const switcherTrigger = (
-        <ModuleSwitcherTrigger
-            route={route}
-            isSplit={viewport.isSplit}
-            phase={phase}
-            open={switcherOpen}
-            compact={route.space === 'survey' || route.space === 'labs'}
-            onOpen={() => setSwitcherOpen(true)}
-        />
+    const handleOpenSwitcher = useCallback(() => setSwitcherOpen(true), []);
+    const handleOpenQuickSearch = useCallback(() => setQuickSearchOpen(true), []);
+    const handleOpenPairingOverlay = useCallback(() => setShowPairing(true), []);
+    const handleRefreshAll = useCallback(() => void loadAllData(), [loadAllData]);
+    const handleRefreshAnnouncements = useCallback(() => void loadAnnouncements(), [loadAnnouncements]);
+    const handleRefreshRegulations = useCallback(() => void loadRegulations(), [loadRegulations]);
+
+    const switcherTrigger = useMemo(
+        () => (
+            <ModuleSwitcherTrigger
+                route={route}
+                isSplit={viewport.isSplit}
+                phase={phase}
+                open={switcherOpen}
+                compact={route.space === 'survey' || route.space === 'labs'}
+                onOpen={handleOpenSwitcher}
+            />
+        ),
+        [route, viewport.isSplit, phase, switcherOpen, handleOpenSwitcher],
     );
 
-    const versionBadge = (
-        <MobileVersionChip
-            wide={viewport.isExpanded}
-            hasNewBuild={hasNewBuild}
-            onClick={() => {
-                if (hasNewBuild) {
-                    handleForceRefresh();
-                } else {
-                    setShowPerfDiagnostics(false);
-                    setShowPairing(false);
-                    setShowSettings(true);
-                }
-            }}
-        />
+    const versionBadge = useMemo(
+        () => (
+            <MobileVersionChip
+                wide={viewport.isExpanded}
+                hasNewBuild={hasNewBuild}
+                onClick={() => {
+                    if (hasNewBuild) {
+                        handleForceRefresh();
+                    } else {
+                        setShowPerfDiagnostics(false);
+                        setShowPairing(false);
+                        setShowSettings(true);
+                    }
+                }}
+            />
+        ),
+        [viewport.isExpanded, hasNewBuild, handleForceRefresh],
     );
 
     const snapshotCount = Object.keys(snapshots).length;
@@ -923,39 +1024,41 @@ const App: React.FC = () => {
 
     const hasFullOverlay = showPairing || showSettings || showPerfDiagnostics;
 
-    const quickSearchOverlay = (
-        <GlobalQuickSearch
-            open={quickSearchOpen}
-            resolvedAssets={resolvedAssets}
-            announcements={announcementsState.items}
-            regulations={regulationsState.items}
-            starred={starredSet}
-            compareList={compareList}
-            recentAssets={recentAssets}
-            knowledgeLoading={announcementsState.loading || regulationsState.loading}
-            onEnsureKnowledgeLoaded={ensureKnowledgeLoaded}
-            onClose={() => setQuickSearchOpen(false)}
-            onToggleCompare={toggleCompare}
-            onSelectAsset={(fileName) => {
-                closeAllOverlays();
-                handleSelectAssetFile(fileName);
-                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'assets' }));
-            }}
-            onSelectAnnouncement={(item) => {
-                closeAllOverlays();
-                setKnowledgeMounted(true);
-                setFocusAnnouncementKey(item.jsonFile || item.announceNo);
-                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'announcements' }));
-            }}
-            onSelectRegulation={(reg) => {
-                closeAllOverlays();
-                setKnowledgeMounted(true);
-                setFocusRegulationKey(`${reg.standardNo}::${reg.year ?? ''}`);
-                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'regulations' }));
-            }}
-            onSelectLab={selectLab}
-        />
-    );
+    const quickSearchOverlay = quickSearchOpen ? (
+        <React.Suspense fallback={null}>
+            <GlobalQuickSearch
+                open={quickSearchOpen}
+                resolvedAssets={resolvedAssets}
+                announcements={announcementsState.items}
+                regulations={regulationsState.items}
+                starred={starredSet}
+                compareList={compareList}
+                recentAssets={recentAssets}
+                knowledgeLoading={announcementsState.loading || regulationsState.loading}
+                onEnsureKnowledgeLoaded={ensureKnowledgeLoaded}
+                onClose={() => setQuickSearchOpen(false)}
+                onToggleCompare={toggleCompare}
+                onSelectAsset={(fileName) => {
+                    closeAllOverlays();
+                    handleSelectAssetFile(fileName);
+                    setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'assets' }));
+                }}
+                onSelectAnnouncement={(item) => {
+                    closeAllOverlays();
+                    setKnowledgeMounted(true);
+                    setFocusAnnouncementKey(item.jsonFile || item.announceNo);
+                    setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'announcements' }));
+                }}
+                onSelectRegulation={(reg) => {
+                    closeAllOverlays();
+                    setKnowledgeMounted(true);
+                    setFocusRegulationKey(`${reg.standardNo}::${reg.year ?? ''}`);
+                    setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'regulations' }));
+                }}
+                onSelectLab={selectLab}
+            />
+        </React.Suspense>
+    ) : null;
 
     if (isDesktopShell) {
         return (
@@ -1073,7 +1176,7 @@ const App: React.FC = () => {
                     />
                 </React.Suspense>
                 {quickSearchOverlay}
-                {toast && <div className="m-toast">{toast}</div>}
+                <MobileToastHost ref={toastRef} />
             </>
         );
     }
@@ -1081,10 +1184,27 @@ const App: React.FC = () => {
     return (
         <>
         {!hasFullOverlay && (
-            <SpaceRail active={route.space} onSelect={space => {
-                if (space === route.space) setSwitcherOpen(true);
-                else selectSpace(space);
-            }} onSettings={() => setShowSettings(true)} />
+            <SpaceRail
+                active={route.space}
+                onSelect={space => {
+                    if (space === route.space) setSwitcherOpen(true);
+                    else selectSpace(space);
+                }}
+                onSettings={() => setShowSettings(true)}
+                labContext={
+                    route.space === 'labs'
+                        ? {
+                              activeLabLabel: getLabMeta(route.activeLab).shortName,
+                              showImport: LAB_IMPORT_ENABLED.has(route.activeLab),
+                              showFullscreen: route.activeLab === 'dock-fit',
+                              isFullscreen: route.activeLab === 'dock-fit' && labDockFullscreen,
+                              onOpenSwitcher: () => setSwitcherOpen(true),
+                              onOpenImport: () => setLabImportOpen(true),
+                              onToggleFullscreen: () => setLabDockFullscreen((v) => !v),
+                          }
+                        : null
+                }
+            />
         )}
         <div className="m-app m-app-no-tab" data-space={hasFullOverlay ? undefined : route.space}>
             {route.space !== 'survey' && !hasFullOverlay && (
@@ -1139,11 +1259,11 @@ const App: React.FC = () => {
                     focusAnnouncementKey={focusAnnouncementKey}
                     focusRegulationKey={focusRegulationKey}
                     onChangeLookupView={selectLookupView}
-                    onOpenQuickSearch={() => setQuickSearchOpen(true)}
-                    onRefreshAssets={() => void loadAllData()}
-                    onRefreshAnnouncements={() => void loadAnnouncements()}
-                    onRefreshRegulations={() => void loadRegulations()}
-                    onOpenPairing={() => setShowPairing(true)}
+                    onOpenQuickSearch={handleOpenQuickSearch}
+                    onRefreshAssets={handleRefreshAll}
+                    onRefreshAnnouncements={handleRefreshAnnouncements}
+                    onRefreshRegulations={handleRefreshRegulations}
+                    onOpenPairing={handleOpenPairingOverlay}
                     onSelectAssetFile={handleSelectAssetFile}
                     onToggleStar={toggleStar}
                     onToggleCompare={toggleCompare}
@@ -1206,6 +1326,11 @@ const App: React.FC = () => {
                             themePref={themePref}
                             switcherTrigger={switcherTrigger}
                             versionBadge={versionBadge}
+                            hasRightRail={viewport.hasRail}
+                            dockFullscreen={labDockFullscreen}
+                            onDockFullscreenChange={setLabDockFullscreen}
+                            importOpen={labImportOpen}
+                            onImportOpenChange={setLabImportOpen}
                             resolvedAssets={resolvedAssets}
                             offlineSnapshots={snapshots}
                             onSelectLab={selectLab}
@@ -1236,59 +1361,78 @@ const App: React.FC = () => {
 
             {!showPairing && showPerfDiagnostics && (
                 <div className="m-space-pane" style={{ display: 'flex' }}>
-                    <PerfDiagnosticsView
-                        assets={assets}
-                        onBack={() => setShowPerfDiagnostics(false)}
-                        onAuthRevoked={handleAuthRevoked}
-                        onNotify={notify}
-                    />
+                    <React.Suspense
+                        fallback={
+                            <div className="m-center-screen">
+                                <div className="m-empty">正在加载性能诊断…</div>
+                            </div>
+                        }
+                    >
+                        <PerfDiagnosticsView
+                            assets={assets}
+                            onBack={() => setShowPerfDiagnostics(false)}
+                            onAuthRevoked={handleAuthRevoked}
+                            onNotify={notify}
+                        />
+                    </React.Suspense>
                 </div>
             )}
 
             {!showPairing && !showPerfDiagnostics && showSettings && (
                 <div className="m-space-pane" style={{ display: 'flex' }}>
-                    <SettingsView
-                        device={device}
-                        connectionState={settingsConnectionState}
-                        themePref={themePref}
-                        layoutOverride={layoutOverride}
-                        shellModePref={shellModePref}
-                        offlineEnabled={offlineEnabled}
-                        snapshots={snapshots}
-                        labsCacheStatus={labsCacheStatus}
-                        labsPreloading={labsPreloading}
-                        labsPreloadProgress={labsPreloadProgress}
-                        remoteVersion={remoteVersion}
-                        hasNewBuild={hasNewBuild}
-                        checkingUpdate={checkingUpdate}
-                        storageHealth={storageHealth}
-                        onBack={() => setShowSettings(false)}
-                        onChangeTheme={setThemePref}
-                        onChangeLayoutOverride={setLayoutOverride}
-                        onChangeShellModePref={setShellModePref}
-                        onToggleOfflineEnabled={handleToggleOfflineEnabled}
-                        onOpenSnapshot={(snap) => {
-                            setShowSettings(false);
-                            handleSelectAssetFile(snap.fileName);
-                            setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'assets' }));
-                        }}
-                        onRemoveSnapshot={handleRemoveSnapshot}
-                        onPurgeAllSnapshots={handlePurgeAllSnapshots}
-                        onPreloadAllLabs={handlePreloadAllLabs}
-                        onClearLabsCache={handleClearLabsCache}
-                        onCheckUpdate={handleCheckUpdate}
-                        onRequestPersistStorage={handleRequestPersistStorage}
-                        onForceRefresh={handleForceRefresh}
-                        onReconnect={() => void loadAllData()}
-                        onOpenPairing={() => {
-                            setShowSettings(false);
-                            setShowPairing(true);
-                        }}
-                        onOpenPerfDiagnostics={() => {
-                            setShowSettings(false);
-                            setShowPerfDiagnostics(true);
-                        }}
-                    />
+                    <React.Suspense
+                        fallback={
+                            <div className="m-center-screen">
+                                <div className="m-empty">正在加载设置…</div>
+                            </div>
+                        }
+                    >
+                        <SettingsView
+                            device={device}
+                            connectionState={settingsConnectionState}
+                            themePref={themePref}
+                            layoutOverride={layoutOverride}
+                            railOverride={railOverride}
+                            shellModePref={shellModePref}
+                            offlineEnabled={offlineEnabled}
+                            snapshots={snapshots}
+                            labsCacheStatus={labsCacheStatus}
+                            labsPreloading={labsPreloading}
+                            labsPreloadProgress={labsPreloadProgress}
+                            remoteVersion={remoteVersion}
+                            hasNewBuild={hasNewBuild}
+                            checkingUpdate={checkingUpdate}
+                            storageHealth={storageHealth}
+                            onBack={() => setShowSettings(false)}
+                            onChangeTheme={setThemePref}
+                            onChangeLayoutOverride={setLayoutOverride}
+                            onChangeRailOverride={setRailOverride}
+                            onChangeShellModePref={setShellModePref}
+                            onToggleOfflineEnabled={handleToggleOfflineEnabled}
+                            onOpenSnapshot={(snap) => {
+                                setShowSettings(false);
+                                handleSelectAssetFile(snap.fileName);
+                                setRoute((prev) => ({ ...prev, space: 'lookup', lookupView: 'assets' }));
+                            }}
+                            onRemoveSnapshot={handleRemoveSnapshot}
+                            onPurgeAllSnapshots={handlePurgeAllSnapshots}
+                            onPreloadAllLabs={handlePreloadAllLabs}
+                            onClearLabsCache={handleClearLabsCache}
+                            onCheckUpdate={handleCheckUpdate}
+                            onRequestPersistStorage={handleRequestPersistStorage}
+                            onForceRefresh={handleForceRefresh}
+                            onReconnect={() => void loadAllData()}
+                            onOpenPairing={() => {
+                                setShowSettings(false);
+                                setShowPairing(true);
+                            }}
+                            onOpenPerfDiagnostics={() => {
+                                setShowSettings(false);
+                                setShowPairing(false);
+                                setShowPerfDiagnostics(true);
+                            }}
+                        />
+                    </React.Suspense>
                 </div>
             )}
 
@@ -1333,7 +1477,7 @@ const App: React.FC = () => {
             {/* 跨三域全局快搜 */}
             {quickSearchOverlay}
 
-            {toast && <div className="m-toast">{toast}</div>}
+            <MobileToastHost ref={toastRef} />
         </div>
         </>
     );

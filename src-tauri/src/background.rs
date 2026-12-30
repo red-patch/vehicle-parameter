@@ -207,10 +207,10 @@ pub fn format_tray_status_line(snap: &MobileTraySnapshot) -> String {
 
 pub fn format_tray_tooltip(snap: &MobileTraySnapshot) -> String {
     if !snap.running {
-        return "整车产品工作台 VPW · 手机查看未启动".to_string();
+        return "VPW · 手机查看未启动".to_string();
     }
     if snap.paused {
-        return "整车产品工作台 VPW · 手机查看已暂停".to_string();
+        return "VPW · 手机查看已暂停".to_string();
     }
     if snap.relay_enabled {
         let relay_desc = match snap.relay_state.as_str() {
@@ -219,7 +219,7 @@ pub fn format_tray_tooltip(snap: &MobileTraySnapshot) -> String {
             "error" => "中继异常",
             _ => "中继待连接",
         };
-        return format!("整车产品工作台 VPW · 手机已开放（{relay_desc}）");
+        return format!("VPW · 手机已开放（{relay_desc}）");
     }
     if snap
         .public_url
@@ -227,9 +227,9 @@ pub fn format_tray_tooltip(snap: &MobileTraySnapshot) -> String {
         .map(str::trim)
         .is_some_and(|u| !u.is_empty())
     {
-        return "整车产品工作台 VPW · 手机已开放（外部隧道）".to_string();
+        return "VPW · 手机已开放（外部隧道）".to_string();
     }
-    "整车产品工作台 VPW · 仅本机运行（未配公网通道）".to_string()
+    "VPW · 仅本机运行（未配公网通道）".to_string()
 }
 
 /// 托盘「一键复制地址」菜单项文案与目标地址（无可用地址时禁用菜单）

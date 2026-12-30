@@ -254,7 +254,7 @@ export async function preloadAllLabs(
         }
     };
 
-    const concurrency = Math.min(3, Math.max(1, pending.length));
+    const concurrency = Math.min(6, Math.max(1, pending.length));
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
     const status = await inspectLabsCacheStatus();

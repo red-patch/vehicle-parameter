@@ -34,31 +34,31 @@ describe('mobileAssetBridge — 移动端资产到第一批 5 实验室只读桥
         expect(sheet.data[0].productName).toBe('远程星享 V6E');
     });
 
-    it('为第一批全部 5 个实验室生成准确的单向只读载荷', () => {
-        const dock = buildLabTransferFromMobileAsset('dock-fit', 'v6e.json', 'V6E', SAMPLE_DETAIL);
+    it('为第一批全部 5 个实验室生成准确的单向只读载荷', async () => {
+        const dock = await buildLabTransferFromMobileAsset('dock-fit', 'v6e.json', 'V6E', SAMPLE_DETAIL);
         expect(dock?.dockFit?.platformHeightMm).toBe(620);
         expect(dock?.dockFit?.tailgateWidthMm).toBe(1700);
         expect(dock?.dockFit?.tailgateLengthMm).toBe(1200);
         expect(dock?.dockFit?.overallWidthMm).toBe(1730);
 
-        const dyn = buildLabTransferFromMobileAsset('dynamics', 'v6e.json', 'V6E', SAMPLE_DETAIL);
+        const dyn = await buildLabTransferFromMobileAsset('dynamics', 'v6e.json', 'V6E', SAMPLE_DETAIL);
         expect(dyn?.dynamics?.physics.curbWeightKg).toBe(1620);
         expect(dyn?.dynamics?.physics.wheelbaseMm).toBe(3100);
         expect(dyn?.dynamics?.physics.motorPeakPowerKw).toBe(70);
 
-        const bat = buildLabTransferFromMobileAsset('battery', 'v6e.json', 'V6E', SAMPLE_DETAIL);
+        const bat = await buildLabTransferFromMobileAsset('battery', 'v6e.json', 'V6E', SAMPLE_DETAIL);
         expect(bat?.battery?.batteryKwh).toBe(41.86);
         expect(bat?.battery?.curbWeightKg).toBe(1620);
 
-        const turn = buildLabTransferFromMobileAsset('turning', 'v6e.json', 'V6E', SAMPLE_DETAIL);
+        const turn = await buildLabTransferFromMobileAsset('turning', 'v6e.json', 'V6E', SAMPLE_DETAIL);
         expect(turn?.turning?.wheelbaseM).toBeCloseTo(3.1);
         expect(turn?.turning?.bodyWidthM).toBeCloseTo(1.73);
 
-        const des = buildLabTransferFromMobileAsset('designer', 'v6e.json', 'V6E', SAMPLE_DETAIL);
+        const des = await buildLabTransferFromMobileAsset('designer', 'v6e.json', 'V6E', SAMPLE_DETAIL);
         expect(des?.designer?.mode).toBe('patch');
         expect(des?.designer?.patch.wheelbase).toBe(3100);
 
-        expect(buildLabTransferFromMobileAsset('bom', 'v6e.json', 'V6E', SAMPLE_DETAIL)).toBeNull();
+        expect(await buildLabTransferFromMobileAsset('bom', 'v6e.json', 'V6E', SAMPLE_DETAIL)).toBeNull();
     });
 });
 

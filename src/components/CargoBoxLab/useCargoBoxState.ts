@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import { useVehicleStore } from '../../store/vehicleStore';
+import { loadCargoBoxResume, saveCargoBoxResume } from '../../utils/workspaceResume';
 import {
   BUILTIN_CARGO_TEMPLATES,
   CARGO_BOX_SCHEMA_VERSION,
@@ -31,7 +32,8 @@ import {
 } from '../../utils/cargoBox';
 import type { CargoWorkerResponse } from '../../workers/cargoBoxCuboid.worker';
 
-export type CargoWorkspaceMode = 'design' | 'demo' | 'compare';
+export type CargoWorkspaceMode = 'design' | 'estimate' | 'demo' | 'compare';
+export type CargoSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type SelectedEntity =
   | { kind: 'box' }
   | { kind: 'door'; id: string }
@@ -72,9 +74,16 @@ export function useCargoBoxState() {
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeSchemeId, setActiveSchemeId] = useState<string>('');
 
-  const [workspaceMode, setWorkspaceMode] = useState<CargoWorkspaceMode>('design');
-  const [previewMode, setPreviewMode] = useState<'box' | 'vehicle'>('box');
-  const [viewMode, setViewMode] = useState<CargoViewMode>('3d');
+  const initialResumeRef = useRef(loadCargoBoxResume());
+  const [workspaceMode, setWorkspaceMode] = useState<CargoWorkspaceMode>(
+    () => initialResumeRef.current.workspaceMode ?? 'design',
+  );
+  const [previewMode, setPreviewMode] = useState<'box' | 'vehicle'>(
+    () => initialResumeRef.current.previewMode ?? 'box',
+  );
+  const [viewMode, setViewMode] = useState<CargoViewMode>(
+    () => initialResumeRef.current.viewMode ?? '3d',
+  );
   const [projection, setProjection] = useState<'perspective' | 'ortho'>('perspective');
   const [selected, setSelected] = useState<SelectedEntity>({ kind: 'box' });
   const [highlightedMeasureKey, setHighlightedMeasureKey] = useState<string | null>(null);
@@ -103,6 +112,19 @@ export function useCargoBoxState() {
   const [collisionResult, setCollisionResult] = useState<DoorCollisionScanResult | null>(null);
   const [workerBusy, setWorkerBusy] = useState(false);
 
+  // 保存状态与统一错误提示（避免磁盘权限或 IO 错误被静默吞掉）
+  const [saveStatus, setSaveStatus] = useState<CargoSaveStatus>('saved');
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingSchemeRef = useRef<CargoScheme | null>(null);
+  const mountedRef = useRef(true);
+
+  const reportSaveError = useCallback((action: string, err: unknown) => {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error(`[CargoBoxLab] ${action}失败:`, err);
+    if (mountedRef.current) setSaveStatus('error');
+    message.error(`${action}失败：${detail}`);
+  }, []);
+
   // 加载工作区
   useEffect(() => {
     let alive = true;
@@ -117,14 +139,32 @@ export function useCargoBoxState() {
           setActiveProjectId(init.project.id);
           setActiveSchemeId(init.scheme.id);
           setCompareSchemeIds([init.scheme.id]);
-          void saveCargoProject(init.project, { libraryPath: assetLibraryPath });
-          void saveCargoScheme(init.scheme, { libraryPath: assetLibraryPath });
+          void saveCargoProject(init.project, { libraryPath: assetLibraryPath }).catch((err) =>
+            reportSaveError('初始化默认项目', err),
+          );
+          void saveCargoScheme(init.scheme, { libraryPath: assetLibraryPath }).catch((err) =>
+            reportSaveError('初始化默认方案', err),
+          );
         } else {
           setProjects(bundle.projects);
           setSchemes(bundle.schemes);
           setTemplates(bundle.templates);
-          const pId = bundle.projects[0].id;
-          const sHit = bundle.schemes.find((s) => s.projectId === pId) ?? bundle.schemes[0];
+          const resume = initialResumeRef.current;
+          const schemeHit = resume.schemeId
+            ? bundle.schemes.find((s) => s.id === resume.schemeId)
+            : undefined;
+          const projectHit = resume.projectId
+            ? bundle.projects.find((p) => p.id === resume.projectId)
+            : undefined;
+          const resolvedProject =
+            (schemeHit ? bundle.projects.find((p) => p.id === schemeHit.projectId) : undefined) ??
+            projectHit ??
+            bundle.projects[0];
+          const pId = resolvedProject.id;
+          const sHit =
+            schemeHit ??
+            bundle.schemes.find((s) => s.projectId === pId) ??
+            bundle.schemes[0];
           setActiveProjectId(pId);
           setActiveSchemeId(sHit.id);
           setCompareSchemeIds(bundle.schemes.slice(0, 3).map((s) => s.id));
@@ -136,7 +176,19 @@ export function useCargoBoxState() {
     return () => {
       alive = false;
     };
-  }, [assetLibraryPath]);
+  }, [assetLibraryPath, reportSaveError]);
+
+  // 记住上次打开的项目、方案、视图与工作模式，重启后接回现场
+  useEffect(() => {
+    if (loading || !activeProjectId || !activeSchemeId) return;
+    saveCargoBoxResume({
+      projectId: activeProjectId,
+      schemeId: activeSchemeId,
+      viewMode,
+      workspaceMode,
+      previewMode,
+    });
+  }, [loading, activeProjectId, activeSchemeId, viewMode, workspaceMode, previewMode]);
 
   const activeScheme = useMemo(
     () => schemes.find((s) => s.id === activeSchemeId) ?? schemes[0] ?? null,
@@ -180,17 +232,49 @@ export function useCargoBoxState() {
     [activeScheme, boxGeo],
   );
 
-  // 防抖自动保存当前方案草稿
-  const saveTimerRef = useRef<number | null>(null);
+  // 防抖自动保存当前方案草稿 + 页面关闭/卸载前冲刷
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSchemeRef.current;
+    if (!pending) return;
+    pendingSchemeRef.current = null;
+    void saveCargoScheme(pending, { libraryPath: assetLibraryPath })
+      .then(() => {
+        if (mountedRef.current) setSaveStatus('saved');
+      })
+      .catch((err) => {
+        reportSaveError('保存货箱方案', err);
+      });
+  }, [assetLibraryPath, reportSaveError]);
+
   const persistScheme = useCallback(
     (scheme: CargoScheme) => {
+      pendingSchemeRef.current = scheme;
+      setSaveStatus('saving');
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void saveCargoScheme(scheme, { libraryPath: assetLibraryPath });
+        saveTimerRef.current = null;
+        flushPendingSave();
       }, 300);
     },
-    [assetLibraryPath],
+    [flushPendingSave],
   );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const onUnload = () => flushPendingSave();
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pagehide', onUnload);
+      flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   // 初始化 Worker 并在方案几何变化时触发异步重算（jsdom/不支持 Worker 环境自动降级同步）
   useEffect(() => {
@@ -404,22 +488,122 @@ export function useCargoBoxState() {
   }, [activeScheme, applySavedView, playingViews]);
 
   // 项目 / 方案 / 版本 CRUD
+  const createProject = useCallback(
+    (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const now = new Date().toISOString();
+      const projectId = `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const schemeId = `scheme-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const initScheme = instantiateSchemeFromTemplate(
+        BUILTIN_CARGO_TEMPLATES[0],
+        projectId,
+        '方案 V1',
+        schemeId,
+      );
+      const newProject: CargoProject = {
+        schemaVersion: CARGO_BOX_SCHEMA_VERSION,
+        id: projectId,
+        name: trimmed,
+        description: '',
+        createdAt: now,
+        updatedAt: now,
+        schemeIds: [initScheme.id],
+      };
+      setProjects((prev) => [newProject, ...prev]);
+      setSchemes((prev) => [initScheme, ...prev]);
+      setActiveProjectId(newProject.id);
+      setActiveSchemeId(initScheme.id);
+      setCompareSchemeIds((prev) => (prev.length < 3 ? [...prev, initScheme.id] : prev));
+      setSaveStatus('saving');
+      void Promise.all([
+        saveCargoProject(newProject, { libraryPath: assetLibraryPath }),
+        saveCargoScheme(initScheme, { libraryPath: assetLibraryPath }),
+      ])
+        .then(() => {
+          if (mountedRef.current) setSaveStatus('saved');
+        })
+        .catch((err) => {
+          reportSaveError('新建货箱项目', err);
+        });
+      message.success(`已新建项目「${trimmed}」`);
+    },
+    [assetLibraryPath, reportSaveError],
+  );
+
+  const renameProject = useCallback(
+    (projectId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const target = projects.find((p) => p.id === projectId);
+      if (!target) return;
+      const nextProject: CargoProject = {
+        ...target,
+        name: trimmed,
+        updatedAt: new Date().toISOString(),
+      };
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? nextProject : p)));
+      setSaveStatus('saving');
+      void saveCargoProject(nextProject, { libraryPath: assetLibraryPath })
+        .then(() => {
+          if (mountedRef.current) setSaveStatus('saved');
+        })
+        .catch((err) => {
+          reportSaveError('重命名项目', err);
+        });
+      message.success(`项目已重命名为「${trimmed}」`);
+    },
+    [assetLibraryPath, projects, reportSaveError],
+  );
+
+  const renameScheme = useCallback(
+    (schemeId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      if (schemeId === activeSchemeId) {
+        updateActiveScheme((prev) => ({ ...prev, name: trimmed }));
+      } else {
+        const target = schemes.find((s) => s.id === schemeId);
+        if (!target) return;
+        const nextScheme: CargoScheme = {
+          ...target,
+          name: trimmed,
+          updatedAt: new Date().toISOString(),
+        };
+        setSchemes((prev) => prev.map((s) => (s.id === schemeId ? nextScheme : s)));
+        persistScheme(nextScheme);
+      }
+      message.success(`方案已重命名为「${trimmed}」`);
+    },
+    [activeSchemeId, persistScheme, schemes, updateActiveScheme],
+  );
+
   const addScheme = useCallback(
     (scheme: CargoScheme) => {
       setSchemes((prev) => [scheme, ...prev]);
       setActiveSchemeId(scheme.id);
       setCompareSchemeIds((prev) => (prev.includes(scheme.id) ? prev : [...prev.slice(0, 2), scheme.id]));
-      void saveCargoScheme(scheme, { libraryPath: assetLibraryPath });
+      setSaveStatus('saving');
+      const projectSaves: Array<Promise<unknown>> = [
+        saveCargoScheme(scheme, { libraryPath: assetLibraryPath }),
+      ];
       setProjects((prev) =>
         prev.map((p) => {
           if (p.id !== scheme.projectId) return p;
           const nextP = { ...p, schemeIds: [scheme.id, ...p.schemeIds], updatedAt: new Date().toISOString() };
-          void saveCargoProject(nextP, { libraryPath: assetLibraryPath });
+          projectSaves.push(saveCargoProject(nextP, { libraryPath: assetLibraryPath }));
           return nextP;
         }),
       );
+      void Promise.all(projectSaves)
+        .then(() => {
+          if (mountedRef.current) setSaveStatus('saved');
+        })
+        .catch((err) => {
+          reportSaveError('保存新方案', err);
+        });
     },
-    [assetLibraryPath],
+    [assetLibraryPath, reportSaveError],
   );
 
   const duplicateActiveScheme = useCallback(() => {
@@ -440,19 +624,40 @@ export function useCargoBoxState() {
 
   const removeScheme = useCallback(
     (schemeId: string) => {
-      if (schemes.length <= 1) {
-        message.warning('至少保留一个方案');
-        return;
-      }
       const target = schemes.find((s) => s.id === schemeId);
       if (!target) return;
+      const sameProject = schemes.filter((s) => s.projectId === target.projectId);
+      if (sameProject.length <= 1) {
+        message.warning('当前项目至少保留一个方案');
+        return;
+      }
       const nextList = schemes.filter((s) => s.id !== schemeId);
       setSchemes(nextList);
-      if (activeSchemeId === schemeId) setActiveSchemeId(nextList[0].id);
+      if (activeSchemeId === schemeId) {
+        const fallback = sameProject.find((s) => s.id !== schemeId) ?? nextList[0];
+        setActiveSchemeId(fallback.id);
+      }
       setCompareSchemeIds((prev) => prev.filter((id) => id !== schemeId));
-      void deleteCargoScheme(target.projectId, schemeId, { libraryPath: assetLibraryPath });
+      setProjects((prev) =>
+        prev.map((p) => {
+          if (p.id !== target.projectId) return p;
+          const nextP = {
+            ...p,
+            schemeIds: p.schemeIds.filter((id) => id !== schemeId),
+            updatedAt: new Date().toISOString(),
+          };
+          void saveCargoProject(nextP, { libraryPath: assetLibraryPath }).catch((err) =>
+            reportSaveError('更新项目方案索引', err),
+          );
+          return nextP;
+        }),
+      );
+      void deleteCargoScheme(target.projectId, schemeId, { libraryPath: assetLibraryPath }).catch((err) =>
+        reportSaveError('删除货箱方案', err),
+      );
+      message.success(`已删除方案「${target.name}」`);
     },
-    [activeSchemeId, assetLibraryPath, schemes],
+    [activeSchemeId, assetLibraryPath, reportSaveError, schemes],
   );
 
   const createVersionSnapshot = useCallback(
@@ -558,6 +763,7 @@ export function useCargoBoxState() {
     cuboidResult,
     collisionResult,
     chassisPreviewResult,
+    saveStatus,
     workerBusy,
     updateActiveScheme,
     beginDrag,
@@ -569,6 +775,9 @@ export function useCargoBoxState() {
     redo,
     saveCurrentView,
     applySavedView,
+    createProject,
+    renameProject,
+    renameScheme,
     addScheme,
     duplicateActiveScheme,
     removeScheme,

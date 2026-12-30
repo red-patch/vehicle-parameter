@@ -148,6 +148,17 @@ const MobileSection: React.FC = () => {
         }
     };
 
+    const setAllowLabWrites = async (enabled: boolean) => {
+        try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            await invoke('set_mobile_allow_lab_writes', { enabled });
+            message.success(enabled ? '已允许远程保存设计与仿真方案' : '已切换为全量只读模式');
+            await refresh();
+        } catch (e) {
+            message.error(formatErrorMessage('更新远程保存权限失败', e));
+        }
+    };
+
     const generateCode = async () => {
         setPairBusy(true);
         try {
@@ -381,11 +392,22 @@ const MobileSection: React.FC = () => {
                             onChange={(v) => void setAutoStart(v)}
                         />
                     </div>
+                    <div className="flex items-center justify-between gap-2 sm:col-span-2 pt-2 border-t border-default">
+                        <div>
+                            <div className="text-body text-1">允许远程保存设计与仿真</div>
+                            <div className="text-caption text-3">远程保存月台适配、货箱设计与智驾场景（车型主库始终只读）</div>
+                        </div>
+                        <Switch
+                            size="small"
+                            checked={status?.allowLabWrites ?? true}
+                            onChange={(v) => void setAllowLabWrites(v)}
+                        />
+                    </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 text-caption text-3 pt-1">
                     <SafetyCertificateOutlined />
-                    <span>仅监听本机回环 127.0.0.1 · 严格只读无写端点 · 每台设备独立令牌</span>
+                    <span>仅监听本机回环 127.0.0.1 · 车型主库严格只读 · 仿真方案受控写入 · 每台设备独立令牌</span>
                 </div>
             </section>
 

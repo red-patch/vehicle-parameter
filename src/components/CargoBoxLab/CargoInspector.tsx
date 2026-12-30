@@ -2,13 +2,21 @@ import { useState } from 'react';
 import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, Switch } from 'antd';
 import StatusDot from '../common/StatusDot';
 import {
+  adaptDoorForType,
+  adaptDoorsToBoxResize,
+  clampDoorToFace,
+  convertDoorAnchor,
+  getFaceDimensions,
   previewDriveModeSwitch,
+  resolveBoxGeometry,
+  resolveOpeningUvBounds,
   type AxisKey,
   type CargoScheme,
   type ChassisPreviewResult,
   type DoorOpening,
   type DoorType,
   type DriveMode,
+  type HorizontalAnchor,
   type InternalMember,
   type MemberEndBinding,
   type MemberKind,
@@ -17,6 +25,7 @@ import {
   type OpeningMetrics,
   type ResolvedBoxGeometry,
   type ValidationIssue,
+  type VerticalAnchor,
   type WallFace,
 } from '../../utils/cargoBox';
 import type { SelectedEntity } from './useCargoBoxState';
@@ -97,6 +106,94 @@ function NumRow({
   );
 }
 
+const EXTRA_H_ANCHOR_LABELS: Partial<Record<HorizontalAnchor, string>> = {
+  outer_front: '距外前壁',
+  outer_rear: '距外后壁',
+  outer_left: '距左外壁',
+  outer_right: '距右外壁',
+};
+
+const EXTRA_V_ANCHOR_LABELS: Partial<Record<VerticalAnchor, string>> = {
+  outer_bottom: '距外底面',
+  outer_top: '距外顶面',
+};
+
+function getFaceAxisMeta(face: WallFace, boxGeo: ResolvedBoxGeometry) {
+  const innerL = Math.round(boxGeo.inner.length);
+  const innerW = Math.round(boxGeo.inner.width);
+  const innerH = Math.round(boxGeo.inner.height);
+  if (face === 'left' || face === 'right') {
+    return {
+      hAxisLabel: 'X 向位置（前↔后）',
+      hStartName: '前余',
+      hEndName: '后余',
+      hWidthLabel: '结构开口宽 (X)',
+      hAnchorOptions: [
+        { label: '距内前壁', value: 'front' as HorizontalAnchor },
+        { label: '距内后壁', value: 'rear' as HorizontalAnchor },
+        { label: '居中', value: 'center' as HorizontalAnchor },
+      ],
+      vAxisLabel: 'Z 向位置（底↔顶）',
+      vStartName: '底余',
+      vEndName: '顶余',
+      vHeightLabel: '结构开口高 (Z)',
+      vAnchorOptions: [
+        { label: '距内地板', value: 'floor' as VerticalAnchor },
+        { label: '距内顶板', value: 'roof' as VerticalAnchor },
+        { label: '居中', value: 'center' as VerticalAnchor },
+      ],
+      normalText: face === 'left' ? 'Y 向：贴左侧壁 (0 mm)' : `Y 向：贴右侧壁 (${innerW} mm)`,
+      showFloorHeight: true,
+    };
+  }
+  if (face === 'rear' || face === 'front') {
+    return {
+      hAxisLabel: 'Y 向位置（左↔右）',
+      hStartName: '左余',
+      hEndName: '右余',
+      hWidthLabel: '结构开口宽 (Y)',
+      hAnchorOptions: [
+        { label: '距左内壁', value: 'left' as HorizontalAnchor },
+        { label: '距右内壁', value: 'right' as HorizontalAnchor },
+        { label: '居中', value: 'center' as HorizontalAnchor },
+      ],
+      vAxisLabel: 'Z 向位置（底↔顶）',
+      vStartName: '底余',
+      vEndName: '顶余',
+      vHeightLabel: '结构开口高 (Z)',
+      vAnchorOptions: [
+        { label: '距内地板', value: 'floor' as VerticalAnchor },
+        { label: '距内顶板', value: 'roof' as VerticalAnchor },
+        { label: '居中', value: 'center' as VerticalAnchor },
+      ],
+      normalText: face === 'front' ? 'X 向：贴前壁 (0 mm)' : `X 向：贴尾壁 (${innerL} mm)`,
+      showFloorHeight: true,
+    };
+  }
+  return {
+    hAxisLabel: 'X 向位置（前↔后）',
+    hStartName: '前余',
+    hEndName: '后余',
+    hWidthLabel: '结构开口长 (X)',
+    hAnchorOptions: [
+      { label: '距内前壁', value: 'front' as HorizontalAnchor },
+      { label: '距内后壁', value: 'rear' as HorizontalAnchor },
+      { label: '居中', value: 'center' as HorizontalAnchor },
+    ],
+    vAxisLabel: 'Y 向位置（左↔右）',
+    vStartName: '左余',
+    vEndName: '右余',
+    vHeightLabel: '结构开口宽 (Y)',
+    vAnchorOptions: [
+      { label: '距左内壁', value: 'floor' as VerticalAnchor },
+      { label: '距右内壁', value: 'roof' as VerticalAnchor },
+      { label: '居中', value: 'center' as VerticalAnchor },
+    ],
+    normalText: `Z 向：贴顶壁 (${innerH} mm)`,
+    showFloorHeight: false,
+  };
+}
+
 export function CargoInspector({
   scheme,
   boxGeo,
@@ -110,6 +207,7 @@ export function CargoInspector({
   onDistributeFace,
 }: CargoInspectorProps) {
   const [detailMode, setDetailMode] = useState<'basic' | 'detail'>('basic');
+  const [linkDoorsOnBoxResize, setLinkDoorsOnBoxResize] = useState(true);
   const [pendingMode, setPendingMode] = useState<DriveMode | null>(null);
 
   const selDoor =
@@ -119,6 +217,21 @@ export function CargoInspector({
     selected?.kind === 'member' ? scheme.members.find((m) => m.id === selected.id) : undefined;
   const selEnv =
     selected?.kind === 'env' ? scheme.envObjects.find((e) => e.id === selected.id) : undefined;
+
+  const updateBox = (fn: (box: CargoScheme['box']) => CargoScheme['box']) => {
+    onUpdate((prev) => {
+      const nextBox = fn(prev.box);
+      if (!linkDoorsOnBoxResize) return { ...prev, box: nextBox };
+      const oldGeo = resolveBoxGeometry(prev.box);
+      const newGeo = resolveBoxGeometry(nextBox);
+      if (newGeo.physicalErrors.length > 0) return { ...prev, box: nextBox };
+      return {
+        ...prev,
+        box: nextBox,
+        doors: adaptDoorsToBoxResize(prev.doors, oldGeo, newGeo),
+      };
+    });
+  };
 
   const updateDoor = (id: string, fn: (d: DoorOpening) => DoorOpening) => {
     onUpdate((prev) => ({ ...prev, doors: prev.doors.map((d) => (d.id === id ? fn(d) : d)) }));
@@ -204,14 +317,11 @@ export function CargoInspector({
                     size="small"
                     type="primary"
                     onClick={() => {
-                      onUpdate((prev) => ({
-                        ...prev,
-                        box: {
-                          ...prev.box,
-                          driveMode: pendingMode,
-                          innerInput: pendingMode === 'inner' ? { ...boxGeo.inner } : prev.box.innerInput,
-                          outerInput: pendingMode === 'outer' ? { ...boxGeo.outer } : prev.box.outerInput,
-                        },
+                      updateBox((b) => ({
+                        ...b,
+                        driveMode: pendingMode,
+                        innerInput: pendingMode === 'inner' ? { ...boxGeo.inner } : b.innerInput,
+                        outerInput: pendingMode === 'outer' ? { ...boxGeo.outer } : b.outerInput,
                       }));
                       setPendingMode(null);
                     }}
@@ -225,35 +335,35 @@ export function CargoInspector({
 
             {scheme.box.driveMode === 'inner' && (
               <>
-                <NumRow label="主体内长 (X)" value={scheme.box.innerInput.length} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, innerInput: { ...p.box.innerInput, length: v } } }))} />
-                <NumRow label="主体内宽 (Y)" value={scheme.box.innerInput.width} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, innerInput: { ...p.box.innerInput, width: v } } }))} />
-                <NumRow label="主体内高 (Z)" value={scheme.box.innerInput.height} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, innerInput: { ...p.box.innerInput, height: v } } }))} />
+                <NumRow label="主体内长 (X)" value={scheme.box.innerInput.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, length: v } }))} />
+                <NumRow label="主体内宽 (Y)" value={scheme.box.innerInput.width} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, width: v } }))} />
+                <NumRow label="主体内高 (Z)" value={scheme.box.innerInput.height} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, height: v } }))} />
               </>
             )}
 
             {scheme.box.driveMode === 'outer' && (
               <>
-                <NumRow label="外长 (X)" value={scheme.box.outerInput.length} min={300} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, outerInput: { ...p.box.outerInput, length: v } } }))} />
-                <NumRow label="外宽 (Y)" value={scheme.box.outerInput.width} min={300} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, outerInput: { ...p.box.outerInput, width: v } } }))} />
-                <NumRow label="外高 (Z)" value={scheme.box.outerInput.height} min={300} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, outerInput: { ...p.box.outerInput, height: v } } }))} />
+                <NumRow label="外长 (X)" value={scheme.box.outerInput.length} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, length: v } }))} />
+                <NumRow label="外宽 (Y)" value={scheme.box.outerInput.width} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, width: v } }))} />
+                <NumRow label="外高 (Z)" value={scheme.box.outerInput.height} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, height: v } }))} />
               </>
             )}
 
             {scheme.box.driveMode === 'measured' && (
               <div className="space-y-2">
                 <div className="text-caption text-3">实测内尺寸（mm）</div>
-                <NumRow label="实测内长" value={scheme.box.measuredInner.length} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredInner: { ...p.box.measuredInner, length: v } } }))} />
-                <NumRow label="实测内宽" value={scheme.box.measuredInner.width} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredInner: { ...p.box.measuredInner, width: v } } }))} />
-                <NumRow label="实测内高" value={scheme.box.measuredInner.height} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredInner: { ...p.box.measuredInner, height: v } } }))} />
+                <NumRow label="实测内长" value={scheme.box.measuredInner.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredInner: { ...b.measuredInner, length: v } }))} />
+                <NumRow label="实测内宽" value={scheme.box.measuredInner.width} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredInner: { ...b.measuredInner, width: v } }))} />
+                <NumRow label="实测内高" value={scheme.box.measuredInner.height} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredInner: { ...b.measuredInner, height: v } }))} />
                 <div className="text-caption text-3">实测外尺寸（mm）</div>
-                <NumRow label="实测外长" value={scheme.box.measuredOuter.length} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredOuter: { ...p.box.measuredOuter, length: v } } }))} />
-                <NumRow label="实测外宽" value={scheme.box.measuredOuter.width} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredOuter: { ...p.box.measuredOuter, width: v } } }))} />
-                <NumRow label="实测外高" value={scheme.box.measuredOuter.height} min={200} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, measuredOuter: { ...p.box.measuredOuter, height: v } } }))} />
+                <NumRow label="实测外长" value={scheme.box.measuredOuter.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredOuter: { ...b.measuredOuter, length: v } }))} />
+                <NumRow label="实测外宽" value={scheme.box.measuredOuter.width} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredOuter: { ...b.measuredOuter, width: v } }))} />
+                <NumRow label="实测外高" value={scheme.box.measuredOuter.height} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredOuter: { ...b.measuredOuter, height: v } }))} />
                 <div className="flex items-center justify-between text-caption">
                   <span className="text-3">整箱建模基准</span>
                   <Space size={4}>
-                    <Button size="small" onClick={() => onUpdate((p) => ({ ...p, box: { ...p.box, modelingBasis: { x: 'inner', y: 'inner', z: 'inner' } } }))}>全以内</Button>
-                    <Button size="small" onClick={() => onUpdate((p) => ({ ...p, box: { ...p.box, modelingBasis: { x: 'outer', y: 'outer', z: 'outer' } } }))}>全以外</Button>
+                    <Button size="small" onClick={() => updateBox((b) => ({ ...b, modelingBasis: { x: 'inner', y: 'inner', z: 'inner' } }))}>全以内</Button>
+                    <Button size="small" onClick={() => updateBox((b) => ({ ...b, modelingBasis: { x: 'outer', y: 'outer', z: 'outer' } }))}>全以外</Button>
                   </Space>
                 </div>
                 {(['x', 'y', 'z'] as AxisKey[]).map((ax) => (
@@ -263,9 +373,9 @@ export function CargoInspector({
                       size="small"
                       value={scheme.box.modelingBasis[ax]}
                       onChange={(v) =>
-                        onUpdate((p) => ({
-                          ...p,
-                          box: { ...p.box, modelingBasis: { ...p.box.modelingBasis, [ax]: v as ModelingBasis } },
+                        updateBox((b) => ({
+                          ...b,
+                          modelingBasis: { ...b.modelingBasis, [ax]: v as ModelingBasis },
                         }))
                       }
                       options={[
@@ -279,6 +389,14 @@ export function CargoInspector({
             )}
 
             <NumRow label="地板离地高" value={scheme.box.floorHeightMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, floorHeightMm: v } }))} />
+            <div className="flex items-center justify-between text-caption">
+              <span className="text-2">改箱体联动门洞</span>
+              <Switch
+                size="small"
+                checked={linkDoorsOnBoxResize}
+                onChange={setLinkDoorsOnBoxResize}
+              />
+            </div>
             <div className="text-caption text-3 tabular-nums">
               建模外廓：{Math.round(boxGeo.outer.length)} × {Math.round(boxGeo.outer.width)} × {Math.round(boxGeo.outer.height)} mm
             </div>
@@ -287,12 +405,12 @@ export function CargoInspector({
               <>
                 <Divider className="my-2" />
                 <div className="text-caption text-3">六面独立板厚</div>
-                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, front: v } } }))} />
-                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, rear: v } } }))} />
-                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, left: v } } }))} />
-                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, right: v } } }))} />
-                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, floor: v } } }))} />
-                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, thickness: { ...p.box.thickness, roof: v } } }))} />
+                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, front: v } }))} />
+                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, rear: v } }))} />
+                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, left: v } }))} />
+                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, right: v } }))} />
+                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, floor: v } }))} />
+                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, roof: v } }))} />
               </>
             )}
           </div>
@@ -371,81 +489,198 @@ export function CargoInspector({
         )}
 
         {/* 门洞与门扇参数 */}
-        {selDoor && (
-          <div className="space-y-2">
-            <Input
-              size="small"
-              value={selDoor.label}
-              onChange={(e) => updateDoor(selDoor.id, (d) => ({ ...d, label: e.target.value }))}
-            />
-            <div className="flex items-center justify-between text-caption">
-              <span className="text-2">所在面</span>
-              <Select
-                size="small"
-                className="w-[126px]"
-                value={selDoor.face}
-                onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, face: v as WallFace }))}
-                options={[
-                  { label: '右侧', value: 'right' },
-                  { label: '左侧', value: 'left' },
-                  { label: '尾部', value: 'rear' },
-                  { label: '前面', value: 'front' },
-                  { label: '顶面', value: 'roof' },
-                ]}
-              />
-            </div>
-            <div className="flex items-center justify-between text-caption">
-              <span className="text-2">门型</span>
-              <Select
-                size="small"
-                className="w-[126px]"
-                value={selDoor.doorType}
-                onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, doorType: v as DoorType }))}
-                options={DOOR_TYPE_OPTIONS}
-              />
-            </div>
-            <NumRow label="水平偏距" value={selDoor.hOffsetMm} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, hOffsetMm: v }))} />
-            <NumRow label="竖直偏距" value={selDoor.vOffsetMm} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, vOffsetMm: v }))} />
-            <NumRow label="结构开口宽" value={selDoor.structWidthMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structWidthMm: v }))} />
-            <NumRow label="结构开口高" value={selDoor.structHeightMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structHeightMm: v }))} />
+        {selDoor && (() => {
+          const axisMeta = getFaceAxisMeta(selDoor.face, boxGeo);
+          const faceDims = getFaceDimensions(selDoor.face, boxGeo);
+          const doorUv = resolveOpeningUvBounds(selDoor, boxGeo);
+          const hStartGap = Math.round(doorUv.uMin);
+          const hEndGap = Math.round(faceDims.innerSpanMm - doorUv.uMax);
+          const vStartGap = Math.round(doorUv.vMin);
+          const vEndGap = Math.round(faceDims.innerHeightMm - doorUv.vMax);
+          const isOutOfBounds = hStartGap < 0 || hEndGap < 0 || vStartGap < 0 || vEndGap < 0;
+          const hAnchorOptions = axisMeta.hAnchorOptions.some((o) => o.value === selDoor.hAnchor)
+            ? axisMeta.hAnchorOptions
+            : [
+                ...axisMeta.hAnchorOptions,
+                { label: EXTRA_H_ANCHOR_LABELS[selDoor.hAnchor] ?? selDoor.hAnchor, value: selDoor.hAnchor },
+              ];
+          const vAnchorOptions = axisMeta.vAnchorOptions.some((o) => o.value === selDoor.vAnchor)
+            ? axisMeta.vAnchorOptions
+            : [
+                ...axisMeta.vAnchorOptions,
+                { label: EXTRA_V_ANCHOR_LABELS[selDoor.vAnchor] ?? selDoor.vAnchor, value: selDoor.vAnchor },
+              ];
 
-            {selDoorMetrics && (
-              <div className="p-2 rounded bg-surface-3 text-caption space-y-0.5 tabular-nums">
-                <div>静态净口：{Math.round(selDoorMetrics.staticClearWidthMm)} × {Math.round(selDoorMetrics.staticClearHeightMm)} mm</div>
-                <div>有效通行：{Math.round(selDoorMetrics.effectiveClearWidthMm)} × {Math.round(selDoorMetrics.effectiveClearHeightMm)} mm</div>
-                <div>净面积：{selDoorMetrics.staticClearAreaM2.toFixed(2)} m²（占面 {(selDoorMetrics.faceAreaRatio * 100).toFixed(1)}%）</div>
+          return (
+            <div className="space-y-2">
+              <Input
+                size="small"
+                value={selDoor.label}
+                onChange={(e) => updateDoor(selDoor.id, (d) => ({ ...d, label: e.target.value }))}
+              />
+              <div className="flex items-center justify-between text-caption">
+                <span className="text-2">所在面</span>
+                <Select
+                  size="small"
+                  className="w-[126px]"
+                  value={selDoor.face}
+                  onChange={(v) =>
+                    updateDoor(selDoor.id, (d) =>
+                      clampDoorToFace(adaptDoorForType(d, d.doorType, v as WallFace), boxGeo),
+                    )
+                  }
+                  options={[
+                    { label: '右侧', value: 'right' },
+                    { label: '左侧', value: 'left' },
+                    { label: '尾部', value: 'rear' },
+                    { label: '前面', value: 'front' },
+                    { label: '顶面', value: 'roof' },
+                  ]}
+                />
               </div>
-            )}
+              <div className="flex items-center justify-between text-caption">
+                <span className="text-2">门型</span>
+                <Select
+                  size="small"
+                  className="w-[126px]"
+                  value={selDoor.doorType}
+                  onChange={(v) => updateDoor(selDoor.id, (d) => adaptDoorForType(d, v as DoorType))}
+                  options={DOOR_TYPE_OPTIONS}
+                />
+              </div>
 
-            <Space size={4} wrap>
-              <Button size="small" onClick={() => onDuplicateDoor(selDoor.id)}>复制门洞</Button>
-              <Button size="small" onClick={() => onDistributeFace(selDoor.face)}>同面等距</Button>
-              <Button size="small" onClick={() => onMirrorDoor(selDoor.id)}>镜像</Button>
-            </Space>
+              <div className="text-caption text-3">{axisMeta.normalText}</div>
 
-            {detailMode === 'detail' && (
-              <>
-                <Divider className="my-2" />
-                <div className="text-caption text-3">门框与门槛（重叠只扣一次）</div>
-                <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
-                <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
-                <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
-                <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
-                <NumRow label="门槛高" value={selDoor.frame.sillHeightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
-                {selDoor.leaves.map((l, idx) => (
-                  <div key={l.id} className="space-y-1.5 pt-2 border-t border-line/60">
-                    <div className="text-caption font-medium text-1">{l.label}</div>
-                    <NumRow label="扇厚" value={l.thicknessMm} min={10} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, thicknessMm: v } : x)) }))} />
-                    <NumRow label="最大开角" value={l.maxOpenAngleDeg} min={10} max={270} step={5} unit="°" onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, maxOpenAngleDeg: v } : x)) }))} />
-                    {selDoor.doorType === 'gullwing' && (
-                      <NumRow label="顶板参与宽" value={l.roofParticipationMm ?? 450} min={0} max={1000} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, roofParticipationMm: v } : x)) }))} />
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        )}
+              <div className="space-y-1 pt-1 border-t border-line/60">
+                <div className="text-caption text-2 font-medium">{axisMeta.hAxisLabel}</div>
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <Select
+                    size="small"
+                    className="w-[110px]"
+                    value={selDoor.hAnchor}
+                    onChange={(v) =>
+                      updateDoor(selDoor.id, (d) =>
+                        convertDoorAnchor(d, boxGeo, v as HorizontalAnchor, undefined),
+                      )
+                    }
+                    options={hAnchorOptions}
+                  />
+                  <InputNumber
+                    size="small"
+                    className="w-[126px]"
+                    addonAfter="mm"
+                    value={selDoor.hOffsetMm}
+                    step={10}
+                    onChange={(v) => {
+                      if (typeof v === 'number' && Number.isFinite(v)) {
+                        updateDoor(selDoor.id, (d) => ({ ...d, hOffsetMm: v }));
+                      }
+                    }}
+                  />
+                </div>
+                <div className="text-caption tabular-nums text-3">
+                  <span className={hStartGap < 0 ? 'text-danger' : ''}>{axisMeta.hStartName} {hStartGap}</span>
+                  <span> · </span>
+                  <span className={hEndGap < 0 ? 'text-danger' : ''}>{axisMeta.hEndName} {hEndGap}</span>
+                  <span> mm</span>
+                </div>
+              </div>
+
+              <div className="space-y-1 pt-1 border-t border-line/60">
+                <div className="text-caption text-2 font-medium">{axisMeta.vAxisLabel}</div>
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <Select
+                    size="small"
+                    className="w-[110px]"
+                    value={selDoor.vAnchor}
+                    onChange={(v) =>
+                      updateDoor(selDoor.id, (d) =>
+                        convertDoorAnchor(d, boxGeo, undefined, v as VerticalAnchor),
+                      )
+                    }
+                    options={vAnchorOptions}
+                  />
+                  <InputNumber
+                    size="small"
+                    className="w-[126px]"
+                    addonAfter="mm"
+                    value={selDoor.vOffsetMm}
+                    step={10}
+                    onChange={(v) => {
+                      if (typeof v === 'number' && Number.isFinite(v)) {
+                        updateDoor(selDoor.id, (d) => ({ ...d, vOffsetMm: v }));
+                      }
+                    }}
+                  />
+                </div>
+                <div className="text-caption tabular-nums text-3">
+                  <span className={vStartGap < 0 ? 'text-danger' : ''}>{axisMeta.vStartName} {vStartGap}</span>
+                  <span> · </span>
+                  <span className={vEndGap < 0 ? 'text-danger' : ''}>{axisMeta.vEndName} {vEndGap}</span>
+                  <span> mm</span>
+                  {axisMeta.showFloorHeight && (
+                    <span> · 底离地 {Math.round(boxGeo.floorHeightMm + doorUv.vMin)} mm</span>
+                  )}
+                </div>
+              </div>
+
+              {isOutOfBounds && (
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <span className="text-danger">门洞超出所在面范围</span>
+                  <Button
+                    size="small"
+                    onClick={() => updateDoor(selDoor.id, (d) => clampDoorToFace(d, boxGeo))}
+                  >
+                    收进箱内
+                  </Button>
+                </div>
+              )}
+
+              <NumRow label={axisMeta.hWidthLabel} value={selDoor.structWidthMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structWidthMm: v }))} />
+              <NumRow label={axisMeta.vHeightLabel} value={selDoor.structHeightMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structHeightMm: v }))} />
+
+              {selDoorMetrics && (
+                <div className="p-2 rounded bg-surface-3 text-caption space-y-0.5 tabular-nums">
+                  <div>静态净口：{Math.round(selDoorMetrics.staticClearWidthMm)} × {Math.round(selDoorMetrics.staticClearHeightMm)} mm</div>
+                  <div>有效通行：{Math.round(selDoorMetrics.effectiveClearWidthMm)} × {Math.round(selDoorMetrics.effectiveClearHeightMm)} mm</div>
+                  <div>净面积：{selDoorMetrics.staticClearAreaM2.toFixed(2)} m²（占面 {(selDoorMetrics.faceAreaRatio * 100).toFixed(1)}%）</div>
+                </div>
+              )}
+
+              <Space size={4} wrap>
+                <Button size="small" onClick={() => onDuplicateDoor(selDoor.id)}>复制门洞</Button>
+                <Button size="small" onClick={() => onDistributeFace(selDoor.face)}>同面等距</Button>
+                <Button size="small" onClick={() => onMirrorDoor(selDoor.id)}>镜像</Button>
+              </Space>
+
+              {detailMode === 'detail' && (
+                <>
+                  <Divider className="my-2" />
+                  <div className="text-caption text-3">门框与门槛（重叠只扣一次）</div>
+                  <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
+                  <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
+                  <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
+                  <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
+                  <NumRow label="门槛高" value={selDoor.frame.sillHeightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                  <NumRow label="门框内凸" value={selDoor.frame.innerProtrusionMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, innerProtrusionMm: v } }))} />
+                  {selDoor.leaves.map((l, idx) => (
+                    <div key={l.id} className="space-y-1.5 pt-2 border-t border-line/60">
+                      <div className="text-caption font-medium text-1">{l.label}</div>
+                      <NumRow label="扇厚" value={l.thicknessMm} min={10} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, thicknessMm: v } : x)) }))} />
+                      <NumRow label="最大开角" value={l.maxOpenAngleDeg} min={10} max={270} step={5} unit="°" onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, maxOpenAngleDeg: v } : x)) }))} />
+                      {selDoor.doorType !== 'sliding' && selDoor.doorType !== 'roller' && (
+                        <NumRow label="铰链外偏" value={l.hingeOffsetMm} min={-50} max={100} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, hingeOffsetMm: v } : x)) }))} />
+                      )}
+                      {selDoor.doorType === 'gullwing' && (
+                        <NumRow label="顶板参与宽" value={l.roofParticipationMm ?? 450} min={0} max={1000} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, roofParticipationMm: v } : x)) }))} />
+                      )}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          );
+        })()}
 
         {/* 内部构件参数 */}
         {selMember && (

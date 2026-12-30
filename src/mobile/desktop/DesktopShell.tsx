@@ -463,7 +463,7 @@ const DesktopShell: React.FC<DesktopShellProps> = ({
 
                     <div className="d-topbar-brand">
                         <img src="./icon.svg" alt="" className="d-topbar-brand-icon" draggable={false} />
-                        <span className="d-topbar-brand-name">整车产品工作台 VPW</span>
+                        <span className="d-topbar-brand-name">VPW</span>
                         <span className="d-readonly-badge">只读远程</span>
                     </div>
 

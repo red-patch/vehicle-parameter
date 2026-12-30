@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +57,12 @@ const COOKIE_NAME: &str = "vp_device";
 pub(crate) const RELAY_PREFIX_HEADER: &str = "X-VPW-Relay-Prefix";
 /// 中继代理在转发到 127.0.0.1 时注入的可信协议头（`"http"` | `"https"`，决定是否附加 `Secure`）
 pub(crate) const RELAY_SCHEME_HEADER: &str = "X-VPW-Relay-Scheme";
+/// 远程 B 类（设计与仿真方案）写请求 CSRF 校验头（ADR-0007）
+const CLIENT_CSRF_HEADER: &str = "X-VPW-Client";
+/// 远程 B 类写请求乐观锁校验头（ADR-0007）
+const EXPECTED_UPDATED_AT_HEADER: &str = "X-VPW-Expected-Updated-At";
+/// B 类写请求体上限（2 MiB）
+const MAX_LAB_WRITE_BODY_BYTES: u64 = 2 * 1024 * 1024;
 /// 前端实时监听的状态变更事件名
 pub const MOBILE_STATUS_EVENT: &str = "mobile-status-changed";
 
@@ -71,10 +77,14 @@ const MAX_PAIR_BODY_BYTES: u64 = 4096;
 /// `POST /api/pair` 滑动窗口限流：每分钟最多 12 次尝试
 const PAIR_RATE_WINDOW_MS: i64 = 60_000;
 const PAIR_RATE_LIMIT: usize = 12;
-/// 并发 HTTP 工作线程数：足够支撑 5 车对比并行拉取，又不至于无限建线程
-const HTTP_WORKERS: usize = 8;
+/// 并发 HTTP 工作线程数：足够支撑 20 车对比及多端并行拉取，又不至于无限建线程
+const HTTP_WORKERS: usize = 16;
 /// 低于该字节数不走 gzip，避免压缩头开销大于收益
 const GZIP_MIN_BYTES: usize = 512;
+/// 单文件缓存上限（防止超大资产库常驻内存无限增长）
+const FILE_CACHE_MAX_ENTRIES: usize = 160;
+/// 批量详情端点单次上限
+const MAX_BATCH_ASSET_FILES: usize = 20;
 /// 设备活跃时间落盘节流（60 秒）
 const LAST_SEEN_THROTTLE_MS: i64 = 60_000;
 
@@ -84,7 +94,7 @@ const FALLBACK_INDEX_HTML: &str = r#"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>手机查看 · 整车产品工作台 VPW</title>
+<title>手机查看 · VPW</title>
 <style>
   body{font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;margin:0;padding:24px;background:#f7f8fa;color:#111827}
   .card{max-width:420px;margin:10vh auto 0;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:24px}
@@ -97,7 +107,7 @@ const FALLBACK_INDEX_HTML: &str = r#"<!doctype html>
 </head>
 <body>
 <div class="card">
-  <h1>整车产品工作台 · 手机查看</h1>
+  <h1>VPW · 手机查看</h1>
   <p id="desc">未配对设备。请在桌面端打开「设置 → 手机查看」生成配对码后扫码或输入。</p>
   <form id="f">
     <input id="code" placeholder="输入 8 位配对码" autocomplete="one-time-code" required>
@@ -147,6 +157,10 @@ fn default_preferred_port() -> u16 {
     DEFAULT_PREFERRED_PORT
 }
 
+fn default_allow_lab_writes() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -180,6 +194,9 @@ pub struct MobileConfig {
     pub auto_start_explicit: bool,
     #[serde(default)]
     pub paused: bool,
+    /// 允许远程受控保存 B 类设计与仿真方案（ADR-0007；A 类主数据始终严格只读）
+    #[serde(default = "default_allow_lab_writes")]
+    pub allow_lab_writes: bool,
     /// 法规标准库根目录（由桌面端同步，供手机端只读查询 `_regulations.json`）
     #[serde(default)]
     pub regulation_root: Option<String>,
@@ -193,6 +210,7 @@ impl Default for MobileConfig {
             auto_start: false,
             auto_start_explicit: false,
             paused: false,
+            allow_lab_writes: true,
             regulation_root: None,
         }
     }
@@ -214,10 +232,55 @@ struct PairingCode {
     expires_at_ms: i64,
 }
 
-struct AssetsIndexCache {
+#[derive(Clone)]
+struct CachedPayload {
+    raw: Arc<Vec<u8>>,
+    gzip: Option<Arc<Vec<u8>>>,
+    etag: String,
+}
+
+impl CachedPayload {
+    fn from_vec(raw: Vec<u8>, level: Compression) -> Self {
+        let etag = compute_etag(&raw);
+        let gzip = if raw.len() >= GZIP_MIN_BYTES {
+            gzip_bytes_with_level(&raw, level)
+                .filter(|gz| gz.len() < raw.len())
+                .map(Arc::new)
+        } else {
+            None
+        };
+        Self {
+            raw: Arc::new(raw),
+            gzip,
+            etag,
+        }
+    }
+}
+
+struct DirCachedPayload {
     dir: PathBuf,
     fingerprint: String,
-    json: Vec<u8>,
+    payload: CachedPayload,
+}
+
+struct FileCachedPayload {
+    len: u64,
+    mtime_ns: u128,
+    last_access_ms: i64,
+    payload: CachedPayload,
+}
+
+struct BootstrapCachedPayload {
+    dir: PathBuf,
+    device_id: String,
+    fingerprint: String,
+    payload: CachedPayload,
+}
+
+static STATIC_SHELL_CACHE: OnceLock<Mutex<HashMap<String, CachedPayload>>> = OnceLock::new();
+
+fn static_shell_cache() -> &'static Mutex<HashMap<String, CachedPayload>> {
+    STATIC_SHELL_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub struct State {
@@ -230,8 +293,14 @@ pub struct State {
     pairing: Mutex<Option<PairingCode>>,
     /// `POST /api/pair` 滑动窗口尝试时间戳
     pair_attempts: Mutex<Vec<i64>>,
-    /// `GET /api/assets` 内存索引缓存（按目录指纹失效）
-    assets_cache: Mutex<Option<AssetsIndexCache>>,
+    /// `GET /api/assets` 内存索引缓存（按目录指纹失效，含预计算 ETag + gzip）
+    assets_cache: Mutex<Option<DirCachedPayload>>,
+    /// `GET /api/announcements` 内存索引缓存（按公告目录指纹失效，含预计算 ETag + gzip）
+    announcements_cache: Mutex<Option<DirCachedPayload>>,
+    /// 单文件缓存（按 `(len, mtime_ns)` 失效，上限 `FILE_CACHE_MAX_ENTRIES`）
+    file_cache: Mutex<HashMap<PathBuf, FileCachedPayload>>,
+    /// `GET /api/bootstrap` 聚合响应缓存
+    bootstrap_cache: Mutex<Option<BootstrapCachedPayload>>,
     /// 桌面端当前「工作集」车型只读快照（产品名/键列表 + 更新时间戳）
     workspace_products: Mutex<(Vec<String>, i64)>,
 }
@@ -251,6 +320,9 @@ impl State {
             pairing: Mutex::new(None),
             pair_attempts: Mutex::new(Vec::new()),
             assets_cache: Mutex::new(None),
+            announcements_cache: Mutex::new(None),
+            file_cache: Mutex::new(HashMap::new()),
+            bootstrap_cache: Mutex::new(None),
             workspace_products: Mutex::new((Vec::new(), 0)),
         }
     }
@@ -264,14 +336,135 @@ impl State {
 static GLOBAL: OnceLock<Arc<State>> = OnceLock::new();
 static RUNNING_PORT: OnceLock<Mutex<Option<u16>>> = OnceLock::new();
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static MOBILE_OVERRIDE_CACHE: OnceLock<Mutex<HashMap<PathBuf, FileCachedPayload>>> = OnceLock::new();
+
+fn mobile_override_cache() -> &'static Mutex<HashMap<PathBuf, FileCachedPayload>> {
+    MOBILE_OVERRIDE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 fn running_port_slot() -> &'static Mutex<Option<u16>> {
     RUNNING_PORT.get_or_init(|| Mutex::new(None))
 }
 
-/// 由 `lib.rs` 在应用启动时登记，用于后端向前端推送实时状态变更事件
+/// 由 `lib.rs` 在应用启动时登记，用于后端向前端推送实时状态变更事件及解析移动端热覆盖目录
 pub fn register_app_handle(handle: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Ok(dir) = handle.path().app_data_dir() {
+        let _ = APP_DATA_DIR.set(dir);
+    }
     let _ = APP_HANDLE.set(handle);
+}
+
+/// 解析外部移动端静态资源热覆盖目录（零 Rust 编译更新手机端）：
+/// 1. 优先 `VPW_MOBILE_DIST_DIR` 环境变量；
+/// 2. 其次 `{appDataDir}/mobile-dist-override`。
+/// 仅当目录存在且含 `index.html` 时生效，否则回退内嵌资源。
+fn resolve_mobile_override_dir() -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("VPW_MOBILE_DIST_DIR") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.join("index.html").is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(app_data) = APP_DATA_DIR.get() {
+        let p = app_data.join("mobile-dist-override");
+        if p.join("index.html").is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn mobile_static_mime(rel: &str) -> &'static str {
+    let lower = rel.to_ascii_lowercase();
+    if lower.ends_with(".html") {
+        "text/html; charset=utf-8"
+    } else if lower.ends_with(".js") || lower.ends_with(".mjs") {
+        "application/javascript; charset=utf-8"
+    } else if lower.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if lower.ends_with(".json") || lower.ends_with(".webmanifest") {
+        "application/manifest+json; charset=utf-8"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".ico") {
+        "image/x-icon"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn mobile_static_cache_control(normalized: &str) -> &'static str {
+    if normalized == "sw.js" || normalized == "version.json" {
+        "no-store, max-age=0"
+    } else if normalized.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
+/// 从外部覆盖目录安全读取静态资源（canonicalize + starts_with 防穿越，按 `(len, mtime_ns)` 缓存预压缩）
+fn serve_override_static_file(
+    root: &Path,
+    req_headers: &[Header],
+    is_head: bool,
+    normalized: &str,
+) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
+    if normalized.is_empty()
+        || normalized.starts_with('/')
+        || normalized.contains("..")
+        || normalized.contains('\\')
+    {
+        return None;
+    }
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let canon_file = std::fs::canonicalize(root.join(normalized)).ok()?;
+    if !canon_file.starts_with(&canon_root) || !canon_file.is_file() {
+        return None;
+    }
+    let (len, mtime_ns) = file_meta_stamp(&canon_file)?;
+    let now = now_ms();
+    let cached = mobile_override_cache().lock().ok().and_then(|mut guard| {
+        let entry = guard.get_mut(&canon_file)?;
+        if entry.len == len && entry.mtime_ns == mtime_ns {
+            entry.last_access_ms = now;
+            Some(entry.payload.clone())
+        } else {
+            None
+        }
+    });
+    let payload = match cached {
+        Some(p) => p,
+        None => {
+            let bytes = std::fs::read(&canon_file).ok()?;
+            let p = CachedPayload::from_vec(bytes, Compression::default());
+            if let Ok(mut guard) = mobile_override_cache().lock() {
+                if guard.len() >= FILE_CACHE_MAX_ENTRIES && !guard.contains_key(&canon_file) {
+                    guard.clear();
+                }
+                guard.insert(
+                    canon_file,
+                    FileCachedPayload {
+                        len,
+                        mtime_ns,
+                        last_access_ms: now,
+                        payload: p.clone(),
+                    },
+                );
+            }
+            p
+        }
+    };
+    let mime = mobile_static_mime(normalized);
+    let cc = mobile_static_cache_control(normalized);
+    Some(respond_cached_payload(req_headers, is_head, mime, cc, &payload))
 }
 
 /// 推送手机服务/中继状态变更通知（桌面端设置页与顶栏指示器立即刷新）
@@ -312,6 +505,356 @@ fn ct_eq(a: &str, b: &str) -> bool {
         diff |= a[i] ^ b[i];
     }
     diff == 0
+}
+
+/// 校验 B 类设计与仿真方案 ID（ADR-0007）：仅允许字母数字及 `-`/`_`，禁 `.` 开头及 `preset-*` 只读预设
+fn is_safe_lab_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('.')
+        && !id.to_ascii_lowercase().starts_with("preset-")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// 校验防 CSRF 自定义请求头（ADR-0007）
+fn has_valid_csrf_header(headers: &[Header]) -> bool {
+    header_value(headers, CLIENT_CSRF_HEADER).map(str::trim) == Some("1")
+}
+
+/// 限制请求体大小并解析为顶层 JSON 对象
+fn read_limited_json_value(
+    req: &mut tiny_http::Request,
+    max_bytes: u64,
+) -> Result<serde_json::Value, Response<std::io::Cursor<Vec<u8>>>> {
+    let mut raw = Vec::new();
+    let read_res = req.as_reader().take(max_bytes + 1).read_to_end(&mut raw);
+    if read_res.is_err() {
+        return Err(err_json(400, "请求体不可读"));
+    }
+    if raw.len() as u64 > max_bytes {
+        return Err(err_json(413, "请求体过大（超过 2 MiB 上限）"));
+    }
+    let Ok(body) = String::from_utf8(raw) else {
+        return Err(err_json(400, "请求体编码错误"));
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Err(err_json(400, "请求体不是合法 JSON"));
+    };
+    if !val.is_object() {
+        return Err(err_json(400, "请求体必须为 JSON 对象"));
+    }
+    Ok(val)
+}
+
+/// 乐观锁校验：若请求携带 `X-VPW-Expected-Updated-At` 且目标文件已存在，比对 `updatedAt` 防止静默覆盖
+fn check_expected_updated_at(
+    headers: &[Header],
+    existing_path: &Path,
+) -> Result<(), Response<std::io::Cursor<Vec<u8>>>> {
+    let Some(expected) = header_value(headers, EXPECTED_UPDATED_AT_HEADER)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(());
+    };
+    if !existing_path.exists() {
+        return Ok(());
+    }
+    let Ok(text) = std::fs::read_to_string(existing_path) else {
+        return Ok(());
+    };
+    let Ok(existing) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(());
+    };
+    if let Some(server_updated_at) = existing
+        .get("updatedAt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if server_updated_at != expected {
+            return Err(json_response(
+                409,
+                serde_json::json!({
+                    "error": "桌面端已更新该方案，请刷新或另存为副本",
+                    "code": "CONFLICT",
+                    "serverUpdatedAt": server_updated_at
+                })
+                .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 同目录隐藏临时文件原子写入 JSON（兼容 Windows 覆盖 rename）
+fn atomic_write_json_file(target: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| "无法解析目标父目录".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("item.json");
+    let tmp = parent.join(format!(".tmp.{file_name}.{}", now_ms()));
+    let json = serde_json::to_string_pretty(value).map_err(|e| format!("序列化失败: {e}"))?;
+    if let Err(e) = std::fs::write(&tmp, json) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("写入临时文件失败: {e}"));
+    }
+    if std::fs::rename(&tmp, target).is_err() {
+        if target.exists() {
+            let _ = std::fs::remove_file(target);
+        }
+        if let Err(e) = std::fs::rename(&tmp, target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("替换目标文件失败: {e}"));
+        }
+    }
+    Ok(())
+}
+
+/// 软删除：将文件或目录移至对应实验室子目录的 `.trash/` 下
+fn soft_delete_to_trash(lab_root: &Path, target: &Path, trash_label: &str) -> Result<bool, String> {
+    if !target.exists() {
+        return Ok(false);
+    }
+    let trash_dir = lab_root.join(".trash");
+    std::fs::create_dir_all(&trash_dir).map_err(|e| format!("创建回收站目录失败: {e}"))?;
+    let dest = trash_dir.join(format!("{trash_label}.{}", now_ms()));
+    std::fs::rename(target, &dest).map_err(|e| format!("移入回收站失败: {e}"))?;
+    Ok(true)
+}
+
+fn ensure_updated_at(obj: &mut serde_json::Map<String, serde_json::Value>) {
+    let has_value = obj
+        .get("updatedAt")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    if !has_value {
+        obj.insert("updatedAt".to_string(), serde_json::json!(now_ms().to_string()));
+    }
+}
+
+/// 校验 B 类受控写端点（ADR-0007）：命中且处理完成返回 `Some(resp)`；未命中返回 `None`（交由只读逻辑返回 405）
+fn handle_lab_write(
+    state: &State,
+    req: &mut tiny_http::Request,
+    seg: &[&str],
+) -> Option<Response<std::io::Cursor<Vec<u8>>>> {
+    let method = req.method().clone();
+    if method != Method::Put && method != Method::Delete {
+        return None;
+    }
+
+    let is_whitelisted = matches!(
+        (method.clone(), seg),
+        (Method::Put | Method::Delete, ["api", "dock-fit", "scenarios", _])
+            | (Method::Put, ["api", "cargo-box", "projects", _])
+            | (Method::Put | Method::Delete, ["api", "cargo-box", "projects", _, "schemes", _])
+            | (Method::Put | Method::Delete, ["api", "adas-scenario", "scenarios", _])
+    );
+    if !is_whitelisted {
+        return None;
+    }
+
+    let allow = state
+        .config
+        .lock()
+        .map(|c| c.allow_lab_writes)
+        .unwrap_or(false);
+    if !allow {
+        return Some(err_json(403, "桌面端已关闭远程保存设计与仿真方案"));
+    }
+    if !has_valid_csrf_header(req.headers()) {
+        return Some(err_json(403, "缺少安全请求头 X-VPW-Client"));
+    }
+    let Some(dir) = state.library_path() else {
+        return Some(err_json(503, "资产库路径未设置"));
+    };
+
+    match (method, seg) {
+        (Method::Put, ["api", "dock-fit", "scenarios", id]) => {
+            if !is_safe_lab_id(id) {
+                return Some(err_json(400, "非法月台场景 ID"));
+            }
+            let mut val = match read_limited_json_value(req, MAX_LAB_WRITE_BODY_BYTES) {
+                Ok(v) => v,
+                Err(resp) => return Some(resp),
+            };
+            let target = dir.join(DOCK_FIT_DIR).join(format!("{id}.json"));
+            if let Err(resp) = check_expected_updated_at(req.headers(), &target) {
+                return Some(resp);
+            }
+            let obj = val.as_object_mut().expect("已校验为对象");
+            if obj.get("schemaVersion").and_then(|v| v.as_u64()) != Some(1) {
+                return Some(err_json(400, "月台场景缺少有效 schemaVersion=1"));
+            }
+            let valid_name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !valid_name {
+                return Some(err_json(400, "月台场景缺少 name 字段"));
+            }
+            obj.insert("id".to_string(), serde_json::json!(id));
+            obj.insert("schemaVersion".to_string(), serde_json::json!(1));
+            ensure_updated_at(obj);
+            if let Err(e) = atomic_write_json_file(&target, &val) {
+                return Some(err_json(500, &e));
+            }
+            Some(json_response(200, val.to_string()))
+        }
+        (Method::Delete, ["api", "dock-fit", "scenarios", id]) => {
+            if !is_safe_lab_id(id) {
+                return Some(err_json(400, "非法月台场景 ID"));
+            }
+            let root = dir.join(DOCK_FIT_DIR);
+            let target = root.join(format!("{id}.json"));
+            match soft_delete_to_trash(&root, &target, &format!("{id}.json")) {
+                Ok(deleted) => Some(json_response(
+                    200,
+                    serde_json::json!({ "ok": true, "deleted": deleted }).to_string(),
+                )),
+                Err(e) => Some(err_json(500, &e)),
+            }
+        }
+        (Method::Put, ["api", "cargo-box", "projects", project_id]) => {
+            if !is_safe_lab_id(project_id) {
+                return Some(err_json(400, "非法货箱项目 ID"));
+            }
+            let mut val = match read_limited_json_value(req, MAX_LAB_WRITE_BODY_BYTES) {
+                Ok(v) => v,
+                Err(resp) => return Some(resp),
+            };
+            let proj_dir = dir.join(CARGO_BOX_DIR).join(project_id);
+            let target = proj_dir.join("project.json");
+            if let Err(resp) = check_expected_updated_at(req.headers(), &target) {
+                return Some(resp);
+            }
+            let obj = val.as_object_mut().expect("已校验为对象");
+            if obj.get("schemaVersion").and_then(|v| v.as_u64()) != Some(1) {
+                return Some(err_json(400, "货箱项目缺少有效 schemaVersion=1"));
+            }
+            let valid_name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !valid_name {
+                return Some(err_json(400, "货箱项目缺少 name 字段"));
+            }
+            obj.insert("id".to_string(), serde_json::json!(project_id));
+            obj.insert("schemaVersion".to_string(), serde_json::json!(1));
+            ensure_updated_at(obj);
+            let _ = std::fs::create_dir_all(proj_dir.join("schemes"));
+            if let Err(e) = atomic_write_json_file(&target, &val) {
+                return Some(err_json(500, &e));
+            }
+            Some(json_response(200, val.to_string()))
+        }
+        (Method::Put, ["api", "cargo-box", "projects", project_id, "schemes", scheme_id]) => {
+            if !is_safe_lab_id(project_id) || !is_safe_lab_id(scheme_id) {
+                return Some(err_json(400, "非法货箱项目或方案 ID"));
+            }
+            let mut val = match read_limited_json_value(req, MAX_LAB_WRITE_BODY_BYTES) {
+                Ok(v) => v,
+                Err(resp) => return Some(resp),
+            };
+            let target = dir
+                .join(CARGO_BOX_DIR)
+                .join(project_id)
+                .join("schemes")
+                .join(format!("{scheme_id}.json"));
+            if let Err(resp) = check_expected_updated_at(req.headers(), &target) {
+                return Some(resp);
+            }
+            let obj = val.as_object_mut().expect("已校验为对象");
+            if obj.get("schemaVersion").and_then(|v| v.as_u64()) != Some(1) {
+                return Some(err_json(400, "货箱方案缺少有效 schemaVersion=1"));
+            }
+            let valid_name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !valid_name {
+                return Some(err_json(400, "货箱方案缺少 name 字段"));
+            }
+            obj.insert("id".to_string(), serde_json::json!(scheme_id));
+            obj.insert("projectId".to_string(), serde_json::json!(project_id));
+            obj.insert("schemaVersion".to_string(), serde_json::json!(1));
+            ensure_updated_at(obj);
+            if let Err(e) = atomic_write_json_file(&target, &val) {
+                return Some(err_json(500, &e));
+            }
+            Some(json_response(200, val.to_string()))
+        }
+        (Method::Delete, ["api", "cargo-box", "projects", project_id, "schemes", scheme_id]) => {
+            if !is_safe_lab_id(project_id) || !is_safe_lab_id(scheme_id) {
+                return Some(err_json(400, "非法货箱项目或方案 ID"));
+            }
+            let root = dir.join(CARGO_BOX_DIR);
+            let target = root
+                .join(project_id)
+                .join("schemes")
+                .join(format!("{scheme_id}.json"));
+            match soft_delete_to_trash(&root, &target, &format!("{project_id}__{scheme_id}.json")) {
+                Ok(deleted) => Some(json_response(
+                    200,
+                    serde_json::json!({ "ok": true, "deleted": deleted }).to_string(),
+                )),
+                Err(e) => Some(err_json(500, &e)),
+            }
+        }
+        (Method::Put, ["api", "adas-scenario", "scenarios", id]) => {
+            if !is_safe_lab_id(id) {
+                return Some(err_json(400, "非法智驾场景 ID（内置预设只读）"));
+            }
+            let mut val = match read_limited_json_value(req, MAX_LAB_WRITE_BODY_BYTES) {
+                Ok(v) => v,
+                Err(resp) => return Some(resp),
+            };
+            let target = dir.join(ADAS_SCENARIOS_DIR).join(id).join("scene.json");
+            if let Err(resp) = check_expected_updated_at(req.headers(), &target) {
+                return Some(resp);
+            }
+            let obj = val.as_object_mut().expect("已校验为对象");
+            let valid_title = obj
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !valid_title {
+                return Some(err_json(400, "智驾场景缺少 title 字段"));
+            }
+            obj.insert("id".to_string(), serde_json::json!(id));
+            if let Err(e) = atomic_write_json_file(&target, &val) {
+                return Some(err_json(500, &e));
+            }
+            Some(json_response(200, val.to_string()))
+        }
+        (Method::Delete, ["api", "adas-scenario", "scenarios", id]) => {
+            if !is_safe_lab_id(id) {
+                return Some(err_json(400, "非法智驾场景 ID（内置预设只读）"));
+            }
+            let root = dir.join(ADAS_SCENARIOS_DIR);
+            let target = root.join(id);
+            match soft_delete_to_trash(&root, &target, id) {
+                Ok(deleted) => Some(json_response(
+                    200,
+                    serde_json::json!({ "ok": true, "deleted": deleted }).to_string(),
+                )),
+                Err(e) => Some(err_json(500, &e)),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// 资产文件名白名单：既要是资产文件，又不得构成路径穿越。
@@ -451,11 +994,89 @@ fn etag_matches(headers: &[Header], etag: &str) -> bool {
     })
 }
 
-/// Gzip 压缩（使用 fast 级别，在 1 MB JSON 上约 6x 压缩率且耗时 < 5ms）
-fn gzip_bytes(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+/// Gzip 压缩（可指定压缩级别）
+fn gzip_bytes_with_level(raw: &[u8], level: Compression) -> Option<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), level);
     encoder.write_all(raw).ok()?;
     encoder.finish().ok()
+}
+
+/// 解析 URL query 参数（已 percent 解码）
+fn parse_query_params(url: &str) -> Vec<(String, String)> {
+    let Some((_, query)) = url.split_once('?') else {
+        return Vec::new();
+    };
+    query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            (
+                percent_decode_str(k).decode_utf8_lossy().to_string(),
+                percent_decode_str(v).decode_utf8_lossy().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn file_meta_stamp(path: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), mtime_ns))
+}
+
+/// 计算公告归档目录指纹（仅 stat .json/.pdf）
+fn compute_announcements_fingerprint(dir: &Path) -> String {
+    let target = dir.join("公告PDF");
+    let Ok(entries) = std::fs::read_dir(&target) else {
+        return "missing".to_string();
+    };
+    let mut items: Vec<(String, u64, u128)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_ascii_lowercase();
+        let relevant = (name.ends_with(".json") && !name.starts_with('_')) || lower.ends_with(".pdf");
+        if !relevant {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        items.push((name, meta.len(), mtime_ns));
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut hasher = Sha256::new();
+    for (name, len, mtime) in items {
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(len.to_le_bytes());
+        hasher.update(mtime.to_le_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
 }
 
 /// 计算资产目录元数据指纹（只 stat 文件，不读文件内容，500 文件仅 ~1–2ms）
@@ -751,6 +1372,45 @@ fn err_json(code: u16, msg: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     json_response(code, serde_json::json!({ "error": msg }).to_string())
 }
 
+fn respond_cached_payload(
+    req_headers: &[Header],
+    is_head: bool,
+    content_type: &str,
+    cache_control: &str,
+    payload: &CachedPayload,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    if etag_matches(req_headers, &payload.etag) {
+        return Response::from_data(Vec::new())
+            .with_status_code(304)
+            .with_header(header("ETag", &payload.etag))
+            .with_header(header("Cache-Control", cache_control))
+            .with_header(header("Vary", "Accept-Encoding"));
+    }
+
+    let (body, gzipped) = if is_head {
+        (Vec::new(), false)
+    } else if accepts_gzip(req_headers) {
+        if let Some(gz) = &payload.gzip {
+            (gz.as_ref().clone(), true)
+        } else {
+            (payload.raw.as_ref().clone(), false)
+        }
+    } else {
+        (payload.raw.as_ref().clone(), false)
+    };
+
+    let mut resp = Response::from_data(body)
+        .with_status_code(200)
+        .with_header(header("Content-Type", content_type))
+        .with_header(header("Cache-Control", cache_control))
+        .with_header(header("ETag", &payload.etag))
+        .with_header(header("Vary", "Accept-Encoding"));
+    if gzipped {
+        resp = resp.with_header(header("Content-Encoding", "gzip"));
+    }
+    resp
+}
+
 fn build_cached_response(
     req_headers: &[Header],
     is_head: bool,
@@ -771,7 +1431,7 @@ fn build_cached_response(
         && raw_bytes.len() >= GZIP_MIN_BYTES
         && accepts_gzip(req_headers)
     {
-        match gzip_bytes(raw_bytes) {
+        match gzip_bytes_with_level(raw_bytes, Compression::fast()) {
             Some(gz) if gz.len() < raw_bytes.len() => (gz, true),
             _ => (raw_bytes.to_vec(), false),
         }
@@ -793,11 +1453,11 @@ fn build_cached_response(
     resp
 }
 
-/// 认证：Authorization Bearer 或 Cookie 里的 token 命中名单即通过，并返回设备快照（同时节流刷新 lastSeenAtMs）
+/// 认证：Authorization Bearer 或 Cookie 里的 token 命中名单即通过，并返回设备快照（同时节流异步刷新 lastSeenAtMs）
 fn authenticate(state: &State, headers: &[Header]) -> Option<Device> {
     let token = bearer_token(headers).or_else(|| cookie_value(headers, COOKIE_NAME))?;
     let now = now_ms();
-    let mut should_persist = false;
+    let mut persist_snapshot: Option<BTreeMap<String, Device>> = None;
 
     let matched = {
         let mut devices = state.devices.lock().ok()?;
@@ -807,46 +1467,238 @@ fn authenticate(state: &State, headers: &[Header]) -> Option<Device> {
             Some(prev) => now - prev >= LAST_SEEN_THROTTLE_MS,
             None => true,
         };
+        let cloned = dev.clone();
         if need_touch {
             dev.last_seen_at_ms = Some(now);
-            should_persist = true;
+            persist_snapshot = Some(devices.clone());
         }
-        dev.clone()
+        cloned
     };
 
-    if should_persist {
+    if let Some(snapshot) = persist_snapshot {
         if let Some(dir) = state.library_path() {
-            if let Ok(devices) = state.devices.lock() {
-                let _ = save_registry(&dir, &devices);
-            }
+            std::thread::spawn(move || {
+                let _ = save_registry(&dir, &snapshot);
+            });
         }
     }
     Some(matched)
 }
 
-/// 获取资产列表 JSON（走目录指纹缓存）
-fn get_assets_index_json(state: &State, dir: &Path) -> Result<Vec<u8>, String> {
+/// 读取单文件并按 `(len, mtime_ns)` 缓存预计算的 ETag + gzip（零重复磁盘读/压缩）
+fn get_cached_file_payload(state: &State, path: &Path) -> Option<CachedPayload> {
+    let (len, mtime_ns) = file_meta_stamp(path)?;
+    let now = now_ms();
+    if let Ok(mut guard) = state.file_cache.lock() {
+        if let Some(entry) = guard.get_mut(path) {
+            if entry.len == len && entry.mtime_ns == mtime_ns {
+                entry.last_access_ms = now;
+                return Some(entry.payload.clone());
+            }
+        }
+    }
+
+    let bytes = std::fs::read(path).ok()?;
+    let payload = CachedPayload::from_vec(bytes, Compression::fast());
+
+    if let Ok(mut guard) = state.file_cache.lock() {
+        if guard.len() >= FILE_CACHE_MAX_ENTRIES && !guard.contains_key(path) {
+            let mut order: Vec<(PathBuf, i64)> = guard
+                .iter()
+                .map(|(k, v)| (k.clone(), v.last_access_ms))
+                .collect();
+            order.sort_by_key(|(_, ts)| *ts);
+            let remove_count = (FILE_CACHE_MAX_ENTRIES / 2).min(order.len());
+            for (old_key, _) in order.into_iter().take(remove_count) {
+                guard.remove(&old_key);
+            }
+        }
+        guard.insert(
+            path.to_path_buf(),
+            FileCachedPayload {
+                len,
+                mtime_ns,
+                last_access_ms: now,
+                payload: payload.clone(),
+            },
+        );
+    }
+
+    Some(payload)
+}
+
+/// 读旁路 JSON 文件（走 `file_cache`）；缺失/非合法 JSON 返回 `"{}"`
+fn read_sidecar_cached_string(state: &State, path: &Path) -> String {
+    let Some(payload) = get_cached_file_payload(state, path) else {
+        return "{}".to_string();
+    };
+    let Ok(text) = String::from_utf8(payload.raw.as_ref().clone()) else {
+        return "{}".to_string();
+    };
+    if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
+        text
+    } else {
+        "{}".to_string()
+    }
+}
+
+/// 获取资产列表预压缩载荷（走目录指纹缓存）
+fn get_assets_index_payload(state: &State, dir: &Path) -> Result<(String, CachedPayload), String> {
     let fp = compute_assets_fingerprint(dir)?;
     if let Ok(guard) = state.assets_cache.lock() {
         if let Some(cached) = guard.as_ref() {
             if cached.dir == dir && cached.fingerprint == fp {
-                return Ok(cached.json.clone());
+                return Ok((fp, cached.payload.clone()));
             }
         }
     }
     let infos = scan_asset_library_blocking(dir.to_string_lossy().to_string())?;
-    let json = serialize_infos(&infos).into_bytes();
+    let payload = CachedPayload::from_vec(serialize_infos(&infos).into_bytes(), Compression::fast());
     if let Ok(mut guard) = state.assets_cache.lock() {
-        *guard = Some(AssetsIndexCache {
+        *guard = Some(DirCachedPayload {
             dir: dir.to_path_buf(),
-            fingerprint: fp,
-            json: json.clone(),
+            fingerprint: fp.clone(),
+            payload: payload.clone(),
         });
     }
-    Ok(json)
+    Ok((fp, payload))
 }
 
-/// 提供移动端前端静态资源（纯 UI 外壳，绝不含业务数据）
+/// 获取公告列表预压缩载荷（走公告目录指纹缓存）
+fn get_announcements_payload(state: &State, dir: &Path) -> Result<CachedPayload, String> {
+    let fp = compute_announcements_fingerprint(dir);
+    if let Ok(guard) = state.announcements_cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.dir == dir && cached.fingerprint == fp {
+                return Ok(cached.payload.clone());
+            }
+        }
+    }
+    let infos = crate::announcements::scan_announcements_blocking(dir.to_string_lossy().to_string())?;
+    let json = serde_json::to_string(&infos).unwrap_or_else(|_| "[]".to_string());
+    let payload = CachedPayload::from_vec(json.into_bytes(), Compression::fast());
+    if let Ok(mut guard) = state.announcements_cache.lock() {
+        *guard = Some(DirCachedPayload {
+            dir: dir.to_path_buf(),
+            fingerprint: fp,
+            payload: payload.clone(),
+        });
+    }
+    Ok(payload)
+}
+
+fn stamp_key(path: &Path) -> String {
+    match file_meta_stamp(path) {
+        Some((len, mtime)) => format!("{len}:{mtime}"),
+        None => "missing".to_string(),
+    }
+}
+
+/// 获取 `/api/bootstrap` 聚合首屏预压缩载荷（直接复用 `assets_payload.raw`，避免二次解析）
+fn get_bootstrap_payload(
+    state: &State,
+    dir: &Path,
+    device: &Device,
+) -> Result<CachedPayload, String> {
+    let (assets_fp, assets_payload) = get_assets_index_payload(state, dir)?;
+    let meta_path = dir.join(ASSET_META_FILE);
+    let tags_path = dir.join(ASSET_TAGS_FILE);
+    let tag_groups_path = dir.join(TAG_GROUPS_FILE);
+    let facet_vocab_path = dir.join(FACET_VOCAB_FILE);
+    let facet_values_path = dir.join(FACET_VALUES_FILE);
+    let fields_path = dir.join(CUSTOM_FIELDS_FILE);
+
+    let (ws_products, ws_updated_at) = state
+        .workspace_products
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| (Vec::new(), 0));
+    let allow_lab_writes = state
+        .config
+        .lock()
+        .map(|c| c.allow_lab_writes)
+        .unwrap_or(false);
+
+    let combined_fp = format!(
+        "{assets_fp}|{}|{}|{}|{}|{}|{}|{ws_updated_at}|{allow_lab_writes}|{}|{}",
+        stamp_key(&meta_path),
+        stamp_key(&tags_path),
+        stamp_key(&tag_groups_path),
+        stamp_key(&facet_vocab_path),
+        stamp_key(&facet_values_path),
+        stamp_key(&fields_path),
+        device.name,
+        device.created_at_ms,
+    );
+
+    if let Ok(guard) = state.bootstrap_cache.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.dir == dir
+                && cached.device_id == device.id
+                && cached.fingerprint == combined_fp
+            {
+                return Ok(cached.payload.clone());
+            }
+        }
+    }
+
+    let device_json = serde_json::to_string(device).unwrap_or_else(|_| "null".to_string());
+    let meta_json = read_sidecar_cached_string(state, &meta_path);
+    let tags_json = read_sidecar_cached_string(state, &tags_path);
+    let tag_groups_json = read_sidecar_cached_string(state, &tag_groups_path);
+    let facet_vocab_json = read_sidecar_cached_string(state, &facet_vocab_path);
+    let facet_values_json = read_sidecar_cached_string(state, &facet_values_path);
+    let field_groups_json = read_sidecar_cached_string(state, &fields_path);
+    let ws_products_json = serde_json::to_string(&ws_products).unwrap_or_else(|_| "[]".to_string());
+
+    let mut raw = Vec::with_capacity(
+        assets_payload.raw.len()
+            + meta_json.len()
+            + tags_json.len()
+            + tag_groups_json.len()
+            + facet_vocab_json.len()
+            + facet_values_json.len()
+            + field_groups_json.len()
+            + ws_products_json.len()
+            + 256,
+    );
+    raw.extend_from_slice(br#"{"authenticated":true,"device":"#);
+    raw.extend_from_slice(device_json.as_bytes());
+    raw.extend_from_slice(br#","capabilities":{"labWrites":"#);
+    raw.extend_from_slice(if allow_lab_writes { b"true" } else { b"false" });
+    raw.extend_from_slice(br#"},"assets":"#);
+    raw.extend_from_slice(&assets_payload.raw);
+    raw.extend_from_slice(br#","meta":"#);
+    raw.extend_from_slice(meta_json.as_bytes());
+    raw.extend_from_slice(br#","tags":"#);
+    raw.extend_from_slice(tags_json.as_bytes());
+    raw.extend_from_slice(br#","tagGroups":"#);
+    raw.extend_from_slice(tag_groups_json.as_bytes());
+    raw.extend_from_slice(br#","facets":{"vocab":"#);
+    raw.extend_from_slice(facet_vocab_json.as_bytes());
+    raw.extend_from_slice(br#","values":"#);
+    raw.extend_from_slice(facet_values_json.as_bytes());
+    raw.extend_from_slice(br#"},"fieldGroups":"#);
+    raw.extend_from_slice(field_groups_json.as_bytes());
+    raw.extend_from_slice(br#","workspace":{"products":"#);
+    raw.extend_from_slice(ws_products_json.as_bytes());
+    raw.extend_from_slice(br#","updatedAtMs":"#);
+    raw.extend_from_slice(ws_updated_at.to_string().as_bytes());
+    raw.extend_from_slice(br#"}}"#);
+
+    let payload = CachedPayload::from_vec(raw, Compression::fast());
+    if let Ok(mut guard) = state.bootstrap_cache.lock() {
+        *guard = Some(BootstrapCachedPayload {
+            dir: dir.to_path_buf(),
+            device_id: device.id.clone(),
+            fingerprint: combined_fp,
+            payload: payload.clone(),
+        });
+    }
+    Ok(payload)
+}
+
+/// 提供移动端前端静态资源（纯 UI 外壳，绝不含业务数据，预压缩 + ETag 常驻缓存）
 fn serve_static_shell(
     req_headers: &[Header],
     is_head: bool,
@@ -863,15 +1715,30 @@ fn serve_static_shell(
         return None;
     }
 
+    // 优先尝试外部热覆盖目录（支持 npm run sync:mobile 零 Rust 编译热更新）
+    if let Some(override_dir) = resolve_mobile_override_dir() {
+        if let Some(resp) = serve_override_static_file(&override_dir, req_headers, is_head, normalized) {
+            return Some(resp);
+        }
+    }
+
     if let Some((bytes, mime)) = get_embedded_mobile_asset(normalized) {
-        let cc = if normalized == "sw.js" || normalized == "version.json" {
-            "no-store, max-age=0"
-        } else if normalized.starts_with("assets/") {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-cache"
+        let cc = mobile_static_cache_control(normalized);
+        let cached = static_shell_cache()
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(normalized).cloned());
+        let payload = match cached {
+            Some(p) => p,
+            None => {
+                let p = CachedPayload::from_vec(bytes.to_vec(), Compression::default());
+                if let Ok(mut guard) = static_shell_cache().lock() {
+                    guard.insert(normalized.to_string(), p.clone());
+                }
+                p
+            }
         };
-        return Some(build_cached_response(req_headers, is_head, mime, cc, bytes));
+        return Some(respond_cached_payload(req_headers, is_head, mime, cc, &payload));
     }
 
     // 未构建 mobile-dist 时，根路径回退到内建配对引导页
@@ -944,16 +1811,28 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
     let Some(device) = authenticate(state, req.headers()) else {
         return err_json(401, "未配对或凭证已失效");
     };
+    // B 类受控写回（ADR-0007）：仅白名单仿真/设计方案路径允许 PUT/DELETE，A 类主数据始终 405
+    if let Some(resp) = handle_lab_write(state, req, seg.as_slice()) {
+        return resp;
+    }
     if req.method() != &Method::Get && req.method() != &Method::Head {
         return err_json(405, "只读服务：不提供写端点");
     }
 
     if seg.as_slice() == ["api", "auth", "status"] {
+        let allow_lab_writes = state
+            .config
+            .lock()
+            .map(|c| c.allow_lab_writes)
+            .unwrap_or(false);
         return json_response(
             200,
             serde_json::json!({
                 "authenticated": true,
                 "device": device,
+                "capabilities": {
+                    "labWrites": allow_lab_writes
+                }
             })
             .to_string(),
         );
@@ -1008,24 +1887,14 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
         let body = match reg_root {
             Some(root_dir) => {
                 let sidecar_path = root_dir.join(crate::regulations::SIDECAR_NAME);
-                match std::fs::read_to_string(&sidecar_path) {
-                    Ok(text) => serde_json::json!({
-                        "configured": true,
-                        "sidecar": parse_sidecar(&text),
-                    })
-                    .to_string(),
-                    Err(_) => serde_json::json!({
-                        "configured": true,
-                        "sidecar": { "records": [] },
-                    })
-                    .to_string(),
+                let sidecar_json = read_sidecar_cached_string(state, &sidecar_path);
+                if sidecar_json == "{}" {
+                    r#"{"configured":true,"sidecar":{"records":[]}}"#.to_string()
+                } else {
+                    format!(r#"{{"configured":true,"sidecar":{sidecar_json}}}"#)
                 }
             }
-            None => serde_json::json!({
-                "configured": false,
-                "sidecar": { "records": [] },
-            })
-            .to_string(),
+            None => r#"{"configured":false,"sidecar":{"records":[]}}"#.to_string(),
         };
         return build_cached_response(
             req.headers(),
@@ -1041,29 +1910,95 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
     };
 
     match seg.as_slice() {
-        ["api", "assets"] => match get_assets_index_json(state, &dir) {
-            Ok(bytes) => build_cached_response(
+        ["api", "bootstrap"] => match get_bootstrap_payload(state, &dir, &device) {
+            Ok(payload) => respond_cached_payload(
                 req.headers(),
                 is_head,
                 "application/json; charset=utf-8",
                 "private, no-cache",
-                &bytes,
+                &payload,
             ),
             Err(e) => err_json(500, &e),
         },
+        ["api", "assets"] => match get_assets_index_payload(state, &dir) {
+            Ok((_, payload)) => respond_cached_payload(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                &payload,
+            ),
+            Err(e) => err_json(500, &e),
+        },
+        ["api", "assets", "batch"] => {
+            let mut seen = HashSet::new();
+            let mut files = Vec::new();
+            for (k, v) in parse_query_params(&url) {
+                if k == "file" && !v.is_empty() && seen.insert(v.clone()) {
+                    files.push(v);
+                }
+            }
+            if files.is_empty() || files.len() > MAX_BATCH_ASSET_FILES {
+                return err_json(400, "批量请求需提供 1–20 个 file 参数");
+            }
+            for f in &files {
+                if !is_safe_asset_file_name(f) {
+                    return err_json(400, "非法文件名");
+                }
+            }
+
+            let mut out = String::with_capacity(files.len() * 2048);
+            out.push_str(r#"{"items":{"#);
+            let mut first_item = true;
+            let mut missing: Vec<String> = Vec::new();
+
+            for f in files {
+                let Some(payload) = get_cached_file_payload(state, &dir.join(&f)) else {
+                    missing.push(f);
+                    continue;
+                };
+                let Ok(text) = std::str::from_utf8(&payload.raw) else {
+                    missing.push(f);
+                    continue;
+                };
+                if serde_json::from_str::<serde::de::IgnoredAny>(text).is_err() {
+                    missing.push(f);
+                    continue;
+                }
+                if !first_item {
+                    out.push(',');
+                }
+                first_item = false;
+                let key_json = serde_json::to_string(&f).unwrap_or_else(|_| "\"\"".to_string());
+                out.push_str(&key_json);
+                out.push(':');
+                out.push_str(text);
+            }
+            out.push_str(r#"},"missing":"#);
+            out.push_str(&serde_json::to_string(&missing).unwrap_or_else(|_| "[]".to_string()));
+            out.push('}');
+
+            build_cached_response(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                out.as_bytes(),
+            )
+        }
         ["api", "assets", file] => {
             if !is_safe_asset_file_name(file) {
                 return err_json(400, "非法文件名");
             }
-            match std::fs::read(dir.join(file)) {
-                Ok(bytes) => build_cached_response(
+            match get_cached_file_payload(state, &dir.join(file)) {
+                Some(payload) => respond_cached_payload(
                     req.headers(),
                     is_head,
                     "application/json; charset=utf-8",
                     "private, no-cache",
-                    &bytes,
+                    &payload,
                 ),
-                Err(_) => err_json(404, "资产不存在"),
+                None => err_json(404, "资产不存在"),
             }
         }
         ["api", "assets", file, "history"] => {
@@ -1103,7 +2038,7 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
             }
         }
         ["api", "field-groups"] => {
-            let body = read_sidecar(&dir, CUSTOM_FIELDS_FILE);
+            let body = read_sidecar_cached_string(state, &dir.join(CUSTOM_FIELDS_FILE));
             build_cached_response(
                 req.headers(),
                 is_head,
@@ -1113,7 +2048,7 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
             )
         }
         ["api", "bid-mappings"] => {
-            let body = read_sidecar(&dir, BID_MAPPINGS_FILE);
+            let body = read_sidecar_cached_string(state, &dir.join(BID_MAPPINGS_FILE));
             build_cached_response(
                 req.headers(),
                 is_head,
@@ -1152,36 +2087,29 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
                 body.as_bytes(),
             )
         }
-        ["api", "announcements"] => {
-            match crate::announcements::scan_announcements_blocking(
-                dir.to_string_lossy().to_string(),
-            ) {
-                Ok(infos) => {
-                    let body = serde_json::to_string(&infos).unwrap_or_else(|_| "[]".to_string());
-                    build_cached_response(
-                        req.headers(),
-                        is_head,
-                        "application/json; charset=utf-8",
-                        "private, no-cache",
-                        body.as_bytes(),
-                    )
-                }
-                Err(e) => err_json(500, &e),
-            }
-        }
+        ["api", "announcements"] => match get_announcements_payload(state, &dir) {
+            Ok(payload) => respond_cached_payload(
+                req.headers(),
+                is_head,
+                "application/json; charset=utf-8",
+                "private, no-cache",
+                &payload,
+            ),
+            Err(e) => err_json(500, &e),
+        },
         ["api", "announcements", "record", file] => {
             if !is_safe_announcement_json(file) {
                 return err_json(400, "非法公告文件名");
             }
-            match std::fs::read(dir.join("公告PDF").join(file)) {
-                Ok(bytes) => build_cached_response(
+            match get_cached_file_payload(state, &dir.join("公告PDF").join(file)) {
+                Some(payload) => respond_cached_payload(
                     req.headers(),
                     is_head,
                     "application/json; charset=utf-8",
                     "private, no-cache",
-                    &bytes,
+                    &payload,
                 ),
-                Err(_) => err_json(404, "公告记录不存在"),
+                None => err_json(404, "公告记录不存在"),
             }
         }
         ["api", "announcements", "pdf", file] => {
@@ -1237,7 +2165,7 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
             )
         }
         ["api", "meta"] => {
-            let body = read_sidecar(&dir, ASSET_META_FILE);
+            let body = read_sidecar_cached_string(state, &dir.join(ASSET_META_FILE));
             build_cached_response(
                 req.headers(),
                 is_head,
@@ -1454,16 +2382,26 @@ fn start_server(state: Arc<State>, preferred_port: u16) -> Result<u16, String> {
 // Tauri 命令
 // ============================================================
 
-/// 读取内嵌移动端构建标识（`version.json` → `v{version} · {buildId}`），与手机端展示逐字一致
+/// 读取移动端构建标识（`version.json` → `v{version} · {buildId}`），优先读外部热覆盖目录，确保桌面与手机一致
 fn embedded_mobile_ui_version() -> Option<String> {
-    let (bytes, _) = get_embedded_mobile_asset("version.json")?;
-    let val: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    let version = val.get("version").and_then(|v| v.as_str())?.trim();
-    let build_id = val.get("buildId").and_then(|v| v.as_str())?.trim();
-    if version.is_empty() || build_id.is_empty() {
-        return None;
+    let parse_version = |bytes: &[u8]| -> Option<String> {
+        let val: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        let version = val.get("version").and_then(|v| v.as_str())?.trim();
+        let build_id = val.get("buildId").and_then(|v| v.as_str())?.trim();
+        if version.is_empty() || build_id.is_empty() {
+            return None;
+        }
+        Some(format!("v{version} · {build_id}"))
+    };
+    if let Some(override_dir) = resolve_mobile_override_dir() {
+        if let Ok(bytes) = std::fs::read(override_dir.join("version.json")) {
+            if let Some(v) = parse_version(&bytes) {
+                return Some(v);
+            }
+        }
     }
-    Some(format!("v{version} · {build_id}"))
+    let (bytes, _) = get_embedded_mobile_asset("version.json")?;
+    parse_version(bytes)
 }
 
 #[derive(Serialize)]
@@ -1475,6 +2413,8 @@ pub struct MobileStatus {
     /// 一键关断开关的状态（true = 已暂停，手机会看到离线页）
     pub paused: bool,
     pub auto_start: bool,
+    /// 是否允许远程受控保存 B 类设计与仿真方案（ADR-0007）
+    pub allow_lab_writes: bool,
     pub device_count: usize,
     /// 已配对设备列表（不含明文 token），按配对时间倒序
     pub devices: Vec<Device>,
@@ -1523,6 +2463,15 @@ pub(crate) fn remember_library_path(dir: &Path) {
             *c = cfg;
         }
         if let Ok(mut cache) = state.assets_cache.lock() {
+            *cache = None;
+        }
+        if let Ok(mut cache) = state.announcements_cache.lock() {
+            *cache = None;
+        }
+        if let Ok(mut cache) = state.file_cache.lock() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = state.bootstrap_cache.lock() {
             *cache = None;
         }
     }
@@ -1655,6 +2604,16 @@ pub async fn start_mobile_server(library_path: String) -> Result<u16, String> {
     if let Ok(mut g) = running_port_slot().lock() {
         *g = Some(port);
     }
+    // 后台预热资产索引与预压缩缓存，使首个手机请求即命中热缓存
+    {
+        let state_warm = state.clone();
+        let dir_warm = dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("mobile-cache-warm".to_string())
+            .spawn(move || {
+                let _ = get_assets_index_payload(&state_warm, &dir_warm);
+            });
+    }
     // 中继配置跟着资产库走；启用中就自动连上（幂等，重复启动只重连）
     crate::mobile_relay::load_and_start(&dir, port);
     notify_status_changed();
@@ -1719,6 +2678,18 @@ pub async fn set_mobile_server_enabled(enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// 切换是否允许远程受控保存 B 类设计与仿真方案（ADR-0007；A 类主数据始终只读）
+#[tauri::command]
+pub async fn set_mobile_allow_lab_writes(enabled: bool) -> Result<(), String> {
+    let state = global_state();
+    if let Ok(mut c) = state.config.lock() {
+        c.allow_lab_writes = enabled;
+    }
+    persist_current_config(&state)?;
+    notify_status_changed();
+    Ok(())
+}
+
 /// 服务状态（供界面显示「正在对手机开放」指示与设备清单）
 #[tauri::command]
 pub async fn mobile_server_status(library_path: Option<String>) -> Result<MobileStatus, String> {
@@ -1746,6 +2717,7 @@ pub async fn mobile_server_status(library_path: Option<String>) -> Result<Mobile
         preferred_port: cfg.preferred_port,
         paused: state.paused.load(Ordering::SeqCst),
         auto_start,
+        allow_lab_writes: cfg.allow_lab_writes,
         device_count: devices.len(),
         devices,
         public_url: effective_public_url(&state),
@@ -2095,6 +3067,7 @@ mod tests {
             auto_start: true,
             auto_start_explicit: true,
             paused: false,
+            allow_lab_writes: false,
             regulation_root: Some("/tmp/regs".into()),
         };
         save_config(&dir, &cfg).unwrap();
@@ -2102,6 +3075,7 @@ mod tests {
         assert_eq!(loaded_cfg.preferred_port, 18888);
         assert_eq!(loaded_cfg.public_url.as_deref(), Some("https://vp.example.com"));
         assert!(loaded_cfg.auto_start);
+        assert!(!loaded_cfg.allow_lab_writes);
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2979,6 +3953,384 @@ mod tests {
         assert!(ids.contains(&"custom-b"));
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn send_with_method(
+        port: u16,
+        method: &str,
+        path: &str,
+        token: &str,
+        extra_headers: &str,
+        body: &str,
+    ) -> (u16, String, String) {
+        raw_http(
+            port,
+            &format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                 Cookie: {COOKIE_NAME}={token}\r\n\
+                 Content-Type: application/json\r\n\
+                 {extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    }
+
+    #[test]
+    fn dock_fit_controlled_write_conflict_and_soft_delete() {
+        let dir = temp_dir("dock-fit-write");
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "DOCKW001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"DOCKW001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        let body1 = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "sc-1",
+            "name": "测试月台 A",
+            "updatedAt": "2026-12-29T10:00:00.000Z"
+        })
+        .to_string();
+        let csrf = format!("{CLIENT_CSRF_HEADER}: 1\r\n");
+
+        // 新建成功
+        let (c, _, _) = send_with_method(port, "PUT", "/api/dock-fit/scenarios/sc-1", &token, &csrf, &body1);
+        assert_eq!(c, 200);
+        let (c, _, b) = get(port, "/api/dock-fit/scenarios", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("测试月台 A"));
+
+        // 乐观锁冲突 → 409，不覆盖磁盘
+        let body_stale = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "sc-1",
+            "name": "过期覆盖",
+            "updatedAt": "2026-12-29T11:00:00.000Z"
+        })
+        .to_string();
+        let stale_hdr = format!("{csrf}{EXPECTED_UPDATED_AT_HEADER}: 2026-12-29T09:00:00.000Z\r\n");
+        let (c, _, b) = send_with_method(port, "PUT", "/api/dock-fit/scenarios/sc-1", &token, &stale_hdr, &body_stale);
+        assert_eq!(c, 409);
+        assert!(b.contains("CONFLICT"));
+        let (_, _, b_after) = get(port, "/api/dock-fit/scenarios", Some(&token));
+        assert!(b_after.contains("测试月台 A"));
+        assert!(!b_after.contains("过期覆盖"));
+
+        // 匹配 updatedAt → 200 更新成功
+        let ok_hdr = format!("{csrf}{EXPECTED_UPDATED_AT_HEADER}: 2026-12-29T10:00:00.000Z\r\n");
+        let body2 = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "sc-1",
+            "name": "测试月台 A-v2",
+            "updatedAt": "2026-12-29T12:00:00.000Z"
+        })
+        .to_string();
+        let (c, _, _) = send_with_method(port, "PUT", "/api/dock-fit/scenarios/sc-1", &token, &ok_hdr, &body2);
+        assert_eq!(c, 200);
+
+        // 软删除 → 移入 .trash/ 并从 GET 列表移除
+        let (c, _, b) = send_with_method(port, "DELETE", "/api/dock-fit/scenarios/sc-1", &token, &csrf, "");
+        assert_eq!(c, 200);
+        assert!(b.contains("\"deleted\":true"));
+        let (_, _, b_list) = get(port, "/api/dock-fit/scenarios", Some(&token));
+        assert_eq!(b_list, "[]");
+        assert!(dir.join(DOCK_FIT_DIR).join(".trash").is_dir());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cargo_box_controlled_write_and_soft_delete() {
+        let dir = temp_dir("cargo-box-write");
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "CARGOW01".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"CARGOW01"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+        let csrf = format!("{CLIENT_CSRF_HEADER}: 1\r\n");
+
+        let proj = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "proj-1",
+            "name": "货箱项目 1",
+            "updatedAt": "2026-12-29T10:00:00.000Z"
+        })
+        .to_string();
+        let scheme = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "sch-1",
+            "projectId": "proj-1",
+            "name": "双飞翼方案",
+            "updatedAt": "2026-12-29T10:05:00.000Z"
+        })
+        .to_string();
+
+        let (c, _, _) = send_with_method(port, "PUT", "/api/cargo-box/projects/proj-1", &token, &csrf, &proj);
+        assert_eq!(c, 200);
+        let (c, _, _) = send_with_method(port, "PUT", "/api/cargo-box/projects/proj-1/schemes/sch-1", &token, &csrf, &scheme);
+        assert_eq!(c, 200);
+
+        let (c, _, b) = get(port, "/api/cargo-box/projects", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("货箱项目 1"));
+        assert!(b.contains("双飞翼方案"));
+
+        let (c, _, _) = send_with_method(port, "DELETE", "/api/cargo-box/projects/proj-1/schemes/sch-1", &token, &csrf, "");
+        assert_eq!(c, 200);
+        assert!(dir.join(CARGO_BOX_DIR).join(".trash").is_dir());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn adas_scenario_controlled_write_rejects_preset_and_traversal() {
+        let dir = temp_dir("adas-write");
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "ADASW001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"ADASW001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+        let csrf = format!("{CLIENT_CSRF_HEADER}: 1\r\n");
+
+        let body = serde_json::json!({ "id": "custom-1", "title": "远程智驾场景" }).to_string();
+        let (c, _, _) = send_with_method(port, "PUT", "/api/adas-scenario/scenarios/custom-1", &token, &csrf, &body);
+        assert_eq!(c, 200);
+        let (c, _, b) = get(port, "/api/adas-scenario/scenarios", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b.contains("远程智驾场景"));
+
+        // 内置预设只读
+        let (c, _, _) = send_with_method(port, "PUT", "/api/adas-scenario/scenarios/preset-demo", &token, &csrf, &body);
+        assert_eq!(c, 400);
+
+        // 软删场景目录
+        let (c, _, _) = send_with_method(port, "DELETE", "/api/adas-scenario/scenarios/custom-1", &token, &csrf, "");
+        assert_eq!(c, 200);
+        let (_, _, b) = get(port, "/api/adas-scenario/scenarios", Some(&token));
+        assert_eq!(b, "[]");
+        assert!(dir.join(ADAS_SCENARIOS_DIR).join(".trash").is_dir());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn lab_writes_enforce_csrf_toggle_and_aclass_readonly() {
+        let dir = temp_dir("lab-write-guards");
+        write_asset(&dir, "车A.json", "车 A");
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "GUARD001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"GUARD001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+        let csrf = format!("{CLIENT_CSRF_HEADER}: 1\r\n");
+
+        let body = serde_json::json!({ "schemaVersion": 1, "id": "s1", "name": "月台" }).to_string();
+
+        // 缺少 CSRF 自定义头 → 403
+        let (c, _, _) = send_with_method(port, "PUT", "/api/dock-fit/scenarios/s1", &token, "", &body);
+        assert_eq!(c, 403);
+
+        // 关闭桌面开关 → 403，且 /api/auth/status capabilities.labWrites == false
+        state.config.lock().unwrap().allow_lab_writes = false;
+        let (c, _, auth_body) = get(port, "/api/auth/status", Some(&token));
+        assert_eq!(c, 200);
+        assert!(auth_body.contains("\"labWrites\":false"));
+        let (c, _, _) = send_with_method(port, "PUT", "/api/dock-fit/scenarios/s1", &token, &csrf, &body);
+        assert_eq!(c, 403);
+
+        // 重新打开后，A 类主数据仍一律 405
+        state.config.lock().unwrap().allow_lab_writes = true;
+        for (method, path) in [
+            ("PUT", "/api/assets"),
+            ("DELETE", "/api/assets"),
+            ("PUT", "/api/tags"),
+            ("DELETE", "/api/meta"),
+            ("POST", "/api/dock-fit/scenarios"),
+            ("POST", "/api/cargo-box/projects"),
+        ] {
+            let (c, _, _) = send_with_method(port, method, path, &token, &csrf, "{}");
+            assert_eq!(c, 405, "{method} {path} 必须始终 405");
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bootstrap_endpoint_aggregates_all_readonly_data_and_supports_etag_gzip() {
+        let dir = temp_dir("bootstrap");
+        write_asset(&dir, "车A.json", "车 A");
+        write_asset(&dir, "车B.json", "车 B");
+        std::fs::write(dir.join(ASSET_META_FILE), r#"{"车A.json":{"status":"active"}}"#).unwrap();
+        std::fs::write(dir.join(ASSET_TAGS_FILE), r#"{"车A.json":["主力"]}"#).unwrap();
+        std::fs::write(dir.join(CUSTOM_FIELDS_FILE), r#"{"groups":[{"id":"g1","name":"核心","fields":["车辆型号"]}]}"#).unwrap();
+
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+
+        // 未认证 401
+        let (c, _, _) = get(port, "/api/bootstrap", None);
+        assert_eq!(c, 401);
+
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "BOOT0001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"BOOT0001","name":"测试机"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        // 非 GET 必须 405
+        let (c, _, _) = send_with_method(port, "POST", "/api/bootstrap", &token, "", "{}");
+        assert_eq!(c, 405);
+
+        // 正常拉取（gzip）
+        let (c, h, raw_body) = raw_http_bytes(
+            port,
+            &format!(
+                "GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {COOKIE_NAME}={token}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(c, 200);
+        let etag = header_from_head(&h, "ETag").expect("应返回 ETag");
+        let is_gz = header_from_head(&h, "Content-Encoding").as_deref() == Some("gzip");
+        let json_text = if is_gz {
+            let mut dec = GzDecoder::new(raw_body.as_slice());
+            let mut s = String::new();
+            dec.read_to_string(&mut s).unwrap();
+            s
+        } else {
+            String::from_utf8(raw_body).unwrap()
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+        assert_eq!(parsed["authenticated"], true);
+        assert_eq!(parsed["device"]["name"], "测试机");
+        assert_eq!(parsed["assets"].as_array().map(|a| a.len()), Some(2));
+        assert_eq!(parsed["tags"]["车A.json"][0], "主力");
+        assert_eq!(parsed["meta"]["车A.json"]["status"], "active");
+        assert_eq!(parsed["fieldGroups"]["groups"][0]["id"], "g1");
+
+        // ETag 304 复用
+        let (c304, _, body304) = raw_http_bytes(
+            port,
+            &format!(
+                "GET /api/bootstrap HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {COOKIE_NAME}={token}\r\nIf-None-Match: {etag}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(c304, 304);
+        assert!(body304.is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn assets_batch_endpoint_returns_multiple_items_and_guards_traversal() {
+        let dir = temp_dir("batch");
+        write_asset(&dir, "车A.json", "车 A");
+        write_asset(&dir, "车B.json", "车 B");
+
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "BATCH001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"BATCH001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        // 非 GET 必须 405
+        let (c, _, _) = send_with_method(port, "PUT", "/api/assets/batch?file=%E8%BDA.json", &token, "", "{}");
+        assert_eq!(c, 405);
+
+        // 正常多车合并 + missing
+        let path = "/api/assets/batch?file=%E8%BD%A6A.json&file=%E8%BD%A6B.json&file=%E4%B8%8D%E5%AD%98%E5%9C%A8.json&file=%E8%BD%A6A.json";
+        let (c, _, body) = get(port, path, Some(&token));
+        assert_eq!(c, 200, "实际响应: {body}");
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["items"]["车A.json"]["productName"], "车 A");
+        assert_eq!(parsed["items"]["车B.json"]["productName"], "车 B");
+        assert_eq!(parsed["missing"], serde_json::json!(["不存在.json"]));
+
+        // 路径穿越必须 400
+        let (c, _, _) = get(port, "/api/assets/batch?file=..%2Fsecret.json", Some(&token));
+        assert_eq!(c, 400);
+
+        // 空参数必须 400
+        let (c, _, _) = get(port, "/api/assets/batch", Some(&token));
+        assert_eq!(c, 400);
+
+        // 超过 20 个必须 400
+        let too_many = (0..21)
+            .map(|i| format!("file=c{i}.json"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let (c, _, _) = get(port, &format!("/api/assets/batch?{too_many}"), Some(&token));
+        assert_eq!(c, 400);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn file_cache_invalidates_on_disk_update() {
+        let dir = temp_dir("file-cache");
+        write_asset(&dir, "车A.json", "旧版本车A");
+        let state = Arc::new(State::new(Some(dir.clone())));
+        let port = start_server(state.clone(), 0).unwrap();
+        *state.pairing.lock().unwrap() =
+            Some(PairingCode { code: "CACHE001".into(), expires_at_ms: now_ms() + 60_000 });
+        let (c, h, _) = post(port, "/api/pair", r#"{"code":"CACHE001"}"#);
+        assert_eq!(c, 200);
+        let token = token_from_set_cookie(&h).unwrap();
+
+        let (c, _, b1) = get(port, "/api/assets/%E8%BD%A6A.json", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b1.contains("旧版本车A"));
+
+        // 改写文件内容（长度不同保证同毫秒文件系统也失效）
+        write_asset(&dir, "车A.json", "全新升级版本车A-2026");
+        let (c, _, b2) = get(port, "/api/assets/%E8%BD%A6A.json", Some(&token));
+        assert_eq!(c, 200);
+        assert!(b2.contains("全新升级版本车A-2026"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn mobile_override_dir_serves_updated_files_and_blocks_traversal() {
+        let root = temp_dir("mobile-override-parent");
+        let dist = root.join("override");
+        std::fs::create_dir_all(dist.join("assets")).unwrap();
+        std::fs::write(dist.join("index.html"), "<html>v1-override</html>").unwrap();
+        std::fs::write(root.join("secret.txt"), "top-secret").unwrap();
+
+        let headers = Vec::new();
+        let resp1 = serve_override_static_file(&dist, &headers, false, "index.html").expect("应命中覆盖文件");
+        assert_eq!(resp1.status_code().0, 200);
+        let mut body1 = String::new();
+        resp1.into_reader().read_to_string(&mut body1).unwrap();
+        assert_eq!(body1, "<html>v1-override</html>");
+
+        // 更新文件（长度变化保证同毫秒也能失效刷新）
+        std::fs::write(dist.join("index.html"), "<html>v2-override-updated</html>").unwrap();
+        let resp2 = serve_override_static_file(&dist, &headers, false, "index.html").expect("应刷新覆盖文件");
+        let mut body2 = String::new();
+        resp2.into_reader().read_to_string(&mut body2).unwrap();
+        assert_eq!(body2, "<html>v2-override-updated</html>");
+
+        // 严禁路径穿越
+        assert!(serve_override_static_file(&dist, &headers, false, "../secret.txt").is_none());
+        assert!(serve_override_static_file(&dist, &headers, false, "assets/../../secret.txt").is_none());
+        assert!(serve_override_static_file(&dist, &headers, false, "/etc/passwd").is_none());
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

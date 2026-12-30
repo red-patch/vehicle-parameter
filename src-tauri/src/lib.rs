@@ -45,11 +45,11 @@ fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     .build(app)?;
 
   // ⌘Q 退出：交由 background::request_quit 决定直接退出或提示转为后台运行。
-  let quit_item = MenuItemBuilder::with_id(QUIT_MENU_ID, "退出 整车产品工作台 VPW")
+  let quit_item = MenuItemBuilder::with_id(QUIT_MENU_ID, "退出 VPW")
     .accelerator("CmdOrCtrl+Q")
     .build(app)?;
 
-  let app_menu = SubmenuBuilder::new(app, "整车产品工作台 VPW")
+  let app_menu = SubmenuBuilder::new(app, "VPW")
     .about(None)
     .separator()
     .item(&settings_item)
@@ -160,6 +160,7 @@ pub fn run() {
       mobile::set_mobile_auto_start,
       mobile::set_mobile_preferred_port,
       mobile::set_mobile_server_enabled,
+      mobile::set_mobile_allow_lab_writes,
       mobile::mobile_server_status,
       mobile::create_mobile_pairing_code,
       mobile::revoke_mobile_device,

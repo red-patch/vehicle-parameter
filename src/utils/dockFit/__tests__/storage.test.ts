@@ -76,6 +76,36 @@ describe('dockFit storage driver', () => {
     expect(saved.vehicle.parkingDistanceMm).toBe(200);
   });
 
+  it('原子写入不使用前导点隐藏临时文件，兼容 Tauri fs:scope 权限拦截', async () => {
+    const { driver, files } = createMemoryDriver();
+    const guardDot = (p: string) => {
+      if ((p.split('/').pop() ?? '').startsWith('.')) {
+        throw new Error(`forbidden path: ${p}`);
+      }
+    };
+    const scopedDriver: DockFitFsDriver = {
+      ...driver,
+      writeTextFile: async (p, c) => {
+        guardDot(p);
+        await driver.writeTextFile(p, c);
+      },
+      rename: async (o, n) => {
+        guardDot(o);
+        guardDot(n);
+        await driver.rename(o, n);
+      },
+    };
+    const dir = '/mock-lib/dock-fit';
+    await saveDockFitScenario({ ...createScenarioAPreset(), id: 'scoped-ok', name: '权限兼容测试' }, { driver: scopedDriver, dir });
+    for (const key of files.keys()) {
+      expect(key).not.toContain('__tmp_');
+      expect((key.split('/').pop() ?? '').startsWith('.')).toBe(false);
+    }
+    const loaded = await listDockFitScenarios({ driver: scopedDriver, dir });
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].name).toBe('权限兼容测试');
+  });
+
   it('拦截路径穿越访问', () => {
     expect(() => assertDockSubPath('/root/dock-fit', '/root/dock-fit/../secret.json')).toThrow();
     expect(() => assertDockSubPath('/root/dock-fit', '/root/dock-fit2/a.json')).toThrow();

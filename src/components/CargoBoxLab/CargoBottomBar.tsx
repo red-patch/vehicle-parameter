@@ -29,6 +29,7 @@ interface CargoBottomBarProps {
   onTargetVolumeChange: (val: number | null) => void;
   onMinModeChange: (mode: MinClearanceMode) => void;
   onScopeChange: (scopeId: string) => void;
+  onOpenVolumeEstimator?: () => void;
 }
 
 function fmtDelta(v: number | null, digits = 3): string {
@@ -52,8 +53,9 @@ export function CargoBottomBar({
   onTargetVolumeChange,
   onMinModeChange,
   onScopeChange,
+  onOpenVolumeEstimator,
 }: CargoBottomBarProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [tab, setTab] = useState<'doors' | 'measure' | 'slice' | 'collision'>('measure');
 
   const maxSliceCoord =
@@ -68,15 +70,19 @@ export function CargoBottomBar({
 
   return (
     <div className={`cargo-box-bottom ${collapsed ? 'is-collapsed' : ''}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Space size={8} wrap>
           <Segmented
             size="small"
-            value={tab}
-            onChange={(v) => setTab(v as typeof tab)}
+            aria-label="测量与控制"
+            value={collapsed ? '' : tab}
+            onChange={(v) => {
+              setTab(v as typeof tab);
+              setCollapsed(false);
+            }}
             options={[
               { label: '空间测量', value: 'measure' },
-              { label: '开关门控制', value: 'doors' },
+              { label: '开关门', value: 'doors' },
               { label: '动态剖切', value: 'slice' },
               { label: `碰撞检查 (${obstacleCount})`, value: 'collision' },
             ]}
@@ -92,6 +98,7 @@ export function CargoBottomBar({
           <Button
             size="small"
             type="text"
+            aria-label={collapsed ? '展开测量与控制' : '收起测量与控制'}
             icon={collapsed ? <UpOutlined /> : <DownOutlined />}
             onClick={() => setCollapsed((c) => !c)}
           />
@@ -210,6 +217,11 @@ export function CargoBottomBar({
                 {cuboid.deltaM3 !== null ? ` (${fmtDelta(cuboid.deltaM3)})` : ''}
                 {cuboid.isEstimate ? ' · 估算' : ''}
               </span>
+            )}
+            {onOpenVolumeEstimator && (
+              <Button size="small" type="link" className="px-1" onClick={onOpenVolumeEstimator}>
+                去容积测算 →
+              </Button>
             )}
           </div>
 

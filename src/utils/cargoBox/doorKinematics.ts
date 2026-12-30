@@ -12,8 +12,11 @@ import type {
   DoorLeafPose,
   DoorLeafSpec,
   DoorOpening,
+  DoorType,
+  HorizontalAnchor,
   OpeningMetrics,
   ResolvedBoxGeometry,
+  VerticalAnchor,
   WallFace,
 } from './types';
 
@@ -528,6 +531,12 @@ export function evaluateOpeningMetrics(
       return sum + Math.max(0, lw - (pose?.currentTravelMm ?? 0));
     }, 0);
     effectiveW = Math.max(0, staticW - totalRemaining);
+  } else if (door.doorType === 'gullwing') {
+    // 整个净宽都能通过的高度受最低门扇下沿和静态上框共同限制。
+    const edges = leafPoses.flatMap(pose => pose.polyhedra
+      .filter(poly => poly.partKind === 'leaf')
+      .map(poly => poly.aabb.minZ - clear.vMin));
+    effectiveH = Math.max(0, Math.min(staticH, ...edges));
   } else if (door.doorType === 'roller') {
     const pose = leafPoses[0];
     const travel = pose?.currentTravelMm ?? 0;
@@ -625,6 +634,465 @@ export function computeMaxContinuousOpeningWidth(
 // ============================================================
 // 排布与镜像工具
 // ============================================================
+
+/** 切换门型或所在面时同步适配门扇数量、铰链侧、默认开角与门型专属字段 */
+export function adaptDoorForType(
+  door: DoorOpening,
+  nextType: DoorType,
+  nextFace?: WallFace,
+): DoorOpening {
+  const face: WallFace = nextFace ?? door.face;
+  const isEndFace = face === 'rear' || face === 'front';
+  const startHinge: DoorLeafSpec['hingeSide'] = isEndFace ? 'left' : 'front';
+  const endHinge: DoorLeafSpec['hingeSide'] = isEndFace ? 'right' : 'rear';
+  const startLabel = isEndFace ? '左扇' : '前扇';
+  const endLabel = isEndFace ? '右扇' : '后扇';
+  const defaultDoubleLabels = new Set(['左扇', '右扇', '前扇', '后扇']);
+  const defaultDoubleAngle = face === 'rear' ? 270 : 180;
+
+  const baseLeaf = door.leaves[0];
+  const thicknessMm = baseLeaf?.thicknessMm ?? 40;
+  const openRatio = baseLeaf?.openRatio ?? 0;
+  const openDirection = baseLeaf?.openDirection ?? 'outward';
+  const baseLabel = baseLeaf?.label ?? `${door.label}扇`;
+  const baseId = baseLeaf?.id ?? `${door.id}-leaf`;
+
+  let leaves: DoorLeafSpec[];
+  if (nextType === 'swing_double') {
+    if (door.doorType === 'swing_double' && door.leaves.length === 2) {
+      leaves = door.leaves.map((leaf, idx) => {
+        const nextHinge = idx === 0 ? startHinge : endHinge;
+        const nextDefaultLabel = idx === 0 ? startLabel : endLabel;
+        const label = defaultDoubleLabels.has(leaf.label) ? nextDefaultLabel : leaf.label;
+        return {
+          ...leaf,
+          label,
+          hingeSide: nextHinge,
+          maxOpenAngleDeg: leaf.maxOpenAngleDeg > 0 ? leaf.maxOpenAngleDeg : defaultDoubleAngle,
+        };
+      });
+    } else {
+      leaves = [
+        {
+          id: `${door.id}-L`,
+          label: startLabel,
+          widthRatio: 1,
+          thicknessMm,
+          hingeSide: startHinge,
+          hingeOffsetMm: 10,
+          openDirection,
+          maxOpenAngleDeg: defaultDoubleAngle,
+          maxTravelMm: 0,
+          openRatio,
+        },
+        {
+          id: `${door.id}-R`,
+          label: endLabel,
+          widthRatio: 1,
+          thicknessMm,
+          hingeSide: endHinge,
+          hingeOffsetMm: 10,
+          openDirection,
+          maxOpenAngleDeg: defaultDoubleAngle,
+          maxTravelMm: 0,
+          openRatio: door.leaves[1]?.openRatio ?? openRatio,
+        },
+      ];
+    }
+  } else if (nextType === 'swing_single') {
+    const keepHinge =
+      baseLeaf && (baseLeaf.hingeSide === startHinge || baseLeaf.hingeSide === endHinge)
+        ? baseLeaf.hingeSide
+        : startHinge;
+    const maxOpenAngleDeg =
+      (door.doorType === 'swing_single' || door.doorType === 'swing_double') &&
+      baseLeaf &&
+      baseLeaf.maxOpenAngleDeg > 0
+        ? baseLeaf.maxOpenAngleDeg
+        : 180;
+    leaves = [
+      {
+        id: baseId,
+        label: baseLabel,
+        widthRatio: 1,
+        thicknessMm,
+        hingeSide: keepHinge,
+        hingeOffsetMm: baseLeaf?.hingeOffsetMm || 5,
+        openDirection,
+        maxOpenAngleDeg,
+        maxTravelMm: 0,
+        openRatio,
+      },
+    ];
+  } else if (nextType === 'sliding') {
+    leaves = [
+      {
+        id: baseId,
+        label: baseLabel,
+        widthRatio: 1,
+        thicknessMm,
+        hingeSide: 'top',
+        hingeOffsetMm: 0,
+        openDirection,
+        maxOpenAngleDeg: 0,
+        maxTravelMm: baseLeaf?.maxTravelMm ?? 0,
+        slideDirection: baseLeaf?.slideDirection ?? 1,
+        openRatio,
+      },
+    ];
+  } else if (nextType === 'roller') {
+    leaves = [
+      {
+        id: baseId,
+        label: baseLabel,
+        widthRatio: 1,
+        thicknessMm,
+        hingeSide: 'top',
+        hingeOffsetMm: 0,
+        openDirection,
+        maxOpenAngleDeg: 0,
+        maxTravelMm: baseLeaf?.maxTravelMm ?? 0,
+        rollerHousing: baseLeaf?.rollerHousing ?? {
+          type: 'internal_top',
+          depthMm: 220,
+          heightMm: 240,
+        },
+        openRatio,
+      },
+    ];
+  } else if (nextType === 'flip_up') {
+    leaves = [
+      {
+        id: baseId,
+        label: baseLabel,
+        widthRatio: 1,
+        thicknessMm,
+        hingeSide: 'top',
+        hingeOffsetMm: 0,
+        openDirection,
+        maxOpenAngleDeg:
+          door.doorType === 'flip_up' && baseLeaf && baseLeaf.maxOpenAngleDeg > 0
+            ? baseLeaf.maxOpenAngleDeg
+            : 95,
+        maxTravelMm: 0,
+        openRatio,
+      },
+    ];
+  } else if (nextType === 'drop_down') {
+    leaves = [
+      {
+        id: baseId,
+        label: baseLabel,
+        widthRatio: 1,
+        thicknessMm,
+        hingeSide: 'bottom',
+        hingeOffsetMm: 0,
+        openDirection,
+        maxOpenAngleDeg:
+          door.doorType === 'drop_down' && baseLeaf && baseLeaf.maxOpenAngleDeg > 0
+            ? baseLeaf.maxOpenAngleDeg
+            : 90,
+        maxTravelMm: 0,
+        openRatio,
+      },
+    ];
+  } else {
+    // gullwing
+    leaves = [
+      {
+        id: baseId,
+        label: baseLabel,
+        widthRatio: 1,
+        thicknessMm,
+        hingeSide: 'top',
+        hingeOffsetMm: 0,
+        openDirection,
+        maxOpenAngleDeg:
+          door.doorType === 'gullwing' && baseLeaf && baseLeaf.maxOpenAngleDeg > 0
+            ? baseLeaf.maxOpenAngleDeg
+            : 90,
+        maxTravelMm: 0,
+        roofParticipationMm: baseLeaf?.roofParticipationMm ?? 450,
+        gullwingHingeAtOuterRoof: baseLeaf?.gullwingHingeAtOuterRoof ?? true,
+        openRatio,
+      },
+    ];
+  }
+
+  const prevIsEndFace = door.face === 'rear' || door.face === 'front';
+  let hAnchor: HorizontalAnchor = door.hAnchor;
+  if (prevIsEndFace !== isEndFace) {
+    if (isEndFace) {
+      if (hAnchor === 'front') hAnchor = 'left';
+      else if (hAnchor === 'rear') hAnchor = 'right';
+      else if (hAnchor === 'outer_front') hAnchor = 'outer_left';
+      else if (hAnchor === 'outer_rear') hAnchor = 'outer_right';
+    } else {
+      if (hAnchor === 'left') hAnchor = 'front';
+      else if (hAnchor === 'right') hAnchor = 'rear';
+      else if (hAnchor === 'outer_left') hAnchor = 'outer_front';
+      else if (hAnchor === 'outer_right') hAnchor = 'outer_rear';
+    }
+  }
+
+  return {
+    ...door,
+    face,
+    hAnchor,
+    doorType: nextType,
+    leaves,
+  };
+}
+
+function offsetFromUMin(
+  uMin: number,
+  widthMm: number,
+  anchor: HorizontalAnchor,
+  face: ReturnType<typeof getFaceDimensions>,
+): number {
+  switch (anchor) {
+    case 'front':
+    case 'left':
+      return uMin;
+    case 'rear':
+    case 'right':
+      return face.innerSpanMm - uMin - widthMm;
+    case 'center':
+      return uMin - (face.innerSpanMm - widthMm) / 2;
+    case 'outer_front':
+    case 'outer_left':
+      return uMin + face.innerOffsetStartMm;
+    case 'outer_rear':
+    case 'outer_right':
+      return face.innerSpanMm + (face.outerSpanMm - face.innerSpanMm - face.innerOffsetStartMm) - uMin - widthMm;
+    default:
+      return uMin;
+  }
+}
+
+function offsetFromVMin(
+  vMin: number,
+  heightMm: number,
+  anchor: VerticalAnchor,
+  face: ReturnType<typeof getFaceDimensions>,
+): number {
+  switch (anchor) {
+    case 'floor':
+      return vMin;
+    case 'roof':
+      return face.innerHeightMm - vMin - heightMm;
+    case 'center':
+      return vMin - (face.innerHeightMm - heightMm) / 2;
+    case 'outer_bottom':
+      return vMin + face.innerFloorOffsetMm;
+    case 'outer_top':
+      return face.innerHeightMm + (face.outerHeightMm - face.innerHeightMm - face.innerFloorOffsetMm) - vMin - heightMm;
+    default:
+      return vMin;
+  }
+}
+
+function clampIntervalToSpan(start: number, size: number, span: number): { start: number; size: number } {
+  const safeSpan = Math.max(0, span);
+  const nextSize = Math.max(0, Math.min(size, safeSpan));
+  const maxStart = Math.max(0, safeSpan - nextSize);
+  const nextStart = Math.max(0, Math.min(start, maxStart));
+  return { start: nextStart, size: nextSize };
+}
+
+function computeUnionLength(intervals: Array<[number, number]>, span: number): number {
+  const clamped = intervals
+    .map(([a, b]): [number, number] => [Math.max(0, Math.min(span, a)), Math.max(0, Math.min(span, b))])
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  if (clamped.length === 0) return 0;
+  let total = 0;
+  let [curStart, curEnd] = clamped[0];
+  for (let i = 1; i < clamped.length; i += 1) {
+    const [a, b] = clamped[i];
+    if (a <= curEnd) {
+      curEnd = Math.max(curEnd, b);
+    } else {
+      total += curEnd - curStart;
+      curStart = a;
+      curEnd = b;
+    }
+  }
+  return total + (curEnd - curStart);
+}
+
+/** 切换定位基准时反算偏距，保持门洞当前物理位置不变 */
+export function convertDoorAnchor(
+  door: DoorOpening,
+  boxGeo: ResolvedBoxGeometry,
+  nextHAnchor?: HorizontalAnchor,
+  nextVAnchor?: VerticalAnchor,
+): DoorOpening {
+  const face = getFaceDimensions(door.face, boxGeo);
+  const uv = resolveOpeningUvBounds(door, boxGeo);
+  const hAnchor = nextHAnchor ?? door.hAnchor;
+  const vAnchor = nextVAnchor ?? door.vAnchor;
+  return {
+    ...door,
+    hAnchor,
+    vAnchor,
+    hOffsetMm: Math.round(offsetFromUMin(uv.uMin, door.structWidthMm, hAnchor, face)),
+    vOffsetMm: Math.round(offsetFromVMin(uv.vMin, door.structHeightMm, vAnchor, face)),
+  };
+}
+
+/** 将门洞收进所属面内表面范围（优先平移，超出面跨度时收缩宽高） */
+export function clampDoorToFace(door: DoorOpening, boxGeo: ResolvedBoxGeometry): DoorOpening {
+  const face = getFaceDimensions(door.face, boxGeo);
+  const uv = resolveOpeningUvBounds(door, boxGeo);
+  const h = clampIntervalToSpan(uv.uMin, door.structWidthMm, face.innerSpanMm);
+  const v = clampIntervalToSpan(uv.vMin, door.structHeightMm, face.innerHeightMm);
+  const nextWidth = Math.max(1, Math.round(h.size));
+  const nextHeight = Math.max(1, Math.round(v.size));
+  const nextHOffset = Math.round(offsetFromUMin(h.start, nextWidth, door.hAnchor, face));
+  const nextVOffset = Math.round(offsetFromVMin(v.start, nextHeight, door.vAnchor, face));
+  if (
+    nextWidth === door.structWidthMm &&
+    nextHeight === door.structHeightMm &&
+    nextHOffset === door.hOffsetMm &&
+    nextVOffset === door.vOffsetMm
+  ) {
+    return door;
+  }
+  return {
+    ...door,
+    structWidthMm: nextWidth,
+    structHeightMm: nextHeight,
+    hOffsetMm: nextHOffset,
+    vOffsetMm: nextVOffset,
+  };
+}
+
+function adaptAxisInterval(
+  oldStart: number,
+  oldSize: number,
+  oldSpan: number,
+  newSpan: number,
+  anchoredStart: number,
+  peers: Array<{ start: number; end: number }>,
+): { start: number; size: number } {
+  if (oldSpan <= 0 || newSpan === oldSpan) {
+    return { start: anchoredStart, size: oldSize };
+  }
+  // 满面单门：保两侧边距双向缩放
+  if (peers.length === 1 && oldSize / oldSpan >= 0.75) {
+    const startMargin = Math.max(0, oldStart);
+    const endMargin = Math.max(0, oldSpan - (oldStart + oldSize));
+    const minSize = Math.min(100, newSpan);
+    if (newSpan >= startMargin + endMargin + minSize) {
+      return { start: startMargin, size: newSpan - startMargin - endMargin };
+    }
+    const avail = Math.max(0, newSpan - minSize);
+    const mSum = startMargin + endMargin;
+    const nextStart = mSum > 0 ? avail * (startMargin / mSum) : 0;
+    return clampIntervalToSpan(nextStart, Math.max(1, newSpan - avail), newSpan);
+  }
+  // 同面满排多门：按比例缩放偏距与宽度，保持相对间距
+  if (peers.length >= 2) {
+    const unionLen = computeUnionLength(
+      peers.map((p) => [p.start, p.end]),
+      oldSpan,
+    );
+    if (unionLen / oldSpan >= 0.75) {
+      const ratio = newSpan / oldSpan;
+      const nextStart = oldStart * ratio;
+      const nextEnd = (oldStart + oldSize) * ratio;
+      return clampIntervalToSpan(nextStart, Math.max(1, nextEnd - nextStart), newSpan);
+    }
+  }
+  // 局部单门：保原基准与尺寸，缩箱放不下时防越界收进
+  return clampIntervalToSpan(anchoredStart, oldSize, newSpan);
+}
+
+/** 调整箱体尺寸时联动门洞：满面保边距、满排多门等比缩放、局部单门保基准防越界 */
+export function adaptDoorsToBoxResize(
+  doors: DoorOpening[],
+  oldBoxGeo: ResolvedBoxGeometry,
+  newBoxGeo: ResolvedBoxGeometry,
+): DoorOpening[] {
+  const oldBoundsMap = new Map<string, ReturnType<typeof resolveOpeningUvBounds>>();
+  for (const d of doors) {
+    oldBoundsMap.set(d.id, resolveOpeningUvBounds(d, oldBoxGeo));
+  }
+
+  return doors.map((door) => {
+    const oldFace = getFaceDimensions(door.face, oldBoxGeo);
+    const newFace = getFaceDimensions(door.face, newBoxGeo);
+    const oldUv = oldBoundsMap.get(door.id)!;
+    const anchoredNewUv = resolveOpeningUvBounds(door, newBoxGeo);
+    const sameFaceDoors = doors.filter((other) => other.face === door.face);
+
+    const rowPeers = sameFaceDoors
+      .filter((other) => {
+        const uv = oldBoundsMap.get(other.id)!;
+        return Math.min(oldUv.vMax, uv.vMax) - Math.max(oldUv.vMin, uv.vMin) > 1;
+      })
+      .map((other) => {
+        const uv = oldBoundsMap.get(other.id)!;
+        return { start: uv.uMin, end: uv.uMax };
+      });
+
+    const colPeers = sameFaceDoors
+      .filter((other) => {
+        const uv = oldBoundsMap.get(other.id)!;
+        return Math.min(oldUv.uMax, uv.uMax) - Math.max(oldUv.uMin, uv.uMin) > 1;
+      })
+      .map((other) => {
+        const uv = oldBoundsMap.get(other.id)!;
+        return { start: uv.vMin, end: uv.vMax };
+      });
+
+    const h = adaptAxisInterval(
+      oldUv.uMin,
+      door.structWidthMm,
+      oldFace.innerSpanMm,
+      newFace.innerSpanMm,
+      anchoredNewUv.uMin,
+      rowPeers,
+    );
+    const v = adaptAxisInterval(
+      oldUv.vMin,
+      door.structHeightMm,
+      oldFace.innerHeightMm,
+      newFace.innerHeightMm,
+      anchoredNewUv.vMin,
+      colPeers,
+    );
+
+    const nextWidth = Math.max(1, Math.round(h.size));
+    const nextHeight = Math.max(1, Math.round(v.size));
+    const nextHOffset =
+      oldFace.innerSpanMm === newFace.innerSpanMm
+        ? door.hOffsetMm
+        : Math.round(offsetFromUMin(h.start, nextWidth, door.hAnchor, newFace));
+    const nextVOffset =
+      oldFace.innerHeightMm === newFace.innerHeightMm
+        ? door.vOffsetMm
+        : Math.round(offsetFromVMin(v.start, nextHeight, door.vAnchor, newFace));
+
+    if (
+      nextWidth === door.structWidthMm &&
+      nextHeight === door.structHeightMm &&
+      nextHOffset === door.hOffsetMm &&
+      nextVOffset === door.vOffsetMm
+    ) {
+      return door;
+    }
+
+    return {
+      ...door,
+      structWidthMm: nextWidth,
+      structHeightMm: nextHeight,
+      hOffsetMm: nextHOffset,
+      vOffsetMm: nextVOffset,
+    };
+  });
+}
 
 /** 左右镜像门洞（自动转换面、铰链侧及开启方向） */
 export function mirrorDoorOpening(door: DoorOpening): DoorOpening {

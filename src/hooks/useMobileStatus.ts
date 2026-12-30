@@ -28,6 +28,7 @@ export interface MobileStatus {
     preferredPort: number;
     paused: boolean;
     autoStart: boolean;
+    allowLabWrites?: boolean;
     deviceCount: number;
     devices: MobileDeviceInfo[];
     publicUrl: string | null;

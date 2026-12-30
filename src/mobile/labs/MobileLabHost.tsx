@@ -6,8 +6,12 @@ import { ModuleActiveContext } from '../../hooks/useModuleActive';
 import { useThemeStore } from '../../store/themeStore';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { getThemeConfig } from '../../theme/themeConfig';
-import { fetchAssetDetail, MobileApiError } from '../api';
-import { matchesSearchTokens, tokenizeSearchQuery } from '../searchHelpers';
+import { MobileApiError } from '../api';
+import {
+    fetchMobileAssetDetailCached,
+    matchesSearchTokens,
+    tokenizeSearchQuery,
+} from '../searchHelpers';
 import type { ResolvedMobileAsset } from '../assetHelpers';
 import { IconAssets, IconClose, IconLayoutSplit, IconSearch } from '../components/Icons';
 import type { ViewportTier } from '../hooks/useMobileViewport';
@@ -91,6 +95,11 @@ export interface MobileLabHostProps {
     switcherTrigger: React.ReactNode;
     versionBadge?: React.ReactNode;
     desktopMode?: boolean;
+    hasRightRail?: boolean;
+    dockFullscreen?: boolean;
+    onDockFullscreenChange?: (next: boolean) => void;
+    importOpen?: boolean;
+    onImportOpenChange?: (open: boolean) => void;
     resolvedAssets: ResolvedMobileAsset[];
     offlineSnapshots: Record<string, OfflineSnapshot>;
     onSelectLab: (labId: MobileLabId) => void;
@@ -107,6 +116,11 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     switcherTrigger,
     versionBadge,
     desktopMode = false,
+    hasRightRail = false,
+    dockFullscreen,
+    onDockFullscreenChange,
+    importOpen,
+    onImportOpenChange,
     resolvedAssets,
     offlineSnapshots,
     onSelectLab,
@@ -115,9 +129,15 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
 }) => {
     const isDark = useResolvedDark(themePref);
     const meta = getLabMeta(activeLab);
-    const [dockExpanded, setDockExpanded] = useState(false);
+    const [internalDockExpanded, setInternalDockExpanded] = useState(false);
+    const dockExpanded = dockFullscreen ?? internalDockExpanded;
+    const setDockExpanded = (next: boolean) => {
+        setInternalDockExpanded(next);
+        onDockFullscreenChange?.(next);
+    };
     const fullscreen = activeLab === 'dock-fit' && dockExpanded;
     const effectiveTier: ViewportTier = desktopMode ? 'expanded' : tier;
+    const railHosted = !desktopMode && hasRightRail;
 
     // 同步主题到桌面实验室依赖的 themeStore 与 .dark class
     useEffect(() => {
@@ -213,7 +233,12 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
         : narrowLayout;
 
     // 移动版「导入车型」选择器（支持已同步资产与本地只读快照，全库多词检索 + 分页展开）
-    const [pickerOpen, setPickerOpen] = useState(false);
+    const [internalPickerOpen, setInternalPickerOpen] = useState(false);
+    const pickerOpen = importOpen ?? internalPickerOpen;
+    const setPickerOpen = (open: boolean) => {
+        setInternalPickerOpen(open);
+        onImportOpenChange?.(open);
+    };
     const [pickerQuery, setPickerQuery] = useState('');
     const [pickerVisibleCount, setPickerVisibleCount] = useState(80);
     const [importingFile, setImportingFile] = useState<string | null>(null);
@@ -252,7 +277,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
         try {
             let detail = offlineSnapshots[fileName]?.detail;
             try {
-                detail = await fetchAssetDetail(fileName);
+                detail = await fetchMobileAssetDetailCached(fileName);
             } catch (err) {
                 if (err instanceof MobileApiError && err.kind === 'auth') {
                     onAuthRevoked();
@@ -262,7 +287,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                     throw err;
                 }
             }
-            const res = dispatchMobileAssetToLab(activeLab, fileName, displayName, detail);
+            const res = await dispatchMobileAssetToLab(activeLab, fileName, displayName, detail);
             setPickerOpen(false);
             setPickerQuery('');
             if (activeLab === 'adas-scenario') {
@@ -306,7 +331,12 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
             button={BUTTON_CONFIG}
             empty={EMPTY_CONFIG}
         >
-            <div className="m-lab-host" data-dock-fullscreen={fullscreen} data-desktop-host={desktopMode ? 'true' : undefined}>
+            <div
+                className="m-lab-host"
+                data-dock-fullscreen={fullscreen}
+                data-desktop-host={desktopMode ? 'true' : undefined}
+                data-rail-hosted={railHosted ? 'true' : undefined}
+            >
                 <header className="m-lab-host-topbar">
                     <div className="m-lab-host-left">
                         {desktopMode ? (

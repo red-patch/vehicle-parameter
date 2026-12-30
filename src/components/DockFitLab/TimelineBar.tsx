@@ -9,7 +9,7 @@ import {
   ReloadOutlined,
   StepBackwardOutlined,
   StepForwardOutlined,
-  VideoCameraOutlined,
+  DownOutlined,
 } from '@ant-design/icons';
 import { LIGHT_DOCK_PALETTE } from '../../design-tokens';
 import { armAngle, liftFromAngle } from '../../utils/dockFit/linkage';
@@ -227,28 +227,10 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
             <Tooltip title="重播">
               <Button size="small" icon={<ReloadOutlined />} onClick={onReplay} />
             </Tooltip>
-            {onToggleRecord && (
-              isRecording ? (
-                <Button
-                  size="small"
-                  danger
-                  type="primary"
-                  icon={<BorderOutlined />}
-                  onClick={onToggleRecord}
-                >
-                  停止保存 ({Math.min(100, Math.round((currentTimeSec / total) * 100))}%)
-                </Button>
-              ) : (
-                <Tooltip title="从头录制完整流程动画并保存到本地视频（适合插入调研材料）">
-                  <Button
-                    size="small"
-                    icon={<VideoCameraOutlined />}
-                    onClick={onToggleRecord}
-                  >
-                    录视频
-                  </Button>
-                </Tooltip>
-              )
+            {isRecording && onToggleRecord && (
+              <Button size="small" danger type="primary" icon={<BorderOutlined />} onClick={onToggleRecord}>
+                停止保存 ({Math.min(100, Math.round((currentTimeSec / total) * 100))}%)
+              </Button>
             )}
           </Space>
 
@@ -270,17 +252,16 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
               ]}
             />
           )}
-          <Segmented
-            size="small"
-            value={playbackSpeed}
-            onChange={(v) => onChangeSpeed(Number(v))}
-            options={[
-              { label: '0.25x', value: 0.25 },
-              { label: '0.5x', value: 0.5 },
-              { label: '1x', value: 1 },
-              { label: '2x', value: 2 },
-            ]}
-          />
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [0.25, 0.5, 1, 2].map((speed) => ({ key: String(speed), label: speed + '×' })),
+              selectedKeys: [String(playbackSpeed)],
+              onClick: ({ key }) => onChangeSpeed(Number(key)),
+            }}
+          >
+            <Button size="small" aria-label={`播放速度 ${playbackSpeed} 倍`}>{playbackSpeed}× <DownOutlined /></Button>
+          </Dropdown>
         </div>
       </div>
 

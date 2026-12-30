@@ -1,4 +1,4 @@
-// 精简版单行顶栏：释放 90px+ 垂直画布高度，导入与清单操作收拢至「数据」下拉
+// 宽窗单行、窄窗桥接方式独立一行：释放 90px+ 垂直画布高度，导入与清单操作收拢至「数据」下拉
 
 import React from 'react';
 import { Button, Dropdown, Popconfirm, Segmented, Space, Tooltip } from 'antd';
@@ -150,13 +150,14 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
           <Button
             size="small"
             type="text"
+            className="dock-pane-toggle"
             aria-label={leftCollapsed ? '展开参数栏' : '收起参数栏'}
             icon={leftCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
             onClick={onToggleLeft}
           />
         </Tooltip>
 
-        <span className="font-semibold text-1 whitespace-nowrap" style={{ fontSize: 'var(--fs-title)' }}>
+        <span className="dock-title font-semibold text-1 whitespace-nowrap" style={{ fontSize: 'var(--fs-title)' }}>
           月台适配
         </span>
 
@@ -181,6 +182,9 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
           </Button>
         </Dropdown>
 
+      </div>
+
+      <div className="dock-bridge shrink-0 overflow-x-auto">
         <Segmented
           size="small"
           aria-label="桥接方式"
@@ -196,7 +200,7 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
         />
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="dock-actions flex items-center gap-1.5 shrink-0">
         <Dropdown
           trigger={['click']}
           menu={{
@@ -237,6 +241,7 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
           <Button
             size="small"
             type="text"
+            className="dock-pane-toggle"
             aria-label={rightCollapsed ? '展开判定栏' : '收起判定栏'}
             icon={rightCollapsed ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
             onClick={onToggleRight}

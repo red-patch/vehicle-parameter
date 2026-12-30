@@ -25,6 +25,7 @@ import {
 
 interface AssetListViewProps {
     resolvedAssets: ResolvedMobileAsset[];
+    resolvedByFile?: Map<string, ResolvedMobileAsset>;
     meta: MobileAssetMetaMap;
     tags: Record<string, string[]>;
     starred: Set<string>;
@@ -62,8 +63,92 @@ const NEXT_SORT: Record<SortMode, SortMode> = {
     name: 'updated',
 };
 
+interface AssetRowProps {
+    asset: MobileAssetSummary;
+    fullDisplayName: string;
+    compactTitle: string;
+    vehicleFamily: string | null;
+    modelYear: string | null;
+    metaText: string;
+    rev: number;
+    isKeyVehicle: boolean;
+    hasSnap: boolean;
+    isLegacy: boolean;
+    isStar: boolean;
+    inCompare: boolean;
+    isActive: boolean;
+    onOpen: (asset: MobileAssetSummary) => void;
+    onToggleStar: (fileName: string) => void;
+    onToggleCompare: (fileName: string) => void;
+}
+
+const AssetRow: React.FC<AssetRowProps> = React.memo(({
+    asset,
+    fullDisplayName,
+    compactTitle,
+    vehicleFamily,
+    modelYear,
+    metaText,
+    rev,
+    isKeyVehicle,
+    hasSnap,
+    isLegacy,
+    isStar,
+    inCompare,
+    isActive,
+    onOpen,
+    onToggleStar,
+    onToggleCompare,
+}) => (
+    <article
+        className={`m-asset-row ${inCompare ? 'm-asset-row-selected' : ''} ${isActive ? 'm-asset-row-active' : ''}`}
+    >
+        <button
+            type="button"
+            className="m-asset-row-main"
+            aria-current={isActive || undefined}
+            aria-label={fullDisplayName}
+            onClick={() => onOpen(asset)}
+        >
+            <div className="m-asset-row-title-line">
+                <span className="m-asset-row-title">{compactTitle}</span>
+                {rev > 1 && <span className="m-tag-mini m-tag-mini-brand">v{rev}</span>}
+                {isKeyVehicle && <span className="m-tag-mini m-tag-mini-warn">关键</span>}
+                {hasSnap && <span className="m-tag-mini">离线</span>}
+                {isLegacy && <span className="m-tag-mini m-tag-mini-warn">旧版</span>}
+            </div>
+            <div className="m-asset-row-meta">
+                {vehicleFamily && <span className="m-tag-mini m-tag-mini-brand">{vehicleFamily}</span>}
+                {modelYear && <span>{modelYear}</span>}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{metaText}</span>
+            </div>
+        </button>
+
+        <div className="m-asset-row-actions">
+            <button
+                type="button"
+                className={`m-mini-icon-btn ${isStar ? 'm-mini-icon-btn-star' : ''}`}
+                aria-label={isStar ? '取消收藏' : '收藏车型'}
+                onClick={() => onToggleStar(asset.fileName)}
+            >
+                <IconStar size={14} filled={isStar} />
+            </button>
+            <button
+                type="button"
+                className={`m-mini-compare-btn ${inCompare ? 'm-mini-compare-btn-active' : ''}`}
+                aria-pressed={inCompare}
+                onClick={() => onToggleCompare(asset.fileName)}
+            >
+                {inCompare ? <IconCheck size={12} /> : <IconPlus size={12} />}
+                <span>{inCompare ? '已选' : '对比'}</span>
+            </button>
+        </div>
+    </article>
+));
+
 const AssetListView: React.FC<AssetListViewProps> = ({
     resolvedAssets,
+    resolvedByFile: externalResolvedByFile,
     meta,
     tags,
     starred,
@@ -256,8 +341,8 @@ const AssetListView: React.FC<AssetListViewProps> = ({
         [filtered, compareSet],
     );
     const resolvedByFile = useMemo(
-        () => new Map(resolvedAssets.map((r) => [r.asset.fileName, r])),
-        [resolvedAssets],
+        () => externalResolvedByFile ?? new Map(resolvedAssets.map((r) => [r.asset.fileName, r])),
+        [externalResolvedByFile, resolvedAssets],
     );
     const recentViewedRows = useMemo(
         () =>
@@ -317,6 +402,15 @@ const AssetListView: React.FC<AssetListViewProps> = ({
         setSavingPreset(false);
         setPresetNameDraft('');
     };
+
+    const handleOpenRow = React.useCallback(
+        (asset: MobileAssetSummary) => {
+            rememberCurrentQuery();
+            onOpenDetail(asset);
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [onOpenDetail, query],
+    );
 
     const resetAllFilters = () => {
         setQuery('');
@@ -750,87 +844,41 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                     <div className="m-asset-list-compact">
                         {displayed.map((r) => {
                             const { asset } = r;
-                            const isStar = starred.has(asset.fileName);
-                            const inCompare = compareSet.has(asset.fileName);
-                            const hasSnap = Boolean(offlineSnapshots[asset.fileName]);
                             const status = meta[asset.fileName]?.status;
-                            const rev = asset.revisionCount ?? 1;
-                            const compactTitle = compactMobileCompareLabel(r.displayName, r.isAliased);
                             const zrShort = asset.admissionNos[0]
                                 ? `ZR…${asset.admissionNos[0].slice(-4)}`
                                 : null;
-                            const metaParts = [
+                            const metaText = [
                                 r.capacityLabel,
                                 asset.announceNos[0],
                                 r.manufacturer,
                                 r.admissionLevel ? `${r.admissionLevel}级` : null,
                                 zrShort,
                                 `${r.completenessPct}%`,
-                            ].filter(Boolean) as string[];
-
-                            const isActive = selectedFileName === asset.fileName;
+                            ]
+                                .filter(Boolean)
+                                .join(' · ');
 
                             return (
-                                <article
+                                <AssetRow
                                     key={asset.fileName}
-                                    className={`m-asset-row ${inCompare ? 'm-asset-row-selected' : ''} ${isActive ? 'm-asset-row-active' : ''}`}
-                                >
-                                    <button
-                                        type="button"
-                                        className="m-asset-row-main"
-                                        aria-current={isActive || undefined}
-                                        aria-label={r.displayName}
-                                        onClick={() => {
-                                            rememberCurrentQuery();
-                                            onOpenDetail(asset);
-                                        }}
-                                    >
-                                        <div className="m-asset-row-title-line">
-                                            <span className="m-asset-row-title">{compactTitle}</span>
-                                            {rev > 1 && (
-                                                <span className="m-tag-mini m-tag-mini-brand">v{rev}</span>
-                                            )}
-                                            {r.isKeyVehicle && (
-                                                <span className="m-tag-mini m-tag-mini-warn">关键</span>
-                                            )}
-                                            {hasSnap && (
-                                                <span className="m-tag-mini">离线</span>
-                                            )}
-                                            {(status === 'superseded' || status === 'deprecated') && (
-                                                <span className="m-tag-mini m-tag-mini-warn">旧版</span>
-                                            )}
-                                        </div>
-                                        <div className="m-asset-row-meta">
-                                            {r.vehicleFamily && (
-                                                <span className="m-tag-mini m-tag-mini-brand">{r.vehicleFamily}</span>
-                                            )}
-                                            {r.modelYear && <span>{r.modelYear}</span>}
-                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                {metaParts.join(' · ')}
-                                            </span>
-                                        </div>
-                                    </button>
-
-                                    <div className="m-asset-row-actions">
-                                        <button
-                                            type="button"
-                                            className={`m-mini-icon-btn ${isStar ? 'm-mini-icon-btn-star' : ''}`}
-                                            aria-label={isStar ? '取消收藏' : '收藏车型'}
-                                            onClick={() => onToggleStar(asset.fileName)}
-                                        >
-                                            <IconStar size={14} filled={isStar} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`m-mini-compare-btn ${inCompare ? 'm-mini-compare-btn-active' : ''}`}
-                                            aria-pressed={inCompare}
-                                            onClick={() => onToggleCompare(asset.fileName)}
-                                        >
-                                            {inCompare ? <IconCheck size={12} /> : <IconPlus size={12} />}
-                                            <span>{inCompare ? '已选' : '对比'}</span>
-                                        </button>
-                                    </div>
-                                </article>
+                                    asset={asset}
+                                    fullDisplayName={r.displayName}
+                                    compactTitle={compactMobileCompareLabel(r.displayName, r.isAliased)}
+                                    vehicleFamily={r.vehicleFamily}
+                                    modelYear={r.modelYear}
+                                    metaText={metaText}
+                                    rev={asset.revisionCount ?? 1}
+                                    isKeyVehicle={r.isKeyVehicle}
+                                    hasSnap={Boolean(offlineSnapshots[asset.fileName])}
+                                    isLegacy={status === 'superseded' || status === 'deprecated'}
+                                    isStar={starred.has(asset.fileName)}
+                                    inCompare={compareSet.has(asset.fileName)}
+                                    isActive={selectedFileName === asset.fileName}
+                                    onOpen={handleOpenRow}
+                                    onToggleStar={onToggleStar}
+                                    onToggleCompare={onToggleCompare}
+                                />
                             );
                         })}
 

@@ -6,7 +6,10 @@
 //! 放到 Rust 线程池，只把轻量元信息（每文件约 200B）传回前端。
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 #[derive(Deserialize)]
 struct AssetParam {
@@ -42,7 +45,7 @@ struct AssetFile {
     parameters: Vec<AssetParam>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetFileInfo {
     pub file_name: String,
@@ -175,9 +178,21 @@ fn history_dir_key_for(file_name: &str) -> String {
     }
 }
 
+struct CachedAssetScan {
+    len: u64,
+    mtime_ns: u128,
+    info: AssetFileInfo,
+}
+
+static ASSET_SCAN_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedAssetScan>>> = OnceLock::new();
+
+fn asset_scan_cache() -> &'static Mutex<HashMap<PathBuf, CachedAssetScan>> {
+    ASSET_SCAN_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn scan_one(path: &Path, file_name: &str) -> Option<AssetFileInfo> {
-    let content = std::fs::read_to_string(path).ok()?;
-    let parsed: AssetFile = serde_json::from_str(&content).ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let parsed: AssetFile = serde_json::from_slice(&bytes).ok()?;
 
     const ANNOUNCE_NAME_KEYS: [&str; 5] = ["公告号", "产品号", "产品ID", "公告产品号", "产品编号"];
 
@@ -238,7 +253,7 @@ fn scan_one(path: &Path, file_name: &str) -> Option<AssetFileInfo> {
             if let Some(v) = p.value.as_str() {
                 let v = v.trim();
                 // 与前端对齐：只保留纯字母数字的公告号（过滤复合 ID）
-                if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric()) && !announce_nos.contains(&v.to_string()) {
+                if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric()) && !announce_nos.iter().any(|s| s == v) {
                     announce_nos.push(v.to_string());
                 }
             }
@@ -331,7 +346,7 @@ pub fn scan_asset_library_blocking(path: String) -> Result<Vec<AssetFileInfo>, S
     let dir = Path::new(&path);
     let entries = std::fs::read_dir(dir).map_err(|e| format!("无法读取资产库目录: {e}"))?;
 
-    let mut infos = Vec::new();
+    let mut disk_items: Vec<(PathBuf, String, u64, u128)> = Vec::new();
     for entry in entries.flatten() {
         let Some(name) = entry.file_name().to_str().map(|s| s.to_string()) else {
             continue;
@@ -339,11 +354,102 @@ pub fn scan_asset_library_blocking(path: String) -> Result<Vec<AssetFileInfo>, S
         if !is_asset_data_file(&name) {
             continue;
         }
-        match scan_one(&entry.path(), &name) {
-            Some(info) => infos.push(info),
-            None => std::println!("[assets] 跳过无法解析的文件: {name}"),
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        disk_items.push((entry.path(), name, meta.len(), mtime_ns));
+    }
+
+    let mut infos: Vec<AssetFileInfo> = Vec::with_capacity(disk_items.len());
+    let mut misses: Vec<(PathBuf, String, u64, u128)> = Vec::new();
+    let mut live_paths: std::collections::HashSet<PathBuf> =
+        std::collections::HashSet::with_capacity(disk_items.len());
+
+    {
+        let cache = asset_scan_cache().lock().unwrap_or_else(|e| e.into_inner());
+        for (p, name, len, mtime_ns) in disk_items {
+            live_paths.insert(p.clone());
+            if let Some(cached) = cache.get(&p) {
+                if cached.len == len && cached.mtime_ns == mtime_ns {
+                    infos.push(cached.info.clone());
+                    continue;
+                }
+            }
+            misses.push((p, name, len, mtime_ns));
         }
     }
+
+    let scanned: Vec<(PathBuf, u64, u128, Option<AssetFileInfo>)> = if misses.len() >= 8 {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8)
+            .min(misses.len());
+        let chunk_size = misses.len().div_ceil(workers);
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in misses.chunks(chunk_size) {
+                handles.push(s.spawn(move || {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for (p, name, len, mtime_ns) in chunk {
+                        let info = scan_one(p, name);
+                        if info.is_none() {
+                            std::println!("[assets] 跳过无法解析的文件: {name}");
+                        }
+                        out.push((p.clone(), *len, *mtime_ns, info));
+                    }
+                    out
+                }));
+            }
+            let mut merged = Vec::with_capacity(misses.len());
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    merged.extend(part);
+                }
+            }
+            merged
+        })
+    } else {
+        let mut out = Vec::with_capacity(misses.len());
+        for (p, name, len, mtime_ns) in misses {
+            let info = scan_one(&p, &name);
+            if info.is_none() {
+                std::println!("[assets] 跳过无法解析的文件: {name}");
+            }
+            out.push((p, len, mtime_ns, info));
+        }
+        out
+    };
+
+    {
+        let mut cache = asset_scan_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|k, _| k.parent() != Some(dir) || live_paths.contains(k));
+        for (p, len, mtime_ns, info_opt) in scanned {
+            if let Some(info) = info_opt {
+                infos.push(info.clone());
+                cache.insert(
+                    p,
+                    CachedAssetScan {
+                        len,
+                        mtime_ns,
+                        info,
+                    },
+                );
+            } else {
+                cache.remove(&p);
+            }
+        }
+    }
+
     Ok(infos)
 }
 
@@ -928,6 +1034,54 @@ mod tests {
         assert_eq!(scanned2.len(), 1);
         assert_eq!(scanned2[0].revision_count, 2);
         assert_ne!(scanned2[0].content_hash, hash1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parallel_incremental_scan_caches_updates_and_deletes() {
+        let dir = temp_dir("parallel_inc");
+        let path_str = dir.to_string_lossy().to_string();
+        let make_doc = |name: &str, cap: &str| {
+            serde_json::json!({
+                "version": "1.0",
+                "productName": name,
+                "createdAt": "2026-11-20T00:00:00.000Z",
+                "updatedAt": "2026-11-21T00:00:00.000Z",
+                "parameters": [
+                    { "name": "动力电池包电量（kWh）", "value": cap },
+                    { "name": "公告号", "value": "DNC5037XXYBEV" }
+                ]
+            })
+            .to_string()
+        };
+
+        for i in 0..32 {
+            let file = format!("car_{i:02}.json");
+            std::fs::write(dir.join(&file), make_doc(&format!("车型 {i:02}"), "50")).unwrap();
+        }
+
+        // 首次并行扫描
+        let r1 = scan_asset_library_blocking(path_str.clone()).unwrap();
+        assert_eq!(r1.len(), 32);
+
+        // 二次增量命中缓存
+        let r2 = scan_asset_library_blocking(path_str.clone()).unwrap();
+        assert_eq!(r2.len(), 32);
+
+        // 修改单个文件（确保 len 变化即使在同毫秒文件系统也能立即失效）
+        std::fs::write(dir.join("car_05.json"), make_doc("车型 05 更新版长名称", "86.55")).unwrap();
+        let r3 = scan_asset_library_blocking(path_str.clone()).unwrap();
+        assert_eq!(r3.len(), 32);
+        let updated = r3.iter().find(|x| x.file_name == "car_05.json").unwrap();
+        assert_eq!(updated.product_name, "车型 05 更新版长名称");
+        assert_eq!(updated.capacity_raw.as_deref(), Some("86.55"));
+
+        // 删除单个文件
+        std::fs::remove_file(dir.join("car_10.json")).unwrap();
+        let r4 = scan_asset_library_blocking(path_str).unwrap();
+        assert_eq!(r4.len(), 31);
+        assert!(r4.iter().all(|x| x.file_name != "car_10.json"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

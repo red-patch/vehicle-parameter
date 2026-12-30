@@ -575,6 +575,21 @@ img, a { -webkit-user-drag: none; }
   transition: width var(--duration-base) var(--ease-ui);
 }
 
+/* 矮窗压缩组间留白，保留每项 32px 点击高度和纵向滚动兜底。 */
+@media (max-height: 880px) {
+  .vp-sidebar[data-collapsed="false"] > nav {
+    padding-block: 4px;
+    gap: clamp(2px, calc(10vh - 75px), 12px);
+  }
+  .vp-sidebar[data-collapsed="false"] > nav > div {
+    gap: clamp(0px, calc(5vh - 39px), 4px);
+  }
+  .vp-sidebar[data-collapsed="false"] > nav > div > div {
+    padding-bottom: 0;
+    line-height: 20px;
+  }
+}
+
 /* 资产池内部左滑导航浮窗（可打断，关闭态不可点击与聚焦，首帧挂载即滑入） */
 @keyframes vp-backdrop-in {
   from { opacity: 0; }

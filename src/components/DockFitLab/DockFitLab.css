@@ -14,6 +14,22 @@
   height: 41%;
 }
 @container (max-width: 1080px) {
+  /* 参数和判定已有页签，避免再呈现会把对应页签收空的侧栏按钮。 */
+  .dock-topbar .dock-pane-toggle {
+    display: none;
+  }
+  .dock-topbar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .dock-bridge {
+    order: 1;
+    width: 100%;
+    text-align: center;
+  }
+  .dock-actions {
+    margin-left: auto;
+  }
   .dock-tabs {
     display: flex;
     justify-content: center;
@@ -39,6 +55,11 @@
   }
   .dock-pane.open > div > div.overflow-y-auto {
     padding-inline: max(10px, (100% - 540px)/2);
+  }
+}
+@container (max-width: 620px) {
+  .dock-topbar .dock-title {
+    display: none;
   }
 }
 @container (max-width: 730px) {

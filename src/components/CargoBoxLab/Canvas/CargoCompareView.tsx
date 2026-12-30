@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, View } from '@react-three/drei';
-import { Checkbox, Slider, Space, Switch } from 'antd';
+import { Checkbox, Segmented, Slider, Space, Switch } from 'antd';
 import { getCargoPalette } from '../../../design-tokens';
 import { useThemeStore } from '../../../store/themeStore';
 import {
@@ -12,11 +12,14 @@ import {
   computeChassisPreview,
   evaluateOpeningMetrics,
   resolveBoxGeometry,
+  type CargoStyle,
   type CargoScheme,
 } from '../../../utils/cargoBox';
+import { CargoAlignmentTable } from '../CargoAlignmentTable';
 import { CargoSceneContent } from './CargoScene3D';
 
 interface CargoCompareViewProps {
+  style: CargoStyle;
   active: boolean;
   schemes: CargoScheme[];
   selectedIds: string[];
@@ -26,6 +29,7 @@ interface CargoCompareViewProps {
 }
 
 export function CargoCompareView({
+  style,
   active,
   schemes,
   selectedIds,
@@ -37,6 +41,7 @@ export function CargoCompareView({
   const pal = getCargoPalette(isDark);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [linkCamera, setLinkCamera] = useState(true);
+  const [tableMode, setTableMode] = useState<'summary' | 'alignment'>('summary');
 
   const visibleSchemes = useMemo(() => {
     const picked = schemes.filter((s) => selectedIds.includes(s.id)).slice(0, 3);
@@ -109,6 +114,7 @@ export function CargoCompareView({
                   <PerspectiveCamera makeDefault position={[6.0, 3.4, -5.5]} fov={38} near={0.05} far={80} />
                   <OrbitControls makeDefault target={[boxGeo.inner.length / 2000, boxGeo.inner.height / 2000, -boxGeo.inner.width / 2000]} enableDamping={linkCamera} />
                   <CargoSceneContent
+                    style={style}
                     scheme={s}
                     boxGeo={boxGeo}
                     openings={openings}
@@ -139,36 +145,57 @@ export function CargoCompareView({
       </div>
 
       {/* 差异对比表 */}
-      <div className="rounded-lg border border-line bg-surface-2 p-2.5 overflow-x-auto">
-        <table className="w-full text-caption">
-          <thead>
-            <tr className="border-b border-line text-3">
-              <th className="text-left py-1.5 pr-2 font-medium">指标</th>
-              <th className="text-left py-1.5 pr-2 font-medium">口径说明</th>
-              {cols.map((c) => (
-                <th key={c.schemeId} className="text-right py-1.5 px-2 font-medium">
-                  {c.label}{c.isReference ? '（基准）' : ''}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {COMPARISON_ROWS.map((spec) => (
-              <tr key={spec.key} className="border-b border-line/60">
-                <td className="py-1 pr-2 text-1">{spec.label} ({spec.unit})</td>
-                <td className="py-1 pr-2 text-3">{spec.note}</td>
-                {cols.map((c) => {
-                  const val = c[spec.key];
-                  return (
-                    <td key={c.schemeId} className="py-1 px-2 text-right tabular-nums text-1">
-                      {typeof val === 'number' ? val.toFixed(spec.digits ?? 2) : '—'}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <Segmented
+            size="small"
+            value={tableMode}
+            onChange={(v) => setTableMode(v as 'summary' | 'alignment')}
+            options={[
+              { label: '综合指标对比', value: 'summary' },
+              { label: '容积与结构对齐表', value: 'alignment' },
+            ]}
+          />
+        </div>
+        {tableMode === 'alignment' ? (
+          <CargoAlignmentTable
+            schemes={schemes}
+            selectedIds={selectedIds}
+            onSelectedIdsChange={onSelectedIdsChange}
+          />
+        ) : (
+          <div className="rounded-lg border border-line bg-surface-2 p-2.5 overflow-x-auto">
+            <table className="w-full text-caption">
+              <thead>
+                <tr className="border-b border-line text-3">
+                  <th className="text-left py-1.5 pr-2 font-medium">指标</th>
+                  <th className="text-left py-1.5 pr-2 font-medium">口径说明</th>
+                  {cols.map((c) => (
+                    <th key={c.schemeId} className="text-right py-1.5 px-2 font-medium">
+                      {c.label}{c.isReference ? '（基准）' : ''}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARISON_ROWS.map((spec) => (
+                  <tr key={spec.key} className="border-b border-line/60">
+                    <td className="py-1 pr-2 text-1">{spec.label} ({spec.unit})</td>
+                    <td className="py-1 pr-2 text-3">{spec.note}</td>
+                    {cols.map((c) => {
+                      const val = c[spec.key];
+                      return (
+                        <td key={c.schemeId} className="py-1 px-2 text-right tabular-nums text-1">
+                          {typeof val === 'number' ? val.toFixed(spec.digits ?? 2) : '—'}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

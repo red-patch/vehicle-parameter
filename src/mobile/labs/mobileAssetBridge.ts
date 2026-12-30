@@ -1,6 +1,4 @@
-import { extractMeasuredPhysicsFromAsset } from '../../components/DynamicsSelection/engine/assetMapper';
 import type { VehiclePhysicsParams } from '../../components/DynamicsSelection/types';
-import { extractDesignerParamsFromAsset } from '../../components/VehicleDesigner/engine/assetBridge';
 import { useVehicleStore } from '../../store/vehicleStore';
 import type { SheetData, VehicleParameter } from '../../types';
 import type {
@@ -11,9 +9,6 @@ import type {
     DynamicsTransferPayload,
     TurningTransferPayload,
 } from '../../types/moduleBridge';
-import { extractTurningConfigFromAsset, firstNumber } from '../../utils/assetGeometryBridge';
-import { extractCargoTransferFromAsset } from '../../utils/cargoBox/bridge';
-import { extractDockVehicleFromAsset } from '../../utils/dockFit/assetBridge';
 import type { MobileLabId } from '../storage';
 import type { MobileAssetDetail } from '../types';
 
@@ -68,17 +63,18 @@ export interface LabTransferBuildResult {
     designer?: DesignerTransferPayload;
 }
 
-/** 构建面向第一批 5 个实验室的只读传输载荷（纯函数，不修改源资产） */
-export function buildLabTransferFromMobileAsset(
+/** 构建面向实验室的只读传输载荷（纯函数，按需动态加载各实验室映射器，不修改源资产） */
+export async function buildLabTransferFromMobileAsset(
     labId: MobileLabId,
     fileName: string,
     productName: string,
     detail: MobileAssetDetail,
-): LabTransferBuildResult | null {
+): Promise<LabTransferBuildResult | null> {
     const sheet = mobileDetailToSheetData(fileName, productName, detail);
     const displayName = productName || detail.productName || fileName.replace(/\.json$/i, '');
 
     if (labId === 'dock-fit') {
+        const { extractDockVehicleFromAsset } = await import('../../utils/dockFit/assetBridge');
         const extracted = extractDockVehicleFromAsset(sheet, displayName);
         const dockFit: DockFitTransferPayload = {
             sourceLabel: extracted.sourceLabel,
@@ -99,6 +95,7 @@ export function buildLabTransferFromMobileAsset(
     }
 
     if (labId === 'dynamics') {
+        const { extractMeasuredPhysicsFromAsset } = await import('../../components/DynamicsSelection/engine/assetMapper');
         const measured = extractMeasuredPhysicsFromAsset(sheet);
         const physics: Partial<VehiclePhysicsParams> = {
             ...(typeof measured.curbWeightKg === 'number' ? { curbWeightKg: measured.curbWeightKg } : {}),
@@ -137,6 +134,7 @@ export function buildLabTransferFromMobileAsset(
     }
 
     if (labId === 'battery') {
+        const { firstNumber } = await import('../../utils/assetGeometryBridge');
         let batteryKwh: number | undefined;
         let curbWeightKg: number | undefined;
         for (const row of sheet.data) {
@@ -166,6 +164,7 @@ export function buildLabTransferFromMobileAsset(
     }
 
     if (labId === 'turning') {
+        const { extractTurningConfigFromAsset } = await import('../../utils/assetGeometryBridge');
         const extracted = extractTurningConfigFromAsset(sheet, { productName: displayName });
         const turning: TurningTransferPayload = {
             name: displayName,
@@ -186,6 +185,7 @@ export function buildLabTransferFromMobileAsset(
     }
 
     if (labId === 'designer') {
+        const { extractDesignerParamsFromAsset } = await import('../../components/VehicleDesigner/engine/assetBridge');
         const extracted = extractDesignerParamsFromAsset(sheet);
         return {
             labId: 'designer',
@@ -206,6 +206,7 @@ export function buildLabTransferFromMobileAsset(
     }
 
     if (labId === 'cargo-box') {
+        const { extractCargoTransferFromAsset } = await import('../../utils/cargoBox/bridge');
         const extracted = extractCargoTransferFromAsset(sheet, displayName);
         return {
             labId: 'cargo-box',
@@ -218,16 +219,16 @@ export function buildLabTransferFromMobileAsset(
 }
 
 /** 写入 vehicleStore 只读内存列表并触发对应实验室的待消费传输信号 */
-export function dispatchMobileAssetToLab(
+export async function dispatchMobileAssetToLab(
     labId: MobileLabId,
     fileName: string,
     productName: string,
     detail: MobileAssetDetail,
-): LabTransferBuildResult | null {
+): Promise<LabTransferBuildResult | null> {
     const sheet = mobileDetailToSheetData(fileName, productName, detail);
     upsertMobileAssetSheet(sheet);
 
-    const built = buildLabTransferFromMobileAsset(labId, fileName, productName, detail);
+    const built = await buildLabTransferFromMobileAsset(labId, fileName, productName, detail);
     if (!built) return null;
 
     const store = useVehicleStore.getState();

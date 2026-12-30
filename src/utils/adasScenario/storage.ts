@@ -197,7 +197,8 @@ async function atomicWriteRaw(
 ): Promise<void> {
   assertSubPath(rootDir, targetPath);
   const dir = parentDirOf(targetPath);
-  const tmpName = `.tmp.${Date.now()}.${randomHex8()}`;
+  // 不用前导点 `.`：Tauri v2 plugin-fs 的 `fs:scope` `**` 在 Unix 下默认不匹配隐藏文件
+  const tmpName = `__tmp_${Date.now()}_${randomHex8()}.tmp`;
   const tmpPath = await fs.join(dir, tmpName);
   assertSubPath(rootDir, tmpPath);
 
@@ -376,7 +377,7 @@ export async function computeScenarioFingerprint(
   if (await fs.exists(assetsDir)) {
     const entries = await fs.readDir(assetsDir);
     for (const entry of entries) {
-      if (!entry.isFile || entry.name.startsWith('.tmp.')) continue;
+      if (!entry.isFile || entry.name.startsWith('.tmp.') || entry.name.startsWith('__tmp_')) continue;
       if (!isValidAssetFileName(entry.name.toLowerCase())) continue;
       const assetPath = await fs.join(assetsDir, entry.name);
       assertSubPath(rootDir, assetPath);
@@ -456,7 +457,7 @@ export async function listCustomScenarios(
 
   const entries = await fs.readDir(rootDir);
   for (const entry of entries) {
-    if (!entry.isDirectory || entry.name.startsWith('.tmp.')) continue;
+    if (!entry.isDirectory || entry.name.startsWith('.tmp.') || entry.name.startsWith('__tmp_')) continue;
     if (!isValidScenarioId(entry.name) || isPresetScenarioId(entry.name)) continue;
 
     const sceneDir = await fs.join(rootDir, entry.name);
@@ -638,7 +639,7 @@ export async function saveScenario(
     if (await fs.exists(assetsDir)) {
       const existing = await fs.readDir(assetsDir);
       for (const entry of existing) {
-        if (!entry.isFile || entry.name.startsWith('.tmp.')) continue;
+        if (!entry.isFile || entry.name.startsWith('.tmp.') || entry.name.startsWith('__tmp_')) continue;
         if (!referencedFileNames.has(entry.name.toLowerCase())) {
           const orphanPath = await fs.join(assetsDir, entry.name);
           assertSubPath(rootDir, orphanPath);

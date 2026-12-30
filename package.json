@@ -1,7 +1,7 @@
 {
   "name": "shining-lagoon",
   "private": true,
-  "version": "4.17.0",
+  "version": "4.18.0",
   "type": "module",
   "scripts": {
     "stats": "node scripts/stats.js",
@@ -11,6 +11,7 @@
     "dev:mobile": "vite --config vite.mobile.config.ts --port 5174",
     "dev:mobile:mock": "vite --config vite.mobile.config.ts --mode mock --port 5174",
     "build:mobile": "vite build --config vite.mobile.config.ts",
+    "sync:mobile": "npm run build:mobile && node scripts/sync-mobile-override.mjs",
     "build:mcp": "node scripts/build-mcp.mjs",
     "build": "tsc -b && vite build && npm run build:mobile && npm run build:mcp",
     "typecheck:mcp": "tsc -p mcp/tsconfig.json --noEmit",

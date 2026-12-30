@@ -1,6 +1,6 @@
 import { scrollPanelTo } from '../localScroll';
 import React from 'react';
-import type { LayoutOverride, ShellModePreference } from '../hooks/useMobileViewport';
+import type { LayoutOverride, RailOverride, ShellModePreference } from '../hooks/useMobileViewport';
 import {
     formatBytesMB,
     type LabsCacheStatus,
@@ -21,6 +21,7 @@ interface SettingsViewProps {
     connectionState: 'online' | 'offline' | 'paused' | 'unpaired';
     themePref: MobileThemePref;
     layoutOverride?: LayoutOverride;
+    railOverride?: RailOverride;
     shellModePref?: ShellModePreference;
     offlineEnabled: boolean;
     snapshots: Record<string, OfflineSnapshot>;
@@ -34,6 +35,7 @@ interface SettingsViewProps {
     onBack?: () => void;
     onChangeTheme: (pref: MobileThemePref) => void;
     onChangeLayoutOverride?: (pref: LayoutOverride) => void;
+    onChangeRailOverride?: (pref: RailOverride) => void;
     onChangeShellModePref?: (pref: ShellModePreference) => void;
     onToggleOfflineEnabled: (enabled: boolean) => void;
     onOpenSnapshot: (snap: OfflineSnapshot) => void;
@@ -54,6 +56,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     connectionState,
     themePref,
     layoutOverride = 'auto',
+    railOverride = 'auto',
     shellModePref = 'auto',
     offlineEnabled,
     snapshots,
@@ -67,6 +70,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     onBack,
     onChangeTheme,
     onChangeLayoutOverride,
+    onChangeRailOverride,
     onChangeShellModePref,
     onToggleOfflineEnabled,
     onOpenSnapshot,
@@ -272,6 +276,30 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                         onClick={() => onChangeLayoutOverride(opt)}
                                     >
                                         {opt === 'auto' ? '自动' : opt === 'single' ? '单栏' : '双栏'}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    {onChangeRailOverride && (
+                        <div className="m-setting-row">
+                            <div>
+                                <div style={{ fontWeight: 600 }}>内屏右侧避让</div>
+                                <div className="m-subtitle" style={{ marginTop: 2 }}>
+                                    iPhone Duo 内屏横屏避开右侧灵动岛与状态区，并将空间与仿真快捷操作移至右侧下方
+                                </div>
+                            </div>
+                            <div className="m-seg" role="radiogroup" aria-label="内屏右侧避让">
+                                {(['auto', 'on', 'off'] as const).map((opt) => (
+                                    <button
+                                        key={opt}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={railOverride === opt}
+                                        className={`m-seg-btn ${railOverride === opt ? 'm-seg-btn-active' : ''}`}
+                                        onClick={() => onChangeRailOverride(opt)}
+                                    >
+                                        {opt === 'auto' ? '自动' : opt === 'on' ? '开启' : '关闭'}
                                     </button>
                                 ))}
                             </div>

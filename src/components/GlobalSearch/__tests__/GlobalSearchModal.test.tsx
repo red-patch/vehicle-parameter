@@ -158,3 +158,33 @@ describe('GlobalSearchModal', () => {
     });
   });
 });
+
+describe('按功能找模块', () => {
+  it('任务词快速回车只切页，不写入资料筛选，输入法确认不跳页', async () => {
+    const navigate = vi.fn();
+    render(<GlobalSearchModal onNavigate={navigate} />);
+    openPanel();
+    const input = await screen.findByTestId('global-search-input');
+    fireEvent.change(input, { target: { value: '门洞' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('cargo-box');
+    expect(useVehicleStore.getState().pendingGlobalSearch).toBeNull();
+    expect(useGlobalSearchStore.getState().isOpen).toBe(false);
+  });
+
+  it('按用途找到月台，限定到公告后不混入模块', async () => {
+    const navigate = vi.fn();
+    render(<GlobalSearchModal onNavigate={navigate} />);
+    openPanel();
+    const input = await screen.findByTestId('global-search-input');
+    fireEvent.change(input, { target: { value: '尾板' } });
+    const target = await screen.findByRole('button', { name: '打开月台适配' });
+    fireEvent.click(screen.getByRole('tab', { name: /公告记录/ }));
+    expect(target).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /功能/ }));
+    fireEvent.click(screen.getByRole('button', { name: '打开月台适配' }));
+    expect(navigate).toHaveBeenCalledWith('dock-fit');
+  });
+});

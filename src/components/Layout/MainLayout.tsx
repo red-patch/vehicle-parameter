@@ -1,34 +1,18 @@
 import React, { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Tooltip, Popover, Button } from 'antd';
 import {
-    DatabaseOutlined,
-    DiffOutlined,
-    FormOutlined,
-    SafetyCertificateOutlined,
-    GlobalOutlined,
-    BookOutlined,
-    CameraOutlined,
     SunOutlined,
     MoonOutlined,
     SettingOutlined,
-    ControlOutlined,
-    CarOutlined,
-    InboxOutlined,
-    LineChartOutlined,
-    ThunderboltOutlined,
-    CompassOutlined,
     SearchOutlined,
     MenuFoldOutlined,
     MenuUnfoldOutlined,
     FolderOpenOutlined,
     ShoppingOutlined,
     CloseOutlined,
-    AccountBookOutlined,
-    ToolOutlined,
-    NodeIndexOutlined,
-    BorderBottomOutlined,
 } from '@ant-design/icons';
-import { ENABLE_PROCESS_GUIDE } from '../../constants/featureFlags';
+import { CONFIG_NAV_ITEM, NAV_GROUPS } from './navigation';
+import { NavigationHistory } from './NavigationHistory';
 import { useThemeStore } from '../../store/themeStore';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useSettingsStore } from '../../store/settingsStore';
@@ -54,71 +38,6 @@ interface MainLayoutProps {
     activeTab?: string;
     onTabChange?: (key: string) => void;
 }
-
-interface NavItem {
-    key: string;
-    label: string;
-    description: string;
-    icon: ReactNode;
-}
-
-interface NavGroup {
-    id: string;
-    label: string;
-    items: NavItem[];
-}
-
-const NAV_GROUPS: NavGroup[] = [
-    {
-        id: 'workflow',
-        label: '参数与资产',
-        items: [
-            { key: 'pool', icon: <DatabaseOutlined />, label: '车型资产', description: '管理本地车型库，支持筛选、分组与加入对比' },
-            { key: 'compare', icon: <DiffOutlined />, label: '参数对比', description: '多款车型横向对比，或核查同车版本差异' },
-            { key: 'fill', icon: <FormOutlined />, label: '智能填报', description: '按招标或模板表自动匹配车型参数并导出' },
-            { key: 'purify', icon: <SafetyCertificateOutlined />, label: '数据体检', description: '检查参数缺失与枚举规范，支持人工精校' },
-        ],
-    },
-    {
-        id: 'library',
-        label: '合规资料',
-        items: [
-            { key: 'announcement', icon: <GlobalOutlined />, label: '公告中心', description: '查询与归档工信部公告，并与车型参数比对' },
-            { key: 'regulation', icon: <BookOutlined />, label: '法规标准', description: '管理国标、行标与政策，支持官网核验与摘录' },
-            { key: 'field-survey', icon: <CameraOutlined />, label: '现场调研', description: '归档手机采集的现场照片、视频与录音，大屏微调标注并投喂外部 Agent 出报告' },
-        ],
-    },
-    {
-        id: 'design',
-        label: '设计与仿真',
-        items: [
-            { key: 'designer', icon: <CarOutlined />, label: '整车设计', description: '2D/3D 概念设计，推演尺寸、盲区与装载' },
-            { key: 'cargo-box', icon: <InboxOutlined />, label: '货箱设计', description: '开门方案、内部空间测量、整车底盘预览与多方案对比' },
-            { key: 'dynamics', icon: <LineChartOutlined />, label: '动力制动', description: '分析驱动爬坡、制动距离、可行域与反向选型' },
-            { key: 'battery', icon: <ThunderboltOutlined />, label: '电池续航', description: '多工况续航估算、低压功耗与反向电量选型' },
-            { key: 'turning', icon: <CompassOutlined />, label: '转弯半径', description: '转向运动学画板、掉头转弯场景与法规校核' },
-            { key: 'dock-fit', icon: <BorderBottomOutlined />, label: '月台适配', description: '液压尾板与月台搭接、动态干涉与通行仿真' },
-            { key: 'adas-scenario', icon: <NodeIndexOutlined />, label: '智驾场景', description: '参数化智驾场景图谱、多变体对比与方案导出' },
-        ],
-    },
-    {
-        id: 'engineering',
-        label: '工程与成本',
-        items: [
-            { key: 'bom', icon: <AccountBookOutlined />, label: '整车 BOM', description: '单车成本桥、多轮报价对比与降本沙盘' },
-            ...(ENABLE_PROCESS_GUIDE
-                ? [{ key: 'process', icon: <ToolOutlined />, label: '结构工艺', description: '安装结构图谱、开模成本测算与标准件库' }]
-                : []),
-        ],
-    },
-];
-
-const CONFIG_NAV_ITEM: NavItem = {
-    key: 'dict',
-    icon: <ControlOutlined />,
-    label: '字段与规则',
-    description: '维护枚举、核心字段、标签分组与导出格式',
-};
 
 const NARROW_BREAKPOINT = 1120;
 const EMPTY_SELECTED: string[] = [];
@@ -165,6 +84,17 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
     }, []);
 
     const effectiveCollapsed = isNarrow ? !narrowExpanded : sidebarCollapsed;
+
+    const navRef = React.useRef<HTMLElement>(null);
+    const toggleRef = React.useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
+    }, [activeTab, effectiveCollapsed]);
+
+    const navigate = (tab: string) => {
+        setNarrowExpanded(false);
+        onTabChange?.(tab);
+    };
 
     const handleToggleSidebar = React.useCallback(() => {
         if (isNarrow) {
@@ -220,12 +150,17 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
             // Escape：兜底「焦点不在弹层里」时只关最顶层一层
             if (e.key === 'Escape') {
                 if (e.defaultPrevented || isInsideOverlay(e.target)) return;
+                if (narrowExpanded && !findTopmostCloseButton()) {
+                    setNarrowExpanded(false);
+                    toggleRef.current?.focus();
+                    return;
+                }
                 findTopmostCloseButton()?.click();
             }
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [handleToggleSidebar]);
+    }, [handleToggleSidebar, narrowExpanded]);
 
     const { groupLabel, itemLabel } = useMemo(() => findNavMeta(activeTab), [activeTab]);
     const workspaceCount = selectedProductNames.length;
@@ -302,7 +237,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                         className="flex-1"
                         onClick={() => {
                             setWorkspacePopoverOpen(false);
-                            onTabChange?.('pool');
+                            navigate('pool');
                         }}
                     >
                         前往车型资产
@@ -314,7 +249,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                             className="flex-1"
                             onClick={() => {
                                 setWorkspacePopoverOpen(false);
-                                onTabChange?.('fill');
+                                navigate('fill');
                             }}
                         >
                             去填报
@@ -326,7 +261,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                             onClick={() => {
                                 setCompareProducts?.(selectedProductNames);
                                 setWorkspacePopoverOpen(false);
-                                onTabChange?.('compare');
+                                navigate('compare');
                             }}
                         >
                             去对比
@@ -353,10 +288,13 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     zIndex: 'var(--z-topbar)' as unknown as number,
                 }}
             >
-                <Tooltip placement="bottom" title={toggleLabel}>
+                <Tooltip placement="bottom" title={narrowExpanded ? null : toggleLabel}>
                     <button
                         type="button"
+                        ref={toggleRef}
                         data-testid="toggle-sidebar"
+                        aria-expanded={!effectiveCollapsed}
+                        aria-controls="vp-navigation"
                         aria-label={effectiveCollapsed ? '展开导航栏' : '折叠导航栏'}
                         onClick={handleToggleSidebar}
                         className="w-7 h-7 rounded-md inline-flex items-center justify-center text-2 hover:text-1 hover:bg-surface-hover transition-colors shrink-0"
@@ -365,11 +303,13 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     </button>
                 </Tooltip>
 
-                <img src="/app-icon.png" alt="" draggable={false} className="hidden md:block w-5 h-5 shrink-0 pointer-events-none" />
+                <NavigationHistory activeTab={activeTab} onNavigate={navigate} />
+
+                <img src="/app-icon.png" alt="" draggable={false} className="hidden lg:block w-5 h-5 shrink-0 pointer-events-none" />
                 <span
                     data-testid="app-title"
                     data-tauri-drag-region
-                    className="hidden md:inline font-semibold text-body text-1 whitespace-nowrap tracking-tight"
+                    className="hidden lg:inline font-semibold text-body text-1 whitespace-nowrap tracking-tight"
                 >
                     {APP_NAME}
                 </span>
@@ -379,13 +319,13 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                 >
                     <span
                         data-testid="desktop-version-badge"
-                        className="hidden lg:inline font-mono text-caption text-3 tabular-nums whitespace-nowrap"
+                        className="hidden xl:inline font-mono text-caption text-3 tabular-nums whitespace-nowrap"
                     >
                         {formatDesktopBuildBadge(pkgVersion, desktopBuildId)}
                     </span>
                 </Tooltip>
 
-                <span data-tauri-drag-region className="hidden md:inline h-3.5 w-px bg-[var(--border-default)] shrink-0" />
+                <span data-tauri-drag-region className="hidden lg:inline h-3.5 w-px bg-[var(--border-default)] shrink-0" />
 
                 {/* Trunk Test 页面定位面包屑 */}
                 <div data-tauri-drag-region className="min-w-0 flex items-center gap-1.5">
@@ -419,7 +359,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
 
                     <MobileStatusPill assetLibraryPath={assetLibraryPath} />
 
-                    <Tooltip placement="bottom" mouseEnterDelay={0.5} title="全局搜索车型资产、公告记录与法规标准">
+                    <Tooltip placement="bottom" mouseEnterDelay={0.5} title="查找功能、车型、公告和法规">
                         <button
                             type="button"
                             data-testid="open-global-search"
@@ -428,7 +368,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                             className="vp-topbar-pill h-7 px-2.5 rounded-md inline-flex items-center gap-2 border border-default surface-layout hover:border-line-hover text-aux text-3 hover:text-2 transition-colors"
                         >
                             <SearchOutlined className="text-3" />
-                            <span className="hidden sm:inline">搜索…</span>
+                            <span className="hidden sm:inline">搜索功能与资料</span>
                             <kbd className="vp-kbd">{formatShortcut('mod+k')}</kbd>
                         </button>
                     </Tooltip>
@@ -457,7 +397,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                 }`}
                             >
                                 <ShoppingOutlined className={workspaceCount > 0 ? 'text-brand' : 'text-3'} />
-                                <span>工作集</span>
+                                <span className="hidden sm:inline">工作集</span>
                                 <span
                                     key={workspaceCountBump}
                                     className={`font-mono tabular-nums font-medium ${
@@ -473,12 +413,26 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
             </header>
 
             {/* 下半主体：左侧可折叠导航栏 + 右侧全高工作区 */}
-            <div className="flex-1 min-h-0 flex overflow-hidden">
+            <div className="relative flex-1 min-h-0 flex overflow-hidden">
+                {isNarrow && <div aria-hidden className="shrink-0 w-[var(--sidebar-rail-width)]" />}
+                {narrowExpanded && (
+                    <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label="收起临时导航"
+                        onClick={() => setNarrowExpanded(false)}
+                        className="absolute inset-0 bg-[var(--mask)] opacity-40 cursor-default"
+                        style={{ zIndex: 'var(--z-sidebar)' }}
+                    />
+                )}
                 <aside
+                    id="vp-navigation"
                     data-testid="app-sidebar"
                     data-collapsed={effectiveCollapsed ? 'true' : 'false'}
                     className="vp-sidebar shrink-0 h-full flex flex-col border-r border-default surface-sidebar select-none"
                     style={{
+                        position: isNarrow ? 'absolute' : undefined,
+                        boxShadow: narrowExpanded ? 'var(--shadow-sticky-x)' : undefined,
                         width: effectiveCollapsed ? 'var(--sidebar-rail-width)' : 'var(--sidebar-width)',
                         zIndex: 'var(--z-sidebar)' as unknown as number,
                     }}
@@ -487,17 +441,18 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     <nav
                         role="menu"
                         aria-label="主导航"
+                        ref={navRef}
                         data-testid="sidebar-nav"
-                        className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 flex flex-col gap-3"
+                        className={`flex-1 min-h-0 overflow-y-auto px-2 py-2.5 flex flex-col ${effectiveCollapsed ? 'gap-1' : 'gap-3'}`}
                     >
                         {NAV_GROUPS.map((group, groupIdx) => (
-                            <div key={group.id} className="flex flex-col gap-1">
+                            <div key={group.id} className={`flex flex-col ${effectiveCollapsed ? 'gap-0.5' : 'gap-1'}`}>
                                 {!effectiveCollapsed ? (
                                     <div className="px-2 pb-1 text-caption font-medium text-3 tracking-wide whitespace-nowrap">
                                         {group.label}
                                     </div>
                                 ) : (
-                                    groupIdx > 0 && <div className="mx-2 my-1 border-t border-default" />
+                                    groupIdx > 0 && <div className="mx-2 my-0.5 border-t border-default" />
                                 )}
                                 {group.items.map((item) => {
                                     const active = activeTab === item.key;
@@ -508,10 +463,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                             role="menuitem"
                                             aria-label={item.label}
                                             aria-current={active ? 'page' : undefined}
-                                            onClick={() => onTabChange?.(item.key)}
+                                            onClick={() => navigate(item.key)}
                                             className={`vp-nav-item w-full flex items-center rounded-md text-body ${
                                                 effectiveCollapsed
-                                                    ? 'justify-center h-9 px-0'
+                                                    ? 'justify-center h-8 px-0'
                                                     : 'gap-2.5 h-8 px-2.5 text-left'
                                             } ${
                                                 active
@@ -573,7 +528,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                                 role="menuitem"
                                 aria-label={CONFIG_NAV_ITEM.label}
                                 aria-current={activeTab === CONFIG_NAV_ITEM.key ? 'page' : undefined}
-                                onClick={() => onTabChange?.(CONFIG_NAV_ITEM.key)}
+                                onClick={() => navigate(CONFIG_NAV_ITEM.key)}
                                 className={`vp-nav-item w-full flex items-center rounded-md text-body ${
                                     effectiveCollapsed
                                         ? 'justify-center h-8 px-0'
@@ -655,14 +610,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children, activeTab = 'pool', o
                     </div>
                 </aside>
 
-                <main className="flex-1 min-w-0 h-full overflow-hidden surface-layout p-[var(--shell-gutter)] flex flex-col">
+                <main inert={narrowExpanded} className="flex-1 min-w-0 h-full overflow-hidden surface-layout p-[var(--shell-gutter)] flex flex-col">
                     {children}
                 </main>
             </div>
 
             {/* 设置面板与全局搜索面板常驻挂载（Portal 渲染，永不被 overflow-hidden 裁切） */}
             <SettingsModal />
-            <GlobalSearchModal />
+            <GlobalSearchModal onNavigate={navigate} />
         </div>
     );
 };

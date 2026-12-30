@@ -1,8 +1,11 @@
 import { expect, it } from 'vitest';
 import { buildPanels } from '../panels';
 import {
-  buildCargoOrthoSvg, BUILTIN_CARGO_TEMPLATES, computeSectionSlice,
-  instantiateSchemeFromTemplate, resolveBoxGeometry,
+  buildCargoOrthoSvg,
+  BUILTIN_CARGO_TEMPLATES,
+  computeSectionSlice,
+  instantiateSchemeFromTemplate,
+  resolveBoxGeometry,
 } from '../index';
 
 const sample = () => instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'p', '测试<&>');
@@ -10,8 +13,17 @@ const sample = () => instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], '
 it('穿过中心的实心隔断不把两边拼成主通道', () => {
   const s = sample();
   const geo = resolveBoxGeometry(s.box);
-  s.members = [{ ...s.members[0], side: 'center', xBinding: 'full_length', depthMm: 80,
-    zBottomMm: 0, heightMm: geo.inner.height, count: 1 }];
+  s.members = [
+    {
+      ...s.members[0],
+      side: 'center',
+      xBinding: 'full_length',
+      depthMm: 80,
+      zBottomMm: 0,
+      heightMm: geo.inner.height,
+      count: 1,
+    },
+  ];
   const section = computeSectionSlice(s, geo, 'x', 500);
   expect(section.minSpanU).toBe(0);
   expect(section.minSpanV).toBe(0);
@@ -34,7 +46,18 @@ it('汇总图保留各轴位置，展示四向投影、门洞和去重容积，�
   const svg = buildCargoOrthoSvg(s, 'summary', {
     slice: { axis: 'z', positionMm: 850, positions: { x: 1910, y: 120, z: 10 } },
   });
-  for (const value of ['X=1910', 'Y=120', 'Z=850', '右视', '左视', '前视', '后视', '13.895', '静态净口', '测试&lt;&amp;&gt;']) {
+  for (const value of [
+    'X=1910',
+    'Y=120',
+    'Z=850',
+    '右视',
+    '左视',
+    '前视',
+    '后视',
+    '13.895',
+    '静态净口',
+    '测试&lt;&amp;&gt;',
+  ]) {
     expect(svg).toContain(value);
   }
   expect(svg).not.toContain('测试<&>');
@@ -63,8 +86,8 @@ it('横剖尺寸界线落在管货槽内侧和顶面，不落在外壁', () => {
 it('飞翼门的净口和活动顶板不残留墙板，中柱和门框保留', () => {
   const s = sample();
   const panels = buildPanels(s, resolveBoxGeometry(s.box));
-  const contains = (x: number, y: number, z: number) => panels.find(p =>
-    p.minX < x && x < p.maxX && p.minY < y && y < p.maxY && p.minZ < z && z < p.maxZ);
+  const contains = (x: number, y: number, z: number) =>
+    panels.find((p) => p.minX < x && x < p.maxX && p.minY < y && y < p.maxY && p.minZ < z && z < p.maxZ);
   expect(contains(600, 2120, 1000)).toBeUndefined();
   expect(contains(600, 1880, 1920)).toBeUndefined();
   expect(contains(1750, 2120, 1000)?.face).toBe('right');
@@ -74,16 +97,96 @@ it('飞翼门的净口和活动顶板不残留墙板，中柱和门框保留', (
 
 it('图内净口尺寸随剖切位置变化，三向均可解析为独立矢量图', () => {
   const s = sample();
-  const draw = (axis: 'x'|'y'|'z', positionMm: number) => {
+  const draw = (axis: 'x' | 'y' | 'z', positionMm: number) => {
     const svg = buildCargoOrthoSvg(s, `section_${axis}`, { preset: 'detailed', slice: { axis, positionMm } });
     expect(svg).not.toMatch(/NaN|Infinity/);
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     expect(doc.querySelector('parsererror')).toBeNull();
     expect(doc.querySelectorAll('pattern')).toHaveLength(2);
-    return Array.from(doc.querySelectorAll('text'), t => t.textContent);
+    return Array.from(doc.querySelectorAll('text'), (t) => t.textContent);
   };
   expect(draw('x', 600)).toContain('S1  1795');
   expect(draw('x', 1750)).not.toContain('S1  1795');
   expect(draw('y', 1050)).toContain('R1  1790');
-  expect(draw('z', 850)).toEqual(expect.arrayContaining(['S1  1430','S2  1430','R1  1920']));
+  expect(draw('z', 850)).toEqual(expect.arrayContaining(['S1  1430', 'S2  1430', 'R1  1920']));
+});
+
+it('飞翼关闭时有效高度为零，半开取门扇下沿，全开受静态净口限制', async () => {
+  const { evaluateOpeningMetrics } = await import('../doorKinematics');
+  const s = sample(),
+    geo = resolveBoxGeometry(s.box);
+  const wing = s.doors.find((d) => d.doorType === 'gullwing')!;
+  const heights = [0, 0.4, 1].map((openRatio) => {
+    wing.leaves[0].openRatio = openRatio;
+    return evaluateOpeningMetrics(wing, geo).effectiveClearHeightMm;
+  });
+  expect(heights[0]).toBe(0);
+  expect(heights[1]).toBeGreaterThan(0);
+  expect(heights[1]).toBeLessThan(heights[2]);
+  expect(heights[2]).toBe(1795);
+});
+
+it('汇总保留单图尺寸链，纯净隐藏统计，基础保留净口和净距', () => {
+  const s = sample();
+  const slice = { axis: 'z' as const, positionMm: 850 };
+  const draw = (preset: 'basic' | 'clean' | 'detailed') => buildCargoOrthoSvg(s, 'summary', { slice, preset });
+  expect(draw('clean')).toContain('A–A');
+  expect(draw('clean')).not.toMatch(/mm|净口|净面积|净宽/);
+  expect(draw('basic')).toContain('S1  1430');
+  expect(draw('basic')).not.toContain('净面积');
+  const detail = draw('detailed');
+  expect(detail).toContain('有效净口');
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const svg = buildCargoOrthoSvg(s, `section_${axis}`, { slice, preset: 'detailed' });
+    const parse = (xml: string) => new DOMParser().parseFromString(xml, 'image/svg+xml');
+    const doc = parse(svg);
+    expect(parse(detail).querySelector('parsererror')).toBeNull();
+    for (const t of doc.querySelectorAll('text'))
+      if (t.getAttribute('fill') && t.textContent?.includes(' → ') && !t.textContent.includes('mm'))
+        expect(detail).toContain(t.textContent);
+  }
+});
+
+it('水平切片随高度退出管货槽，两种风格尺寸相同', () => {
+  const s = sample();
+  for (const style of ['realistic', 'drawing'] as const) {
+    const draw = (positionMm: number) =>
+      buildCargoOrthoSvg(s, 'section_z', { slice: { axis: 'z', positionMm }, style });
+    expect(draw(850)).toContain('净宽 1900');
+    expect(draw(950)).toContain('净宽 2100');
+    expect(draw(850)).toContain('右侧结构洞口');
+  }
+});
+
+it('分仓不标仓外尾门，非对称板厚和不同安装高度各自标注', () => {
+  const s = sample();
+  s.box.thickness.left = 42;
+  s.box.thickness.right = 65;
+  s.members.push({ ...s.members[0], id: 'upper', label: '上槽', side: 'right', zBottomMm: 1200 });
+  const cut = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed' });
+  expect(cut).toContain('左 42   右 65');
+  expect(cut).toContain('上槽');
+  expect(cut).toContain('1200');
+  s.box.compartments = [{ id: 'a', label: '前仓', xStartMm: 0, xEndMm: 1500 }];
+  s.measurement.scopeId = 'a';
+  const svg = buildCargoOrthoSvg(s, 'section_y', { preset: 'detailed' });
+  expect(svg).not.toContain('R1   槛');
+  expect(svg).toContain('前仓');
+});
+
+it('汇总只排一次全厢门洞，分列三张剖面的面积', () => {
+  const svg = buildCargoOrthoSvg(sample(), 'summary', { preset: 'detailed' });
+  expect(svg.match(/静态净口/g)).toHaveLength(1);
+  expect(svg).toContain('实占');
+  expect(svg).toContain('净面积');
+});
+
+it('十六个构件采用紧凑引线及编号明细，保留每个构件的安装位置', () => {
+  const s = sample();
+  Object.assign(s.members[0], { count: 8, verticalGapMm: 90, zBottomMm: 110 });
+  const svg = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed' });
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  expect(doc.querySelectorAll('[data-member-row]')).toHaveLength(16);
+  expect(Number(doc.documentElement.getAttribute('height'))).toBeLessThan(1300);
+  for (const side of ['左', '右']) for (let n = 1; n <= 8; n++) expect(svg).toContain('管货槽' + side + '#' + n);
 });

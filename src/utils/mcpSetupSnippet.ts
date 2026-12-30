@@ -96,14 +96,14 @@ export function buildMcpSetupBundle(input: McpSnippetInput): McpSetupBundle {
 
     const oneLinePrompt = input.accessMode === 'remote'
         ? [
-            `请帮我一次性接入「整车产品工作台 VPW」的远程只读 MCP 与配套 Skill：`,
+            `请帮我一次性接入「VPW」的远程只读 MCP 与配套 Skill：`,
             `1) VPW 项目目录位于 "${baseRepo}"，如果 "${entryPath}" 尚未构建，请先在该目录运行 npm run build:mcp；`,
             `2) 在你当前客户端的 MCP 配置中新增名为 "vpw" 的 stdio server，命令为 node，参数为 ${JSON.stringify(args)}（请把 <你的设备Token> 替换成我在 VPW 配对得到的设备 token；远程模式严格只读，禁止加 --allow-governance）；`,
             `3) 把 "${skillDirPath}" 安装或软链到你的 skills 目录（如 ~/.agents/skills/vpw-data）；`,
             `4) 注册完成后调用一次 vpw_library_overview 验证连接是否正常并汇报库内统计。只需注册这一次，后续重启软件无需再手动启动。`,
         ].join('')
         : [
-            `请帮我一次性接入「整车产品工作台 VPW」的本地 MCP 与配套 Skill：`,
+            `请帮我一次性接入「VPW」的本地 MCP 与配套 Skill：`,
             `1) VPW 项目目录位于 "${baseRepo}"，如果 "${entryPath}" 尚未构建，请先在该目录运行 npm run build:mcp；`,
             `2) ${libraryClause}${governanceClause}`,
             `3) 你可以直接在该目录运行 \`npm run mcp:install${installSuffix}\` 自动完成，或手动在当前客户端 MCP 配置中新增名为 "vpw" 的 stdio server（command: "node", args: ${JSON.stringify(args)}），并把 "${skillDirPath}" 软链到 ~/.agents/skills/vpw-data；`,
