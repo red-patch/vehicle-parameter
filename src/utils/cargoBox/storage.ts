@@ -7,6 +7,11 @@ import {
   type CargoScheme,
   type CargoTemplate,
 } from './types';
+import {
+  isRemoteMobileWebMode,
+  remoteDeleteLabItem,
+  remotePutLabJson,
+} from '../remoteLabSync';
 
 export const CARGO_BOX_SUBDIR = 'cargo-box';
 export const CARGO_BOX_LS_KEY = 'vpw-cargo-box-workspace-v1';
@@ -164,8 +169,14 @@ export async function loadCargoWorkspace(options?: {
           for (const s of remote.schemes ?? []) {
             if (s?.schemaVersion === CARGO_BOX_SCHEMA_VERSION && s.id) schemeMap.set(s.id, s);
           }
-          for (const p of local.projects) projMap.set(p.id, p);
-          for (const s of local.schemes) schemeMap.set(s.id, s);
+          for (const p of local.projects) {
+            const prev = projMap.get(p.id);
+            if (!prev || (p.updatedAt || '') >= (prev.updatedAt || '')) projMap.set(p.id, p);
+          }
+          for (const s of local.schemes) {
+            const prev = schemeMap.get(s.id);
+            if (!prev || (s.updatedAt || '') >= (prev.updatedAt || '')) schemeMap.set(s.id, s);
+          }
           return {
             projects: [...projMap.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
             schemes: [...schemeMap.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -200,7 +211,7 @@ export async function loadCargoWorkspace(options?: {
         }
         continue;
       }
-      if (!entry.isDirectory || entry.name.startsWith('.')) continue;
+      if (!entry.isDirectory || entry.name.startsWith('.') || entry.name.startsWith('__tmp_')) continue;
       const projDir = await driver.join(dir, entry.name);
       assertCargoSubPath(dir, projDir);
       const projFile = await driver.join(projDir, 'project.json');
@@ -218,7 +229,7 @@ export async function loadCargoWorkspace(options?: {
       if (await driver.exists(schemesDir)) {
         const sEntries = await driver.readDir(schemesDir);
         for (const se of sEntries) {
-          if (!se.isFile || se.name.startsWith('.') || !se.name.endsWith('.json')) continue;
+          if (!se.isFile || se.name.startsWith('.') || se.name.startsWith('__tmp_') || !se.name.endsWith('.json')) continue;
           const sf = await driver.join(schemesDir, se.name);
           assertCargoSubPath(dir, sf);
           try {
@@ -247,10 +258,32 @@ async function atomicWrite(driver: CargoFsDriver, rootDir: string, targetPath: s
   assertCargoSubPath(rootDir, targetPath);
   const parts = normalizePosix(targetPath).split('/');
   const fileName = parts.pop()!;
-  const tmpPath = await driver.join(parts.join('/'), `.${fileName}.tmp.${Date.now()}`);
+  // 不用前导点 `.`：Tauri v2 plugin-fs 的 `fs:scope` `**` 在 Unix 下默认不匹配隐藏文件
+  const tmpName = `__tmp_${fileName}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  const tmpPath = await driver.join(parts.join('/'), tmpName);
   assertCargoSubPath(rootDir, tmpPath);
-  await driver.writeTextFile(tmpPath, JSON.stringify(data, null, 2));
-  await driver.rename(tmpPath, targetPath);
+  try {
+    await driver.writeTextFile(tmpPath, JSON.stringify(data, null, 2));
+    try {
+      await driver.rename(tmpPath, targetPath);
+    } catch {
+      if (!(await driver.exists(tmpPath))) {
+        throw new Error(`原子写入临时文件丢失：${tmpPath}`);
+      }
+      if (await driver.exists(targetPath)) {
+        await driver.remove(targetPath);
+      }
+      await driver.rename(tmpPath, targetPath);
+    }
+  } finally {
+    try {
+      if (await driver.exists(tmpPath)) {
+        await driver.remove(tmpPath);
+      }
+    } catch {
+      // 忽略临时文件清理失败
+    }
+  }
 }
 
 export async function saveCargoProject(
@@ -268,6 +301,21 @@ export async function saveCargoProject(
   const driver = options?.driver ?? (isTauriRuntime() ? await getTauriDriver() : null);
   const dir = options?.dir ?? (await resolveCargoBoxDir(options?.libraryPath));
   if (!driver || !dir) {
+    if (!options?.driver && !options?.dir && isRemoteMobileWebMode()) {
+      try {
+        const { outcome, data } = await remotePutLabJson<CargoProject>(
+          `./api/cargo-box/projects/${encodeURIComponent(safeId)}`,
+          stamped,
+        );
+        if (outcome === 'synced') {
+          const prev = readLocalBundle();
+          writeLocalBundle({ projects: prev.projects.filter((p) => p.id !== safeId) });
+          return data ?? stamped;
+        }
+      } catch {
+        /* 冲突或异常时保留在本地缓冲，不阻断编辑 */
+      }
+    }
     const prev = readLocalBundle();
     writeLocalBundle({
       projects: [stamped, ...prev.projects.filter((p) => p.id !== safeId)],
@@ -301,6 +349,21 @@ export async function saveCargoScheme(
   const driver = options?.driver ?? (isTauriRuntime() ? await getTauriDriver() : null);
   const dir = options?.dir ?? (await resolveCargoBoxDir(options?.libraryPath));
   if (!driver || !dir) {
+    if (!options?.driver && !options?.dir && isRemoteMobileWebMode()) {
+      try {
+        const { outcome, data } = await remotePutLabJson<CargoScheme>(
+          `./api/cargo-box/projects/${encodeURIComponent(safeProjId)}/schemes/${encodeURIComponent(safeSchemeId)}`,
+          stamped,
+        );
+        if (outcome === 'synced') {
+          const prev = readLocalBundle();
+          writeLocalBundle({ schemes: prev.schemes.filter((s) => s.id !== safeSchemeId) });
+          return data ?? stamped;
+        }
+      } catch {
+        /* 冲突或异常时保留在本地缓冲，不阻断编辑 */
+      }
+    }
     const prev = readLocalBundle();
     writeLocalBundle({
       schemes: [stamped, ...prev.schemes.filter((s) => s.id !== safeSchemeId)],
@@ -330,6 +393,11 @@ export async function deleteCargoScheme(
     writeLocalBundle({
       schemes: prev.schemes.filter((s) => s.id !== safeSchemeId),
     });
+    if (!options?.driver && !options?.dir && isRemoteMobileWebMode()) {
+      void remoteDeleteLabItem(
+        `./api/cargo-box/projects/${encodeURIComponent(safeProjId)}/schemes/${encodeURIComponent(safeSchemeId)}`,
+      );
+    }
     return;
   }
   const target = await driver.join(dir, safeProjId, 'schemes', `${safeSchemeId}.json`);

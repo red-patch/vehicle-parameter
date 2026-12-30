@@ -117,3 +117,78 @@ it.each([[844, 390], [1024, 768], [951, 585]])('普通手机、平板或鼠标�
         vi.unstubAllGlobals();
     }
 });
+
+it('内屏 1280×900（Macintosh 触控 UA）且 scale=0.85 时仍正确启用右侧避让并保持 expanded', () => {
+    const viewport = Object.assign(new EventTarget(), { height: 900, scale: 0.85 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('navigator', {
+        ...window.navigator,
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+    });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query.includes('pointer: coarse'),
+    }));
+    const { result, unmount } = renderHook(() => useMobileViewport('auto', true, 'auto'));
+    try {
+        expect(document.documentElement.hasAttribute('data-mobile-rail')).toBe(true);
+        expect(document.documentElement.style.getPropertyValue('--mobile-rail')).toBe('122px');
+        expect(result.current.hasRail).toBe(true);
+        expect(result.current.tier).toBe('expanded');
+    } finally {
+        unmount();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('railOverride=on 强制开启右侧轨，railOverride=off 强制关闭右侧轨', () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 900);
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+
+    const onHook = renderHook(() => useMobileViewport('auto', true, 'on'));
+    expect(document.documentElement.hasAttribute('data-mobile-rail')).toBe(true);
+    expect(onHook.result.current.hasRail).toBe(true);
+    onHook.unmount();
+
+    const offHook = renderHook(() => useMobileViewport('auto', true, 'off'));
+    expect(document.documentElement.hasAttribute('data-mobile-rail')).toBe(false);
+    expect(offHook.result.current.hasRail).toBe(false);
+    offHook.unmount();
+    vi.unstubAllGlobals();
+});
+
+it('scrollTop 为 0 但 visualViewport.offsetTop 非零时调用 scrollTo 归位，输入或放大期间不干预', () => {
+    const viewport = Object.assign(new EventTarget(), { height: 900, scale: 1, offsetTop: -96 });
+    const scrollToSpy = vi.fn();
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('scrollTo', scrollToSpy);
+    const app = document.createElement('div');
+    app.className = 'm-app';
+    app.dataset.space = 'lookup';
+    const input = document.createElement('input');
+    app.append(input);
+    document.body.append(app);
+    const page = document.scrollingElement ?? document.documentElement;
+    page.scrollTop = 0;
+
+    input.focus();
+    const { unmount } = renderHook(() => useMobileViewport());
+    try {
+        expect(scrollToSpy).not.toHaveBeenCalled();
+
+        input.blur();
+        window.dispatchEvent(new Event('orientationchange'));
+        expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+
+        scrollToSpy.mockClear();
+        viewport.scale = 2;
+        window.dispatchEvent(new Event('pageshow'));
+        expect(scrollToSpy).not.toHaveBeenCalled();
+    } finally {
+        unmount();
+        app.remove();
+        vi.unstubAllGlobals();
+    }
+});

@@ -220,6 +220,37 @@
   height: 36px;
   background: var(--surface-elevated);
 }
+
+/* iPhone Duo 内屏横屏：顶部壳栏快捷操作已并入右侧垂直轨，实验室本体直接贴顶展开 */
+.m-lab-host[data-rail-hosted="true"]:not([data-dock-fullscreen="true"]) > .m-lab-host-topbar {
+  display: none;
+}
+.m-lab-host[data-rail-hosted="true"] > .m-lab-host-body {
+  height: 100%;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+html[data-mobile-rail] .m-lab-host[data-dock-fullscreen="true"] .m-lab-host-topbar {
+  right: 10px;
+}
+/* 移动端宿主下适当收紧实验室顶栏间距，避免货箱/月台工具栏折成多层占满纵向空间 */
+.m-lab-host:not([data-desktop-host="true"]) .cargo-box-lab {
+  gap: 4px;
+}
+.m-lab-host:not([data-desktop-host="true"]) .cargo-box-topbar {
+  padding: 4px 8px;
+  gap: 4px;
+  border-radius: 0;
+  border-inline: 0;
+  border-top: 0;
+}
+.m-lab-host:not([data-desktop-host="true"]) .cargo-box-canvas-toolbar {
+  padding: 4px 8px;
+  gap: 4px;
+}
+.m-lab-host:not([data-desktop-host="true"]) .cargo-box-canvas-wrap {
+  border-radius: 0;
+  border-inline: 0;
+}
 @media (max-width: 630px) {
   .m-lab-host[data-dock-fullscreen="true"] :is(.dock-view-tools, .dock-readings, .dock-legend) {
     display: none;

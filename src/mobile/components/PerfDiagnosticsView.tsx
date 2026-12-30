@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { measureFetchJson, MobileApiError, pingPerf } from '../api';
 import { copyMobileText } from '../clipboard';
-import type { MobileAssetDetail, MobileAssetSummary } from '../types';
+import type {
+    MobileAssetDetail,
+    MobileAssetsBatchPayload,
+    MobileAssetSummary,
+    MobileBootstrapPayload,
+} from '../types';
 import { IconChevronLeft, IconCopy, IconGauge, IconRefresh } from './Icons';
 
 interface PerfDiagnosticsViewProps {
@@ -18,6 +23,10 @@ interface DiagnosticsReport {
     pingAvgMs: number;
     pingP95Ms: number;
     cacheWarm: boolean;
+    bootstrapColdMs: number | null;
+    bootstrapCachedMs: number | null;
+    bootstrapRawBytes: number | null;
+    bootstrapTransferBytes: number | null;
     assetsCount: number;
     assetsColdMs: number;
     assetsParseMs: number;
@@ -32,6 +41,8 @@ interface DiagnosticsReport {
     concurrentCount: number;
     concurrentWallMs: number;
     concurrentTotalRawBytes: number;
+    batchWallMs: number | null;
+    batchTransferBytes: number | null;
     grade: 'excellent' | 'good' | 'fair' | 'slow';
     gradeLabel: string;
     summaryHint: string;
@@ -119,8 +130,27 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
                 setProgressPct(10 + (i + 1) * 6);
             }
 
-            // 2. 全量资产目录冷拉取（绕过浏览器缓存，测目录指纹缓存 + gzip 传输）
-            setStageText('2/5 实测全量资产索引与 gzip 压缩…');
+            // 2. 首屏聚合 /api/bootstrap + 全量资产目录冷拉取
+            setStageText('2/5 实测单请求 /api/bootstrap 与全量资产索引…');
+            let bootstrapColdMs: number | null = null;
+            let bootstrapCachedMs: number | null = null;
+            let bootstrapRawBytes: number | null = null;
+            let bootstrapTransferBytes: number | null = null;
+            try {
+                const bootCold = await measureFetchJson<MobileBootstrapPayload>('./api/bootstrap', {
+                    bypassCache: true,
+                });
+                bootstrapColdMs = bootCold.totalMs;
+                bootstrapRawBytes = bootCold.rawBytes;
+                bootstrapTransferBytes = bootCold.transferBytes;
+                const bootCached = await measureFetchJson<MobileBootstrapPayload>('./api/bootstrap', {
+                    bypassCache: false,
+                });
+                bootstrapCachedMs = bootCached.totalMs;
+            } catch (err) {
+                if (err instanceof MobileApiError && err.kind === 'auth') throw err;
+            }
+
             const coldAssets = await measureFetchJson<MobileAssetSummary[]>('./api/assets', {
                 bypassCache: true,
             });
@@ -154,12 +184,28 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
             }
             setProgressPct(85);
 
-            // 5. 多车并发对比压测（最多 5 台并发，测 Rust 8 线程池 + 中继多路复用）
+            // 5. 多车批量/并发对比压测（优先测 /api/assets/batch 单 RTT 共享 gzip 字典）
             const concurrentTargets = samplePool.slice(0, Math.min(5, samplePool.length));
             let concurrentWallMs = 0;
             let concurrentTotalRawBytes = 0;
+            let batchWallMs: number | null = null;
+            let batchTransferBytes: number | null = null;
             if (concurrentTargets.length > 0) {
-                setStageText(`5/5 实测 ${concurrentTargets.length} 台车并发对比吞吐…`);
+                setStageText(`5/5 实测 ${concurrentTargets.length} 台车批量与并发对比吞吐…`);
+                try {
+                    const qs = concurrentTargets
+                        .map((item) => `file=${encodeURIComponent(item.fileName)}`)
+                        .join('&');
+                    const batchRes = await measureFetchJson<MobileAssetsBatchPayload>(
+                        `./api/assets/batch?${qs}`,
+                        { bypassCache: true },
+                    );
+                    batchWallMs = batchRes.totalMs;
+                    batchTransferBytes = batchRes.transferBytes;
+                } catch (err) {
+                    if (err instanceof MobileApiError && err.kind === 'auth') throw err;
+                }
+
                 const tStart = performance.now();
                 const batch = await Promise.all(
                     concurrentTargets.map((item) =>
@@ -177,7 +223,7 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
             const pingMinMs = Math.min(...pingsMs);
             const pingAvgMs = pingsMs.reduce((a, b) => a + b, 0) / pingsMs.length;
             const pingP95Ms = percentile(pingsMs, 95);
-            const verdict = evaluateGrade(pingAvgMs, concurrentWallMs);
+            const verdict = evaluateGrade(pingAvgMs, batchWallMs ?? concurrentWallMs);
 
             const now = new Date();
             const pad = (n: number) => String(n).padStart(2, '0');
@@ -188,6 +234,10 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
                 pingAvgMs,
                 pingP95Ms,
                 cacheWarm,
+                bootstrapColdMs,
+                bootstrapCachedMs,
+                bootstrapRawBytes,
+                bootstrapTransferBytes,
                 assetsCount: coldAssets.data.length,
                 assetsColdMs: coldAssets.totalMs,
                 assetsParseMs: coldAssets.parseMs,
@@ -202,6 +252,8 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
                 concurrentCount: concurrentTargets.length,
                 concurrentWallMs,
                 concurrentTotalRawBytes,
+                batchWallMs,
+                batchTransferBytes,
                 grade: verdict.grade,
                 gradeLabel: verdict.label,
                 summaryHint: verdict.hint,
@@ -229,8 +281,13 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
             `时间：${report.testedAt} ｜ 综合评级：${report.gradeLabel}`,
             `1. 中继 RTT 往返（5次）：最小 ${formatMs(report.pingMinMs)} / 平均 ${formatMs(report.pingAvgMs)} / P95 ${formatMs(report.pingP95Ms)}`,
             `2. 全量资产索引（${report.assetsCount} 车）：冷拉 ${formatMs(report.assetsColdMs)}（原始 ${formatBytes(report.assetsRawBytes)} / 传输 ${formatBytes(report.assetsTransferBytes)}${ratio}）｜缓存复用 ${formatMs(report.assetsCachedMs)}`,
+            ...(report.bootstrapColdMs !== null
+                ? [
+                      `   └ 首屏聚合 /api/bootstrap：冷拉 ${formatMs(report.bootstrapColdMs)} / 复用 ${formatMs(report.bootstrapCachedMs ?? 0)}（原始 ${formatBytes(report.bootstrapRawBytes)} / 传输 ${formatBytes(report.bootstrapTransferBytes)}）`,
+                  ]
+                : []),
             `3. 单车详情（${report.singleParamCount} 项参数）：网络 ${formatMs(report.singleNetworkMs)} + 解析 ${formatMs(report.singleParseMs)}（${formatBytes(report.singleRawBytes)}）`,
-            `4. ${report.concurrentCount} 车并发对比：总耗时 ${formatMs(report.concurrentWallMs)}（总原文 ${formatBytes(report.concurrentTotalRawBytes)}）`,
+            `4. ${report.concurrentCount} 车对比：并发 ${formatMs(report.concurrentWallMs)}${report.batchWallMs !== null ? ` ｜ 批量 /api/assets/batch ${formatMs(report.batchWallMs)}（传输 ${formatBytes(report.batchTransferBytes)}）` : ''}（总原文 ${formatBytes(report.concurrentTotalRawBytes)}）`,
             `诊断建议：${report.summaryHint}`,
         ].join('\n');
         const ok = await copyMobileText(text);
@@ -405,9 +462,23 @@ const PerfDiagnosticsView: React.FC<PerfDiagnosticsViewProps> = ({
                                     <div className="m-kpi-val">{formatMs(report.concurrentWallMs)}</div>
                                 </div>
                                 <div className="m-kpi-item">
+                                    <div className="m-kpi-label">批量 /api/assets/batch</div>
+                                    <div className="m-kpi-val">
+                                        {report.batchWallMs !== null ? formatMs(report.batchWallMs) : '—'}
+                                    </div>
+                                </div>
+                                <div className="m-kpi-item">
                                     <div className="m-kpi-label">并发数据总量</div>
                                     <div className="m-kpi-val">{formatBytes(report.concurrentTotalRawBytes)}</div>
                                 </div>
+                                {report.bootstrapColdMs !== null && (
+                                    <div className="m-kpi-item">
+                                        <div className="m-kpi-label">首屏 bootstrap 冷/热</div>
+                                        <div className="m-kpi-val">
+                                            {formatMs(report.bootstrapColdMs)} / {formatMs(report.bootstrapCachedMs ?? 0)}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                             <div className="m-subtitle" style={{ marginTop: 10 }}>
                                 索引缓存：{report.cacheWarm ? '已命中指纹缓存' : '首次预热'}

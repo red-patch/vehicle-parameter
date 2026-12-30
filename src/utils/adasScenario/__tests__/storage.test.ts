@@ -165,9 +165,11 @@ describe('adasScenario storage — atomic FS, guards, forkDraft & exchange bundl
     const saved = await saveScenario('/root/adas-scenarios', doc, {}, mem.fs);
     expect(saved.scene.id).toBe('custom-narrow-01');
 
-    // No residual .tmp.* files anywhere
+    // No residual temp files anywhere, and no leading-dot temp paths forbidden by Tauri fs:scope
     for (const key of mem.files.keys()) {
       expect(key).not.toContain('.tmp.');
+      expect(key).not.toContain('__tmp_');
+      expect((key.split('/').pop() ?? '').startsWith('.')).toBe(false);
     }
 
     const listed = await listCustomScenarios('/root/adas-scenarios', mem.fs);

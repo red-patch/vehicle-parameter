@@ -1,4 +1,5 @@
 .cargo-box-lab {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -97,13 +98,13 @@
   border: 1px solid var(--border-default);
   background: var(--surface-2);
   padding: 6px 10px;
-  max-height: 260px;
+  max-height: min(260px, 32vh);
   overflow-y: auto;
 }
 
 .cargo-box-bottom.is-collapsed {
-  max-height: 44px;
-  overflow: hidden;
+  max-height: none;
+  flex-shrink: 0;
 }
 
 .cargo-box-tree-item {
@@ -128,14 +129,31 @@
   font-weight: 500;
 }
 
-@media (max-width: 1120px) {
-  .cargo-box-main {
+.cargo-pane-tabs {
+  display: none;
+}
+
+@container (max-width: 1030px) {
+  .cargo-pane-tabs {
+    display: flex;
+    justify-content: center;
+  }
+  .cargo-box-main:not(.is-compare) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
-
-  .cargo-box-panel.is-left {
-    display: none;
+  .cargo-box-main:not(.is-compare) > * {
+    grid-area: 1 / 1;
+  }
+  .cargo-box-main:not(.is-demo)[data-pane="画布"] > .cargo-box-panel,
+  .cargo-box-main:not(.is-demo)[data-pane="对象"] > .cargo-box-panel:not(.is-left),
+  .cargo-box-main:not(.is-demo)[data-pane="参数"] > .is-left,
+  .cargo-box-main:not(.is-demo):not([data-pane="画布"]) > .cargo-box-canvas-wrap {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .cargo-box-panel-body {
+    padding-inline: max(10px, (100% - 540px) / 2);
   }
 }
 
@@ -161,18 +179,18 @@
   margin: auto;
 }
 
-@media (max-width: 1120px) {
-  .cargo-box-main:not(.is-demo):not(.is-compare) {
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
-  }
-
-  .cargo-view-switch .ant-segmented-group {
-    flex-wrap: wrap;
-  }
+.cargo-drawing.is-zoomed {
+  cursor: grab;
+  user-select: none;
+  overscroll-behavior: contain;
 }
 
-.cargo-drawing.is-zoomed {
-  cursor: zoom-out;
+.cargo-drawing.is-zoomed:active {
+  cursor: grabbing;
+}
+
+.cargo-drawing.is-sheet.is-zoomed img {
+  width: max(155%, 2200px);
 }
 
 .cargo-drawing.is-zoomed img {
@@ -180,5 +198,19 @@
   width: max(135%, 1150px);
   max-width: none;
   height: auto;
+  margin: 0;
   align-self: flex-start;
+}
+
+.cargo-estimate-grid {
+  display: grid;
+  grid-template-columns: 356px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .cargo-estimate-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

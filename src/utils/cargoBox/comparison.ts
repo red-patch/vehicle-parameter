@@ -86,11 +86,11 @@ export function buildComparisonColumns(
     const maxGround =
       openings.length > 0
         ? Math.max(...openings.map((o) => o.maxGroundHeightMm))
-        : boxGeo.outer.height + boxGeo.floorHeightMm;
+        : boxGeo.floorHeightMm + boxGeo.inner.height + boxGeo.thickness.roof;
     const minGround =
       openings.length > 0
         ? Math.min(...openings.map((o) => o.minGroundHeightMm))
-        : boxGeo.floorHeightMm;
+        : Math.max(0, boxGeo.floorHeightMm - boxGeo.thickness.floor);
 
     const geoRow = report.rows.find((r) => r.key === 'geometric');
 

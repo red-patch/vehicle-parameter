@@ -247,6 +247,7 @@ const LookupWorkspace: React.FC<LookupWorkspaceProps> = ({
         const assetsListNode = (
             <AssetListView
                 resolvedAssets={displayResolvedAssets}
+                resolvedByFile={displayResolvedByFile}
                 meta={meta}
                 tags={tags}
                 starred={starred}

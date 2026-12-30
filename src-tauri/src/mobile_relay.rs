@@ -31,13 +31,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{channel, Sender};
 use tokio::task::{AbortHandle, JoinHandle};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::{connect_async_with_config, tungstenite::Message};
 
 /// 中继配置。下划线前缀 ⇒ 被资产扫描谓词排除（同 `_mobile_devices.json`）。
 const RELAY_FILE: &str = "_mobile_relay.json";
 const TOKEN_BYTES: usize = 32;
 /// 单帧队列深度：写不出去时反压响应体，避免大文件在内存里堆满
-const FRAME_QUEUE: usize = 32;
+const FRAME_QUEUE: usize = 128;
+/// 单帧聚合目标字节数（64 KB），把小 HTTP chunk 合并减少 WSS 帧数与 JSON/Base64 开销
+const RELAY_CHUNK_TARGET_BYTES: usize = 64 * 1024;
+/// WebSocket writer 每次最多合并 feed 的帧数
+const WRITER_MAX_BATCH: usize = 16;
 const BACKOFF_MAX_SECS: u64 = 30;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -375,7 +379,10 @@ pub async fn regenerate_mobile_relay_token(
 type HttpClient = Client<HttpConnector, Full<Bytes>>;
 
 fn build_client() -> HttpClient {
-    Client::builder(TokioExecutor::new()).build_http()
+    Client::builder(TokioExecutor::new())
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(Duration::from_secs(60))
+        .build_http()
 }
 
 /// 重连策略：网络类错误退避重试；中继明确拒绝（令牌被占用 / 鉴权失败）不重试
@@ -443,15 +450,28 @@ async fn run_once(
         base.replacen("http", "ws", 1)
     };
     let url = format!("{ws_base}/agent?th={hash}");
-    let (ws, _) = connect_async(&url)
+    let (ws, _) = connect_async_with_config(&url, None, true)
         .await
         .map_err(|e| AgentError::retryable(format!("连接中继失败：{e}")))?;
     let (mut sink, mut stream) = ws.split();
 
     let (tx, mut rx) = channel::<Message>(FRAME_QUEUE);
     let writer = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if sink.send(msg).await.is_err() {
+        while let Some(first) = rx.recv().await {
+            if sink.feed(first).await.is_err() {
+                break;
+            }
+            for _ in 1..WRITER_MAX_BATCH {
+                match rx.try_recv() {
+                    Ok(msg) => {
+                        if sink.feed(msg).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if sink.flush().await.is_err() {
                 break;
             }
         }
@@ -641,13 +661,18 @@ async fn forward(
     )
     .await;
 
+    let id_json = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".to_string());
+    let mut chunk_buf: Vec<u8> = Vec::with_capacity(RELAY_CHUNK_TARGET_BYTES);
     while let Some(next) = body.frame().await {
         match next {
             Ok(chunk) => {
                 if let Some(data) = chunk.data_ref() {
                     if !data.is_empty() {
-                        send_frame(&tx, json!({ "t": "hchunk", "id": id, "b": B64.encode(data) }))
-                            .await;
+                        chunk_buf.extend_from_slice(data);
+                        if chunk_buf.len() >= RELAY_CHUNK_TARGET_BYTES {
+                            send_chunk_frame(&tx, &id_json, &chunk_buf).await;
+                            chunk_buf.clear();
+                        }
                     }
                 }
             }
@@ -657,7 +682,22 @@ async fn forward(
             }
         }
     }
-    send_frame(&tx, json!({ "t": "hend", "id": id })).await;
+    if !chunk_buf.is_empty() {
+        send_chunk_frame(&tx, &id_json, &chunk_buf).await;
+    }
+    let end_text = format!(r#"{{"t":"hend","id":{id_json}}}"#);
+    let _ = tx.send(Message::Text(end_text.into())).await;
+}
+
+async fn send_chunk_frame(tx: &Sender<Message>, id_json: &str, data: &[u8]) {
+    let b64 = B64.encode(data);
+    let mut text = String::with_capacity(id_json.len() + b64.len() + 32);
+    text.push_str(r#"{"t":"hchunk","id":"#);
+    text.push_str(id_json);
+    text.push_str(r#","b":""#);
+    text.push_str(&b64);
+    text.push_str(r#""}"#);
+    let _ = tx.send(Message::Text(text.into())).await;
 }
 
 /// 写不出去说明连接已断：读循环随后会结束并触发重连，这里不额外处理
@@ -1051,6 +1091,89 @@ mod tests {
             "HTTPS 中继（含伪造 http 头）必须保留 Secure，实际: {set_cookie_https}"
         );
         let _ = std::fs::remove_dir_all(&dir_https);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forwards_large_response_coalesced_into_64kb_chunks() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::accept_async;
+
+        // 构造 > 150 KB 响应体的本地 HTTP 服务
+        let expected: Vec<u8> = (0..180_000).map(|i| (i % 251) as u8).collect();
+        let expected_for_srv = expected.clone();
+        let http_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let backend_port = http_listener.local_addr().unwrap().port();
+        let backend = tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let (mut sock, _) = http_listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 2048];
+            let _ = sock.read(&mut req_buf).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                expected_for_srv.len()
+            );
+            sock.write_all(head.as_bytes()).await.unwrap();
+            for piece in expected_for_srv.chunks(4096) {
+                sock.write_all(piece).await.unwrap();
+            }
+            let _ = sock.shutdown().await;
+        });
+
+        let relay_listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let relay_port = relay_listener.local_addr().unwrap().port();
+        let relay = tokio::spawn(async move {
+            let (stream, _) = relay_listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let _ = ws.next().await.unwrap().unwrap();
+            ws.send(Message::Text(json!({ "t": "registered" }).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(
+                json!({ "t": "hreq", "id": "big-1", "method": "GET", "path": "/big", "headers": {} })
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+
+            let mut chunks = 0usize;
+            let mut received = Vec::new();
+            while let Some(Ok(Message::Text(text))) = ws.next().await {
+                let frame: Value = serde_json::from_str(&text).unwrap();
+                match frame["t"].as_str() {
+                    Some("hchunk") => {
+                        chunks += 1;
+                        let bytes = B64.decode(frame["b"].as_str().unwrap()).unwrap();
+                        received.extend_from_slice(&bytes);
+                    }
+                    Some("hend") => {
+                        let _ = ws.send(Message::Close(None)).await;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            (chunks, received)
+        });
+
+        let client = build_client();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_once(
+                &format!("http://127.0.0.1:{relay_port}"),
+                "big-tok",
+                None,
+                backend_port,
+                &client,
+            ),
+        )
+        .await;
+        backend.await.unwrap();
+        let (chunks, received) = relay.await.unwrap();
+        assert_eq!(received.len(), expected.len());
+        assert_eq!(received, expected);
+        assert!(chunks <= 4, "180 KB 响应合并后应仅需 <= 4 帧，实际 {chunks} 帧");
     }
 
     #[test]

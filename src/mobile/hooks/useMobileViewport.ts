@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 export type ViewportTier = 'compact' | 'medium' | 'expanded';
 export type LayoutOverride = 'auto' | 'single' | 'split';
+export type RailOverride = 'auto' | 'on' | 'off';
 export type ShellModePreference = 'auto' | 'desktop' | 'mobile';
 export type ResolvedShellMode = 'desktop' | 'mobile';
 
@@ -108,11 +109,15 @@ export interface MobileViewportState {
     isExpanded: boolean;
 }
 
+export interface MobileViewportMetrics extends MobileViewportState {
+    hasRail: boolean;
+}
+
 /**
  * 纯函数：按扣除右侧导航后的内容宽度与用户手动覆盖偏好解析布局档位。
  * - compact: < 640px（iPhone Duo 外屏竖向 382×580 / 并排 385×571 / 外屏横向 594×368）
  * - medium: 640–899px（内屏竖向 669，横向 951 减去导航 96）
- * - expanded: >= 900px（大屏 / iPad）
+ * - expanded: >= 900px（大屏 / iPad / 1280×900 展开内屏）
  */
 export function resolveViewportState(
     width: number,
@@ -142,24 +147,78 @@ export function resolveViewportState(
     };
 }
 
-// 内屏横向才留导航列。普通手机横屏较矮，平板和桌面沿用原布局。
-function railWidth() {
-    const { innerWidth: w, innerHeight: h } = window;
-    if (w <= h || w < 760 || h < 500) return 0;
-    const phone = /iPhone/.test(navigator.userAgent);
-    const compactTouch = w <= 1000 && h <= 700 && window.matchMedia?.('(pointer: coarse)').matches;
-    return phone || compactTouch ? Math.max(96, Math.ceil(w * 0.09)) : 0;
+export interface MobileRailInput {
+    width: number;
+    height: number;
+    userAgent: string;
+    hasCoarsePointer: boolean;
+    isStandalone: boolean;
+    railOverride?: RailOverride;
 }
 
-function readViewportWidth() {
-    return typeof window === 'undefined' ? 390 : window.innerWidth - railWidth();
+/**
+ * 计算 iPhone Duo 内屏横屏右侧保留区宽度（px）：
+ * - off：始终 0
+ * - on：横屏且空间足够时强制保留
+ * - auto：识别 iPhone 横屏内屏、紧凑触控横屏，或宽高比处于折叠内屏区间（1.38–1.75）的触控 / 独立 PWA 设备，
+ *         排除显式 iPad、4:3 平板（1024×768 = 1.33）及普通鼠标桌面窗口。
+ */
+export function computeMobileRailWidth(input: MobileRailInput): number {
+    const mode = input.railOverride ?? 'auto';
+    if (mode === 'off') return 0;
+    const { width: w, height: h } = input;
+    const clampedRail = Math.max(96, Math.min(128, Math.ceil(w * 0.095)));
+    if (mode === 'on') {
+        return w > h && w >= 600 && h >= 420 ? clampedRail : 0;
+    }
+    if (w <= h || w < 720 || h < 480) return 0;
+    const ua = input.userAgent || '';
+    if (/\biPad\b/i.test(ua)) return 0;
+    const aspect = w / h;
+    const isPhone = /\biPhone\b/i.test(ua);
+    const isCompactTouch = w <= 1000 && h <= 700 && input.hasCoarsePointer;
+    const isDuoAspectTouch =
+        (input.hasCoarsePointer || input.isStandalone) &&
+        w <= 1440 &&
+        h <= 1024 &&
+        aspect >= 1.38 &&
+        aspect <= 1.75;
+    return isPhone || isCompactTouch || isDuoAspectTouch ? clampedRail : 0;
+}
+
+function railWidth(railOverride: RailOverride = 'auto'): number {
+    if (typeof window === 'undefined') return 0;
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    const isStandalone = Boolean(
+        (nav as { standalone?: boolean } | undefined)?.standalone ||
+            window.matchMedia?.('(display-mode: standalone)').matches,
+    );
+    return computeMobileRailWidth({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        userAgent: nav?.userAgent || '',
+        hasCoarsePointer: Boolean(window.matchMedia?.('(pointer: coarse)').matches),
+        isStandalone,
+        railOverride,
+    });
+}
+
+function readViewportMetrics(railOverride: RailOverride = 'auto'): { width: number; hasRail: boolean } {
+    if (typeof window === 'undefined') return { width: 390, hasRail: false };
+    const rail = railWidth(railOverride);
+    return { width: window.innerWidth - rail, hasRail: rail > 0 };
 }
 
 export function useMobileViewport(
     override: LayoutOverride = 'auto',
     enabled = true,
-): MobileViewportState {
-    const [width, setWidth] = useState<number>(() => (enabled ? readViewportWidth() : (typeof window === 'undefined' ? 1280 : window.innerWidth)));
+    railOverride: RailOverride = 'auto',
+): MobileViewportMetrics {
+    const [metrics, setMetrics] = useState<{ width: number; hasRail: boolean }>(() =>
+        enabled
+            ? readViewportMetrics(railOverride)
+            : { width: typeof window === 'undefined' ? 1280 : window.innerWidth, hasRail: false },
+    );
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -174,30 +233,46 @@ export function useMobileViewport(
 
         const viewport = window.visualViewport;
         const recover = () => {
-            if (document.hidden || (viewport && viewport.scale !== 1)) return;
-            const rail = railWidth();
+            if (document.hidden) return;
+            const isPinchZoomed = Boolean(viewport && viewport.scale > 1.05);
+            // 无论缩放比例如何，始终更新右侧保留区与可用宽度，避免 scale < 1 时卡在 compact
+            const rail = railWidth(railOverride);
             root.toggleAttribute('data-mobile-rail', rail > 0);
             root.style.setProperty('--mobile-rail', rail + 'px');
-            setWidth(window.innerWidth - rail);
+            setMetrics({ width: window.innerWidth - rail, hasRail: rail > 0 });
+
+            // 双指放大期间不动高度和滚动偏移，避免重排与跳动
+            if (isPinchZoomed) return;
             const height = viewport?.height || window.innerHeight;
             if (height > 0) root.style.setProperty('--mobile-height', height + 'px');
 
-            // 只校正文档偏移，保留素材列表等内部滚动位置及键盘聚焦时的滚动。
+            // 只校正文档偏移（含 iOS overflow:hidden 下 visualViewport.offsetTop 残留），保留素材列表等内部滚动位置及键盘聚焦时的滚动。
             const page = document.scrollingElement ?? root;
-            if (!page.scrollTop || !document.querySelector('.m-app[data-space]')) return;
+            const hasViewportOffset = window.scrollY !== 0 || Boolean(viewport && viewport.offsetTop !== 0);
+            if ((!page.scrollTop && !hasViewportOffset) || !document.querySelector('.m-app[data-space]')) return;
             if (document.activeElement?.matches('input, textarea, [contenteditable="true"]')) return;
-            page.scrollTop = 0;
+            if (page.scrollTop) page.scrollTop = 0;
+            if (hasViewportOffset) {
+                try {
+                    window.scrollTo(0, 0);
+                } catch {
+                    // 忽略不支持 scrollTo 的测试环境
+                }
+            }
         };
         // 状态栏和键盘收起有时晚于第一帧，且不再触发 resize。
         let frame = 0;
         let settled = 0;
+        let settledLate = 0;
         const resume = () => {
             cancelAnimationFrame(frame);
             window.clearTimeout(settled);
+            window.clearTimeout(settledLate);
             if (document.hidden) return;
             recover();
             frame = requestAnimationFrame(recover);
             settled = window.setTimeout(recover, 350);
+            settledLate = window.setTimeout(recover, 700);
         };
         resume();
         window.addEventListener('focus', resume);
@@ -212,6 +287,7 @@ export function useMobileViewport(
         return () => {
             cancelAnimationFrame(frame);
             window.clearTimeout(settled);
+            window.clearTimeout(settledLate);
             window.removeEventListener('focus', resume);
             document.removeEventListener('focusout', resume);
             window.removeEventListener('scroll', recover);
@@ -225,7 +301,10 @@ export function useMobileViewport(
             root.style.removeProperty('--mobile-rail');
             root.style.removeProperty('--mobile-height');
         };
-    }, [enabled]);
+    }, [enabled, railOverride]);
 
-    return resolveViewportState(width, override);
+    return {
+        ...resolveViewportState(metrics.width, override),
+        hasRail: enabled && metrics.hasRail,
+    };
 }

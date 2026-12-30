@@ -1,7 +1,6 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
     announcementPdfUrl,
-    fetchAnnouncementDetail,
     fetchAnnouncements,
     fetchRegulations,
     MobileApiError,
@@ -9,7 +8,11 @@ import {
 import type { ResolvedMobileAsset } from '../assetHelpers';
 import { copyMobileText } from '../clipboard';
 import { formatParamValue } from '../compareReport';
-import { matchesLowercaseTokens, tokenizeSearchQuery } from '../searchHelpers';
+import {
+    fetchAnnouncementDetailCached,
+    matchesLowercaseTokens,
+    tokenizeSearchQuery,
+} from '../searchHelpers';
 import {
     clearRecentSearches,
     loadRecentSearches,
@@ -219,7 +222,7 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
         }
         setAnnDetailState({ loading: true, detail: null, error: null });
         try {
-            const detail = await fetchAnnouncementDetail(item.jsonFile);
+            const detail = await fetchAnnouncementDetailCached(item.jsonFile);
             setAnnDetailState({ loading: false, detail, error: null });
         } catch (err) {
             if (err instanceof MobileApiError && err.kind === 'auth') {

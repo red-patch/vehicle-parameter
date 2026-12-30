@@ -9,6 +9,12 @@ import { useVehicleStore } from './store/vehicleStore';
 import { useThemeStore } from './store/themeStore';
 import { useSettingsStore, FONT_SCALE_PX } from './store/settingsStore';
 import { compareSheets } from './utils/comparator';
+import {
+  loadLastDesktopTab,
+  saveLastDesktopTab,
+  WORKBENCH_TABS,
+  type WorkbenchTab,
+} from './utils/workspaceResume';
 import { getThemeConfig } from './theme/themeConfig';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -35,9 +41,6 @@ const DockFitLab = React.lazy(() => import('./components/DockFitLab/DockFitLab')
 const AdasScenarioLab = React.lazy(() => import('./components/AdasScenarioLab/AdasScenarioLab'));
 const BomCostLab = React.lazy(() => import('./components/BomCostLab/BomCostLab'));
 const StructureProcessLab = React.lazy(() => import('./components/StructureProcessLab/StructureProcessLab'));
-
-type WorkbenchTab = 'pool' | 'compare' | 'fill' | 'purify';
-const WORKBENCH_TABS: WorkbenchTab[] = ['pool', 'compare', 'fill', 'purify'];
 
 /**
  * 顶层模块全部 memo 化：activeTab 切换时 App 重渲染只改 display 包装 div，
@@ -105,15 +108,25 @@ const App: React.FC = () => {
   })));
   const { isDarkMode } = useThemeStore();
   const fontSize = useSettingsStore(state => state.fontSize);
-  const [activeTab, setActiveTab] = React.useState('pool');
+  const [initialTabState] = React.useState(() => loadLastDesktopTab());
+  const [activeTab, setActiveTab] = React.useState<string>(initialTabState.activeTab);
   // 工作台停留的内部 tab：切到非工作台模块时保持不变，MemoWorkbench 的 props
   // 稳定（不重渲染），回到工作台时状态原样。所有切 tab 入口都走 handleTabChange。
-  const [workbenchTab, setWorkbenchTab] = React.useState<WorkbenchTab>('pool');
+  const [workbenchTab, setWorkbenchTab] = React.useState<WorkbenchTab>(initialTabState.workbenchTab);
   // 顶层模块懒挂载：首次切入时才加载对应 React.lazy chunk 与挂载子树，之后保活（display:none 切换）
-  const [mountedTopTabs, setMountedTopTabs] = React.useState<Set<string>>(() => new Set(['pool']));
+  const [mountedTopTabs, setMountedTopTabs] = React.useState<Set<string>>(() => {
+    const initial = new Set<string>(['pool']);
+    if (!(WORKBENCH_TABS as readonly string[]).includes(initialTabState.activeTab)) {
+      initial.add(initialTabState.activeTab);
+    }
+    return initial;
+  });
+  React.useEffect(() => {
+    saveLastDesktopTab(activeTab, workbenchTab);
+  }, [activeTab, workbenchTab]);
   const handleTabChange = React.useCallback((next: string) => {
     setActiveTab(next);
-    if (WORKBENCH_TABS.includes(next as WorkbenchTab)) {
+    if ((WORKBENCH_TABS as readonly string[]).includes(next)) {
       setWorkbenchTab(next as WorkbenchTab);
     } else {
       setMountedTopTabs(prev => (prev.has(next) ? prev : new Set([...prev, next])));
@@ -228,8 +241,8 @@ const App: React.FC = () => {
               隐藏期间量不到布局（见 hooks/useModuleActive），故把「本页可见」显式传给页面：
               按视口/容器取高度的 hook 据此在切页时重量。 */}
           <React.Suspense fallback={<Skeleton active />}>
-            <ModuleActiveContext.Provider value={WORKBENCH_TABS.includes(activeTab as WorkbenchTab)}>
-              <div className={PAGE_PANE_CLASS} style={{ display: WORKBENCH_TABS.includes(activeTab as WorkbenchTab) ? undefined : 'none' }}>
+            <ModuleActiveContext.Provider value={(WORKBENCH_TABS as readonly string[]).includes(activeTab)}>
+              <div className={PAGE_PANE_CLASS} style={{ display: (WORKBENCH_TABS as readonly string[]).includes(activeTab) ? undefined : 'none' }}>
                 <MemoWorkbench activeTab={workbenchTab} onTabChange={handleTabChange} />
               </div>
             </ModuleActiveContext.Provider>

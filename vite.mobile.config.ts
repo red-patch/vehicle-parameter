@@ -30,6 +30,10 @@ function makeBuildId(isBuild: boolean): string {
  */
 function mobileMockApi(): Plugin {
     let paired = true;
+    const mockDockScenarios = new Map<string, Record<string, unknown>>();
+    const mockCargoProjects = new Map<string, Record<string, unknown>>();
+    const mockCargoSchemes = new Map<string, Record<string, unknown>>();
+    const mockAdasScenes = new Map<string, Record<string, unknown>>();
     const manufacturers = [
         '吉利四川商用车有限公司',
         '上汽大通汽车有限公司',
@@ -172,7 +176,71 @@ function mobileMockApi(): Plugin {
                     sendJson(200, {
                         authenticated: true,
                         device: { id: 'mock-dev-01', name: 'Ethan 的 iPhone', createdAtMs: Date.now() - 86400000 },
+                        capabilities: { labWrites: true },
                     });
+                    return;
+                }
+                if (pathname === '/api/bootstrap' && req.method === 'GET') {
+                    sendJson(200, {
+                        authenticated: true,
+                        device: { id: 'mock-dev-01', name: 'Ethan 的 iPhone', createdAtMs: Date.now() - 86400000 },
+                        capabilities: { labWrites: true },
+                        assets: mockAssets,
+                        meta: mockMeta,
+                        tags: mockTags,
+                        tagGroups: {},
+                        facets: { vocab: {}, values: {} },
+                        fieldGroups: {
+                            groups: [
+                                {
+                                    id: 'bid-core',
+                                    name: '投标核心字段',
+                                    fields: [
+                                        '车辆型号',
+                                        '整车生产企业',
+                                        '外廓尺寸长×宽×高（mm）',
+                                        '货厢容积（m³）',
+                                        '额定载质量（kg）',
+                                        '动力电池包厂商',
+                                        '动力电池包电量（kWh）',
+                                        'CLTC 综合工况续航（km）',
+                                        '快充时间（20%–80%）',
+                                    ],
+                                },
+                                {
+                                    id: 'quality-check',
+                                    name: '质量验车字段',
+                                    fields: [
+                                        '车辆型号',
+                                        '轮胎规格',
+                                        '前/后制动器类型',
+                                        '主驾安全气囊',
+                                        '倒车影像与雷达',
+                                        '质保政策',
+                                    ],
+                                },
+                            ],
+                        },
+                        workspace: {
+                            products: [mockAssets[0].productName, mockAssets[1].productName, mockAssets[2].productName],
+                            updatedAtMs: Date.now(),
+                        },
+                    });
+                    return;
+                }
+                if (pathname === '/api/assets/batch' && req.method === 'GET') {
+                    const params = new URLSearchParams(rawUrl.split('?')[1] ?? '');
+                    const files = [...new Set(params.getAll('file').filter(Boolean))];
+                    const items: Record<string, unknown> = {};
+                    const missing: string[] = [];
+                    for (const file of files) {
+                        if (mockAssets.some((a) => a.fileName === file)) {
+                            items[file] = buildDetail(file);
+                        } else {
+                            missing.push(file);
+                        }
+                    }
+                    sendJson(200, { items, missing });
                     return;
                 }
                 if (pathname === '/api/assets') {
@@ -203,12 +271,93 @@ function mobileMockApi(): Plugin {
                     });
                     return;
                 }
-                if (pathname === '/api/dock-fit/scenarios') {
-                    sendJson(200, []);
+                const readMockBody = (cb: (obj: Record<string, unknown>) => void) => {
+                    const chunks: Buffer[] = [];
+                    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+                    req.on('end', () => {
+                        try {
+                            cb(JSON.parse(Buffer.concat(chunks).toString('utf-8')) as Record<string, unknown>);
+                        } catch {
+                            sendJson(400, { error: '请求体不是合法 JSON' });
+                        }
+                    });
+                };
+                if (pathname === '/api/dock-fit/scenarios' && req.method === 'GET') {
+                    sendJson(200, [...mockDockScenarios.values()]);
                     return;
                 }
-                if (pathname === '/api/adas-scenario/scenarios') {
-                    sendJson(200, []);
+                if (pathname.startsWith('/api/dock-fit/scenarios/') && (req.method === 'PUT' || req.method === 'DELETE')) {
+                    if (req.headers['x-vpw-client'] !== '1') {
+                        sendJson(403, { error: '缺少安全请求头 X-VPW-Client' });
+                        return;
+                    }
+                    const id = decodeURIComponent(pathname.slice('/api/dock-fit/scenarios/'.length));
+                    if (req.method === 'DELETE') {
+                        sendJson(200, { ok: true, deleted: mockDockScenarios.delete(id) });
+                        return;
+                    }
+                    readMockBody((obj) => {
+                        const saved = { ...obj, id, schemaVersion: 1 };
+                        mockDockScenarios.set(id, saved);
+                        sendJson(200, saved);
+                    });
+                    return;
+                }
+                if (pathname === '/api/cargo-box/projects' && req.method === 'GET') {
+                    sendJson(200, {
+                        projects: [...mockCargoProjects.values()],
+                        schemes: [...mockCargoSchemes.values()],
+                    });
+                    return;
+                }
+                const cargoMatch = pathname.match(/^\/api\/cargo-box\/projects\/([^/]+)(?:\/schemes\/([^/]+))?$/);
+                if (cargoMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+                    if (req.headers['x-vpw-client'] !== '1') {
+                        sendJson(403, { error: '缺少安全请求头 X-VPW-Client' });
+                        return;
+                    }
+                    const projectId = decodeURIComponent(cargoMatch[1]);
+                    const schemeId = cargoMatch[2] ? decodeURIComponent(cargoMatch[2]) : null;
+                    if (schemeId && req.method === 'DELETE') {
+                        sendJson(200, { ok: true, deleted: mockCargoSchemes.delete(schemeId) });
+                        return;
+                    }
+                    if (!schemeId && req.method === 'PUT') {
+                        readMockBody((obj) => {
+                            const saved = { ...obj, id: projectId, schemaVersion: 1 };
+                            mockCargoProjects.set(projectId, saved);
+                            sendJson(200, saved);
+                        });
+                        return;
+                    }
+                    if (schemeId && req.method === 'PUT') {
+                        readMockBody((obj) => {
+                            const saved = { ...obj, id: schemeId, projectId, schemaVersion: 1 };
+                            mockCargoSchemes.set(schemeId, saved);
+                            sendJson(200, saved);
+                        });
+                        return;
+                    }
+                }
+                if (pathname === '/api/adas-scenario/scenarios' && req.method === 'GET') {
+                    sendJson(200, [...mockAdasScenes.values()]);
+                    return;
+                }
+                if (pathname.startsWith('/api/adas-scenario/scenarios/') && (req.method === 'PUT' || req.method === 'DELETE')) {
+                    if (req.headers['x-vpw-client'] !== '1') {
+                        sendJson(403, { error: '缺少安全请求头 X-VPW-Client' });
+                        return;
+                    }
+                    const id = decodeURIComponent(pathname.slice('/api/adas-scenario/scenarios/'.length));
+                    if (req.method === 'DELETE') {
+                        sendJson(200, { ok: true, deleted: mockAdasScenes.delete(id) });
+                        return;
+                    }
+                    readMockBody((obj) => {
+                        const saved = { ...obj, id };
+                        mockAdasScenes.set(id, saved);
+                        sendJson(200, saved);
+                    });
                     return;
                 }
                 if (pathname === '/api/field-groups') {

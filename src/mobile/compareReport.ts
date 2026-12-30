@@ -110,7 +110,7 @@ export function generateStandaloneCompareHtml(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>车型参数对比报告 · 整车产品工作台 VPW</title>
+<title>车型参数对比报告 · VPW</title>
 <style>
   body{margin:0;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;background:${SEMANTIC_LIGHT['--surface-1']};color:${SEMANTIC_LIGHT['--text-1']}}
   .wrap{max-width:1120px;margin:0 auto;background:${SEMANTIC_LIGHT['--surface-2']};border:1px solid ${SEMANTIC_LIGHT['--border-default']};border-radius:12px;overflow:hidden}
@@ -132,7 +132,7 @@ export function generateStandaloneCompareHtml(
 <div class="wrap">
   <div class="hd">
     <h1>车型参数横向对比报告（${entries.length} 台车）</h1>
-    <div class="meta">生成于 ${escapeHtml(stamp)} · 整车产品工作台 VPW · ${onlyDiff ? '仅显示差异项' : '全部有效项'}（共 ${visible.length} 项，差异 ${diffCount} 项）</div>
+    <div class="meta">生成于 ${escapeHtml(stamp)} · VPW · ${onlyDiff ? '仅显示差异项' : '全部有效项'}（共 ${visible.length} 项，差异 ${diffCount} 项）</div>
   </div>
   <div class="tbl-wrap">
     <table>
@@ -266,7 +266,7 @@ export function generateSingleVehicleCardHtml(
 <body>
 <div class="card">
   <div class="hero">
-    <div class="badge">整车产品工作台 VPW · 参数名片</div>
+    <div class="badge">VPW · 参数名片</div>
     <h1>${escapeHtml(productName)}</h1>
     <div class="sub">${escapeHtml(subtitle)}</div>
   </div>

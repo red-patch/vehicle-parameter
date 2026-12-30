@@ -38,6 +38,10 @@ import {
 import {
     clearMobileDetailCache,
     compareZhCN,
+    fetchAnnouncementDetailCached,
+    fetchAssetDetailsBatched,
+    fetchAssetHistoryCached,
+    fetchAssetHistorySnapshotCached,
     fetchMobileAssetDetailCached,
     matchesLowercaseTokens,
     tokenizeSearchQuery,
@@ -111,6 +115,90 @@ describe('searchHelpers 缓存与并发去重', () => {
         expect(matchesLowercaseTokens('远程星享 v6e 宁德时代 41.86 kwh', tokens)).toBe(true);
         expect(matchesLowercaseTokens('远程星享 v6e 亿纬锂能 41.86 kwh', tokens)).toBe(false);
         expect(compareZhCN('a', 'b')).toBeLessThan(0);
+    });
+
+    it('fetchAssetDetailsBatched 优先批量拉取并写入会话缓存，404 时平滑降级单车并发', async () => {
+        const batchFetcher = vi.fn(async (files: string[]) => ({
+            items: Object.fromEntries(
+                files.map((f) => [f, { productName: `批量-${f}`, parameters: [] }]),
+            ),
+            missing: [],
+        }));
+
+        const res1 = await fetchAssetDetailsBatched(['a.json', 'b.json'], { batchFetcher });
+        expect(batchFetcher).toHaveBeenCalledTimes(1);
+        expect(batchFetcher).toHaveBeenCalledWith(['a.json', 'b.json']);
+        expect(res1.map((r) => r.detail.productName)).toEqual(['批量-a.json', '批量-b.json']);
+
+        // 再次请求全部命中会话内存缓存
+        const res2 = await fetchAssetDetailsBatched(['a.json', 'b.json'], { batchFetcher });
+        expect(batchFetcher).toHaveBeenCalledTimes(1);
+        expect(res2).toHaveLength(2);
+
+        // 清理后模拟批量接口返回 404 → 平滑降级并读离线快照
+        clearMobileDetailCache();
+        const failingBatch = vi.fn(async () => {
+            throw new Error('HTTP 404');
+        });
+        const origFetch = globalThis.fetch;
+        globalThis.fetch = vi.fn(async () => {
+            throw new Error('offline');
+        }) as unknown as typeof fetch;
+        try {
+            const res3 = await fetchAssetDetailsBatched(['x.json', 'y.json'], {
+                batchFetcher: failingBatch,
+                offlineSnapshots: {
+                    'x.json': { fileName: 'x.json', productName: '离线X', savedAtMs: 1, detail: { productName: '离线X', parameters: [] } },
+                    'y.json': { fileName: 'y.json', productName: '离线Y', savedAtMs: 1, detail: { productName: '离线Y', parameters: [] } },
+                },
+            });
+            expect(failingBatch).toHaveBeenCalledTimes(1);
+            expect(res3.every((r) => r.offline)).toBe(true);
+            expect(res3.map((r) => r.detail.productName)).toEqual(['离线X', '离线Y']);
+        } finally {
+            globalThis.fetch = origFetch;
+        }
+    });
+
+    it('历史列表、快照详情与公告详情走会话内存缓存并随 clearMobileDetailCache 清空', async () => {
+        const origFetch = globalThis.fetch;
+        const mockFetch = vi.fn(async (url: string | URL | Request) => {
+            const u = String(url);
+            if (u.includes('/history/')) {
+                return new Response(JSON.stringify({ productName: '快照1', parameters: [] }), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+            if (u.includes('/history')) {
+                return new Response(JSON.stringify([{ id: 's1', relativePath: 's1.json', capturedAt: '2026-12-01', originalUpdatedAt: null, source: 'import' }]), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' },
+                });
+            }
+            return new Response(JSON.stringify({ announceNo: 'ZQC001', parameters: [] }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            });
+        });
+        globalThis.fetch = mockFetch as unknown as typeof fetch;
+        try {
+            await fetchAssetHistoryCached('car.json');
+            await fetchAssetHistoryCached('car.json');
+            await fetchAssetHistorySnapshotCached('car.json', 's1');
+            await fetchAssetHistorySnapshotCached('car.json', 's1');
+            await fetchAnnouncementDetailCached('ann.json');
+            await fetchAnnouncementDetailCached('ann.json');
+            expect(mockFetch).toHaveBeenCalledTimes(3);
+
+            clearMobileDetailCache();
+            await fetchAssetHistoryCached('car.json');
+            await fetchAssetHistorySnapshotCached('car.json', 's1');
+            await fetchAnnouncementDetailCached('ann.json');
+            expect(mockFetch).toHaveBeenCalledTimes(6);
+        } finally {
+            globalThis.fetch = origFetch;
+        }
     });
 });
 

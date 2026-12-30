@@ -1,10 +1,11 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { MobileApiError } from '../api';
 import {
-    fetchAssetHistory,
-    fetchAssetHistorySnapshot,
-    MobileApiError,
-} from '../api';
-import { fetchMobileAssetDetailCached, getCachedMobileAssetDetail } from '../searchHelpers';
+    fetchAssetHistoryCached,
+    fetchAssetHistorySnapshotCached,
+    fetchMobileAssetDetailCached,
+    getCachedMobileAssetDetail,
+} from '../searchHelpers';
 import {
     diffParamsAgainstSnapshot,
     formatHistorySourceLabel,
@@ -217,7 +218,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
         const run = async () => {
             setHistoryState({ file: fileName, loaded: false, loading: true, entries: [], error: null });
             try {
-                const entries = await fetchAssetHistory(fileName);
+                const entries = await fetchAssetHistoryCached(fileName);
                 if (cancelled) return;
                 setHistoryState({ file: fileName, loaded: true, loading: false, entries, error: null });
             } catch (err) {
@@ -283,15 +284,16 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     const grouped = useMemo(() => {
         const q = deferredQuery.trim().toLowerCase();
         const allowFields = activeFieldGroup ? new Set(activeFieldGroup.fields) : null;
-        const groups = new Map<string, MobileAssetParam[]>();
+        const groups = new Map<string, Array<{ param: MobileAssetParam; val: string }>>();
 
         for (const item of indexedParams) {
             if (hideEmpty && !item.val) continue;
             if (allowFields && !allowFields.has(item.name)) continue;
             if (q && !item.lowerHay.includes(q)) continue;
+            const entry = { param: item.param, val: item.val };
             const list = groups.get(item.group);
-            if (list) list.push(item.param);
-            else groups.set(item.group, [item.param]);
+            if (list) list.push(entry);
+            else groups.set(item.group, [entry]);
         }
         return [...groups.entries()];
     }, [indexedParams, deferredQuery, hideEmpty, activeFieldGroup]);
@@ -319,7 +321,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
 
         setSnapDiffs((prev) => ({ ...prev, [entry.id]: { loading: true } }));
         try {
-            const snapDetail = await fetchAssetHistorySnapshot(fileName, entry.id);
+            const snapDetail = await fetchAssetHistorySnapshotCached(fileName, entry.id);
             const rows = diffParamsAgainstSnapshot(detail?.parameters ?? [], snapDetail.parameters ?? []);
             setSnapDiffs((prev) => ({ ...prev, [entry.id]: { loading: false, rows } }));
         } catch (err) {
@@ -715,8 +717,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                                             </span>
                                         </button>
                                         {!isCollapsed &&
-                                            items.map((p, idx) => {
-                                                const val = formatParamValue(p.value);
+                                            items.map(({ param: p, val }, idx) => {
                                                 return (
                                                     <button
                                                         key={p.id || `${group}-${p.name}-${idx}`}
@@ -750,4 +751,4 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     );
 };
 
-export default AssetDetailView;
+export default React.memo(AssetDetailView);

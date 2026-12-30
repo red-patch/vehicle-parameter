@@ -104,16 +104,49 @@ pub(crate) fn scan_announcements_blocking(path: String) -> Result<Vec<Announceme
     let mut infos = Vec::new();
     let mut claimed: HashSet<String> = HashSet::new();
 
-    for json_name in &json_files {
-        let content = match std::fs::read_to_string(dir.join(json_name)) {
-            Ok(c) => c,
+    let parse_one = |json_name: &String| -> Option<AnnouncementRecordFile> {
+        let bytes = match std::fs::read(dir.join(json_name)) {
+            Ok(b) => b,
             Err(e) => {
                 std::println!("[announcements] 跳过无法读取的记录 {json_name}: {e}");
-                continue;
+                return None;
             }
         };
-        let Ok(record) = serde_json::from_str::<AnnouncementRecordFile>(&content) else {
-            std::println!("[announcements] 跳过无法解析的记录: {json_name}");
+        match serde_json::from_slice::<AnnouncementRecordFile>(&bytes) {
+            Ok(r) => Some(r),
+            Err(_) => {
+                std::println!("[announcements] 跳过无法解析的记录: {json_name}");
+                None
+            }
+        }
+    };
+
+    let parsed_records: Vec<Option<AnnouncementRecordFile>> = if json_files.len() >= 12 {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8)
+            .min(json_files.len());
+        let chunk_size = json_files.len().div_ceil(workers);
+        std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in json_files.chunks(chunk_size) {
+                handles.push(s.spawn(move || chunk.iter().map(parse_one).collect::<Vec<_>>()));
+            }
+            let mut merged = Vec::with_capacity(json_files.len());
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    merged.extend(part);
+                }
+            }
+            merged
+        })
+    } else {
+        json_files.iter().map(parse_one).collect()
+    };
+
+    for (json_name, record_opt) in json_files.iter().zip(parsed_records.into_iter()) {
+        let Some(record) = record_opt else {
             continue;
         };
         let Some(announce_no) = record.announce_no.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
@@ -221,5 +254,49 @@ pub async fn copy_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
     {
         let _ = paths;
         Err("当前平台暂不支持复制文件到剪贴板".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn parallel_announcement_scan_preserves_order_and_orphans() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("vpw_ann_par_{nanos}"));
+        let ann_dir = root.join("公告PDF");
+        std::fs::create_dir_all(&ann_dir).unwrap();
+
+        for i in 0..20 {
+            let base = format!("ZQC{i:04}_第388批");
+            let doc = serde_json::json!({
+                "announceNo": format!("ZQC{i:04}"),
+                "batch": "第388批",
+                "vehicleName": format!("车型{i:02}"),
+                "parameters": [{ "name": "产品型号", "value": format!("M{i}") }]
+            });
+            std::fs::write(ann_dir.join(format!("{base}.json")), doc.to_string()).unwrap();
+            if i % 2 == 0 {
+                std::fs::write(ann_dir.join(format!("{base}.pdf")), b"%PDF-1.4").unwrap();
+            }
+        }
+        std::fs::write(ann_dir.join("孤儿车A_ORPHAN1_第389批.pdf"), b"%PDF-1.4").unwrap();
+        std::fs::write(ann_dir.join("孤儿车B_ORPHAN2_第389批.pdf"), b"%PDF-1.4").unwrap();
+
+        let infos = scan_announcements_blocking(root.to_string_lossy().to_string()).unwrap();
+        assert_eq!(infos.len(), 22);
+        for i in 0..20 {
+            assert_eq!(infos[i].announce_no, format!("ZQC{i:04}"));
+            assert_eq!(infos[i].has_pdf, i % 2 == 0);
+            assert!(!infos[i].orphan);
+        }
+        assert!(infos[20].orphan);
+        assert!(infos[21].orphan);
+        assert_eq!(infos[20].announce_no, "ORPHAN1");
+        assert_eq!(infos[21].announce_no, "ORPHAN2");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1,9 +1,8 @@
 import { Button, Modal, Radio, Space, Switch, message } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { formatErrorMessage } from '../../../utils/errorMessage';
 import {
-  buildCargoOrthoSvg,
   buildCompareReportHtml,
   buildSingleSchemeReportHtml,
   buildStandaloneInteractiveHtml,
@@ -13,7 +12,6 @@ import {
   triggerDownloadBlob,
   type CargoScheme,
   type CargoViewMode,
-  type SliceState,
 } from '../../../utils/cargoBox';
 
 interface CargoExportModalProps {
@@ -22,8 +20,7 @@ interface CargoExportModalProps {
   activeScheme: CargoScheme | null;
   compareSchemes: CargoScheme[];
   viewMode: CargoViewMode;
-  slice: SliceState;
-  previewVehicle: boolean;
+  exportSvg: (clean: boolean) => string;
   syncOpenRatio: number;
   onClose: () => void;
 }
@@ -34,28 +31,27 @@ export function CargoExportModal({
   activeScheme,
   compareSchemes,
   viewMode,
-  slice,
-  previewVehicle,
+  exportSvg,
   syncOpenRatio,
   onClose,
 }: CargoExportModalProps) {
   const [format, setFormat] = useState(defaultFormat || 'png');
   const [cleanPng, setCleanPng] = useState(false);
 
+  const [preview, setPreview] = useState('');
+  useEffect(() => {
+    if (!open || format !== 'png') return;
+    const frame = requestAnimationFrame(() => setPreview(exportSvg(cleanPng)));
+    return () => cancelAnimationFrame(frame);
+  }, [open, format, cleanPng, exportSvg]);
+
   const handleRunExport = async () => {
     if (!activeScheme) return;
     const baseName = activeScheme.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '-');
     try {
       if (format === 'png') {
-        const orthoView: Exclude<CargoViewMode, '3d'> = viewMode === '3d' ? 'right' : viewMode;
-        const svg = buildCargoOrthoSvg(activeScheme, orthoView, {
-          preset: cleanPng ? 'clean' : activeScheme.annotationPreset,
-          slice,
-          showChassis: previewVehicle,
-          ...(orthoView === 'summary' || orthoView.startsWith('section_') ? {} : { width: 1200, height: 680 }),
-        });
-        const png = await rasterizeSvgToPng(svg, 2);
-        const filename = `${baseName}-${orthoView === 'summary' ? '汇总图纸' : orthoView}.png`;
+        const png = await rasterizeSvgToPng(preview, 2);
+        const filename = `${baseName}-${viewMode === 'summary' ? '汇总图纸' : viewMode}.png`;
         if (isTauri()) {
           const { save } = await import('@tauri-apps/plugin-dialog');
           const path = await save({ defaultPath: filename, filters: [{ name: 'PNG', extensions: ['png'] }] });
@@ -86,7 +82,10 @@ export function CargoExportModal({
         message.success('已导出脱敏离线交互 HTML');
       } else if (format === 'json') {
         const clean = sanitizeSchemeForExport(activeScheme);
-        triggerDownloadBlob(`${baseName}.json`, new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json;charset=utf-8' }));
+        triggerDownloadBlob(
+          `${baseName}.json`,
+          new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json;charset=utf-8' }),
+        );
         message.success('已导出 JSON 方案');
       }
       onClose();
@@ -96,17 +95,10 @@ export function CargoExportModal({
   };
 
   return (
-    <Modal
-      open={open}
-      title="导出货箱设计成果"
-      onCancel={onClose}
-      footer={null}
-      width={460}
-      destroyOnHidden
-    >
+    <Modal open={open} title="导出货箱设计成果" onCancel={onClose} footer={null} width={460} destroyOnHidden>
       <div className="space-y-3">
         <Radio.Group value={format} onChange={(e) => setFormat(e.target.value)} className="flex flex-col gap-2">
-          <Radio value="png">{viewMode === 'summary' ? '汇总图纸 PNG' : '高清 PNG（3D 默认导出右视图）'}</Radio>
+          <Radio value="png">{viewMode === 'summary' ? '汇总图纸 PNG' : '当前视图 PNG'}</Radio>
           <Radio value="pdf-single">单方案尺寸 PDF（打印级 HTML + 矢量 SVG）</Radio>
           <Radio value="pdf-compare">多方案对比 PDF（同尺度打印级 HTML）</Radio>
           <Radio value="excel">Excel 工作簿（箱体/门洞/构件/测量/对比）</Radio>
@@ -114,7 +106,14 @@ export function CargoExportModal({
           <Radio value="json">JSON 方案文件（支持导入往返编辑）</Radio>
         </Radio.Group>
 
-        {format === 'png' && viewMode !== 'summary' && (
+        {format === 'png' && preview && (
+          <img
+            alt="导出预览"
+            className="w-full max-h-80 object-contain"
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(preview)}`}
+          />
+        )}
+        {format === 'png' && (
           <div className="flex items-center justify-between text-caption">
             <span>导出纯净图（隐藏标注文字）</span>
             <Switch size="small" checked={cleanPng} onChange={setCleanPng} />
@@ -122,7 +121,9 @@ export function CargoExportModal({
         )}
 
         <Space className="pt-2">
-          <Button type="primary" onClick={() => void handleRunExport()}>立即导出</Button>
+          <Button disabled={format === 'png' && !preview} type="primary" onClick={() => void handleRunExport()}>
+            立即导出
+          </Button>
           <Button onClick={onClose}>取消</Button>
         </Space>
       </div>

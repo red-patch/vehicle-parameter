@@ -1,8 +1,8 @@
 // 货箱设计工作台（CargoBoxLab）顶层入口
 // 支持设计/演示/多方案对比、货箱/整车预览（L 型底盘）、2D/3D/剖视/展开、Undo/Redo 与跨模块联动。
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, InputNumber, Slider, Segmented, Skeleton, Space, Tooltip, message } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Checkbox, Button, InputNumber, Slider, Segmented, Skeleton, Space, Tooltip, message } from 'antd';
 import {
   CopyOutlined,
   FileExcelOutlined,
@@ -16,6 +16,7 @@ import { useVehicleStore } from '../../store/vehicleStore';
 import {
   applyCargoTransfer,
   buildCargoOrthoSvg,
+  type CargoStyle,
   rasterizeSvgToPng,
   type AxisKey,
   buildDockFitTransferFromCargoBox,
@@ -25,17 +26,18 @@ import {
   BUILTIN_CARGO_TEMPLATES,
   mirrorDoorOpening,
   type AnnotationPreset,
-  type CargoViewMode,
   type DoorOpening,
   type InternalMember,
   type WallFace,
 } from '../../utils/cargoBox';
 import { sectionRange } from '../../utils/cargoBox/drawing';
 import { useCargoBoxState } from './useCargoBoxState';
+import { CargoViewSwitch } from './CargoViewSwitch';
 import { CargoTopBar } from './CargoTopBar';
 import { CargoObjectTree } from './CargoObjectTree';
 import { CargoInspector } from './CargoInspector';
 import { CargoBottomBar } from './CargoBottomBar';
+import { CargoVolumeEstimator } from './CargoVolumeEstimator';
 import { CargoScene3D } from './Canvas/CargoScene3D';
 import { CargoOrtho2D } from './Canvas/CargoOrtho2D';
 import { CargoCompareView } from './Canvas/CargoCompareView';
@@ -43,26 +45,20 @@ import { CargoImportModal } from './modals/CargoImportModal';
 import { CargoExportModal } from './modals/CargoExportModal';
 import './CargoBoxLab.css';
 
-const VIEW_OPTIONS: Array<{ label: string; value: CargoViewMode }> = [
-  { label: '3D', value: '3d' },
-  { label: '右视', value: 'right' },
-  { label: '左视', value: 'left' },
-  { label: '后视', value: 'rear' },
-  { label: '前视', value: 'front' },
-  { label: '俯视', value: 'top' },
-  { label: '展开', value: 'unfold' },
-  { label: '横剖', value: 'section_x' },
-  { label: '纵剖', value: 'section_y' },
-  { label: '水平剖', value: 'section_z' },
-  { label: '汇总图纸', value: 'summary' },
-];
-
 export interface CargoBoxLabProps {
   active: boolean;
 }
 
 export default function CargoBoxLab({ active }: CargoBoxLabProps) {
   const st = useCargoBoxState();
+  const [panel, setPanel] = useState('画布');
+  const [style, setStyle] = useState<CargoStyle>(() =>
+    localStorage.getItem('vpw.cargo.style') === 'drawing' ? 'drawing' : 'realistic',
+  );
+  const [current, setCurrent] = useState(false);
+  const [overview, setOverview] = useState('');
+  const capture = useRef<((clean?: boolean) => string) | null>(null);
+  const [fromSheet, setFromSheet] = useState(false);
   const pendingCargoBoxTransfer = useVehicleStore((s) => s.pendingCargoBoxTransfer);
   const setPendingCargoBoxTransfer = useVehicleStore((s) => s.setPendingCargoBoxTransfer);
   const setPendingDockFitTransfer = useVehicleStore((s) => s.setPendingDockFitTransfer);
@@ -117,12 +113,42 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
 
   const exportItems = useMemo<ExportActionItem[]>(
     () => [
-      { key: 'png', icon: <FileImageOutlined />, label: '导出 PNG', onClick: () => setExportState({ open: true, format: 'png' }) },
-      { key: 'pdf-single', icon: <FilePdfOutlined />, label: '单方案尺寸 PDF', onClick: () => setExportState({ open: true, format: 'pdf-single' }) },
-      { key: 'pdf-compare', icon: <FilePdfOutlined />, label: '多方案对比 PDF', onClick: () => setExportState({ open: true, format: 'pdf-compare' }) },
-      { key: 'excel', icon: <FileExcelOutlined />, label: '导出 Excel', onClick: () => setExportState({ open: true, format: 'excel' }) },
-      { key: 'html-offline', icon: <Html5Outlined />, label: '离线交互 HTML', onClick: () => setExportState({ open: true, format: 'html-offline' }) },
-      { key: 'json', icon: <SaveOutlined />, label: '导出 JSON', onClick: () => setExportState({ open: true, format: 'json' }) },
+      {
+        key: 'png',
+        icon: <FileImageOutlined />,
+        label: '导出 PNG',
+        onClick: () => setExportState({ open: true, format: 'png' }),
+      },
+      {
+        key: 'pdf-single',
+        icon: <FilePdfOutlined />,
+        label: '单方案尺寸 PDF',
+        onClick: () => setExportState({ open: true, format: 'pdf-single' }),
+      },
+      {
+        key: 'pdf-compare',
+        icon: <FilePdfOutlined />,
+        label: '多方案对比 PDF',
+        onClick: () => setExportState({ open: true, format: 'pdf-compare' }),
+      },
+      {
+        key: 'excel',
+        icon: <FileExcelOutlined />,
+        label: '导出 Excel',
+        onClick: () => setExportState({ open: true, format: 'excel' }),
+      },
+      {
+        key: 'html-offline',
+        icon: <Html5Outlined />,
+        label: '离线交互 HTML',
+        onClick: () => setExportState({ open: true, format: 'html-offline' }),
+      },
+      {
+        key: 'json',
+        icon: <SaveOutlined />,
+        label: '导出 JSON',
+        onClick: () => setExportState({ open: true, format: 'json' }),
+      },
     ],
     [],
   );
@@ -159,6 +185,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
       ],
     };
     st.updateActiveScheme((prev) => ({ ...prev, doors: [...prev.doors, door] }));
+    setPanel('参数');
     st.setSelected({ kind: 'door', id: door.id });
   }, [st]);
 
@@ -181,6 +208,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
       verticalGapMm: 0,
     };
     st.updateActiveScheme((prev) => ({ ...prev, members: [...prev.members, member] }));
+    setPanel('参数');
     st.setSelected({ kind: 'member', id: member.id });
   }, [st]);
 
@@ -199,6 +227,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
       isObstacle: true,
     };
     st.updateActiveScheme((prev) => ({ ...prev, envObjects: [...prev.envObjects, env] }));
+    setPanel('参数');
     st.setSelected({ kind: 'env', id: env.id });
   }, [st]);
 
@@ -206,11 +235,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
     if (!st.activeScheme) return;
     const { payload, unmappedNotes } = buildDockFitTransferFromCargoBox(st.activeScheme);
     setPendingDockFitTransfer(payload);
-    message.info(
-      unmappedNotes.length > 0
-        ? `已发送至月台适配（${unmappedNotes[0]}）`
-        : '已发送尾门参数至月台适配',
-    );
+    message.info(unmappedNotes.length > 0 ? `已发送至月台适配（${unmappedNotes[0]}）` : '已发送尾门参数至月台适配');
   }, [setPendingDockFitTransfer, st.activeScheme]);
 
   if (st.loading || !st.activeScheme || !st.boxGeo) {
@@ -219,13 +244,29 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
 
   const scheme = st.activeScheme;
   const summary = st.viewMode === 'summary';
-  const axis = st.viewMode.startsWith('section_') ? st.viewMode.slice(-1) as AxisKey : null;
+  const axis = st.viewMode.startsWith('section_') ? (st.viewMode.slice(-1) as AxisKey) : null;
   const range = axis && sectionRange(scheme, st.boxGeo, axis, st.slice);
   const drawing = summary || Boolean(axis);
+  function exportSvg(clean: boolean) {
+    const image = summary || st.viewMode === '3d' ? capture.current?.(clean) : undefined;
+    if (st.workspaceMode === 'compare')
+      return buildCargoOrthoSvg(scheme, 'right', { style, preset: clean ? 'clean' : scheme.annotationPreset });
+    if (st.viewMode === '3d')
+      return image?.replace(/(<svg[^>]*>)/, '$1<rect width="100%" height="100%" fill="white"/>') ?? '';
+    if (summary && !image) return '';
+    return buildCargoOrthoSvg(scheme, st.viewMode, {
+      slice: st.slice,
+      style,
+      overview: image,
+      showChassis: st.previewMode === 'vehicle',
+      preset: clean ? 'clean' : scheme.annotationPreset,
+    });
+  }
   const copyDrawing = async () => {
     try {
       // WebKit 要求 write 在点击事件中同步调用，图片可异步编码。
-      const png = buildCargoOrthoSvg(scheme, 'summary', { slice: st.slice });
+      const png = exportSvg(false);
+      if (!png) throw new Error('视图尚未就绪');
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': rasterizeSvgToPng(png) })]);
       message.success('汇总图纸已复制，可直接粘贴');
     } catch {
@@ -233,7 +274,26 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
     }
   };
   const isDemo = st.workspaceMode === 'demo';
+  const isEstimate = st.workspaceMode === 'estimate';
   const isCompare = st.workspaceMode === 'compare';
+
+  const handleSaveAsCompareScheme = (nextName: string) => {
+    const now = new Date().toISOString();
+    const copy = {
+      ...structuredClone(scheme),
+      id: `scheme-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: nextName,
+      sourceNote: `派生自：${scheme.name}`,
+      createdAt: now,
+      updatedAt: now,
+      versions: [],
+    };
+    st.addScheme(copy);
+    st.setCompareSchemeIds((prev) =>
+      prev.includes(copy.id) ? prev : [...prev.slice(-3), copy.id],
+    );
+    message.success(`已另存为对比方案「${nextName}」`);
+  };
 
   return (
     <div className="cargo-box-lab">
@@ -244,6 +304,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
         activeScheme={scheme}
         workspaceMode={st.workspaceMode}
         previewMode={st.previewMode}
+        saveStatus={st.saveStatus}
         canUndo={st.canUndo}
         canRedo={st.canRedo}
         playingViews={st.playingViews}
@@ -253,6 +314,10 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
           if (first) st.setActiveSchemeId(first.id);
         }}
         onSelectScheme={st.setActiveSchemeId}
+        onCreateProject={st.createProject}
+        onRenameProject={st.renameProject}
+        onRenameScheme={st.renameScheme}
+        onDeleteScheme={st.removeScheme}
         onModeChange={st.switchWorkspaceMode}
         onPreviewModeChange={(m) => {
           st.setPreviewMode(m);
@@ -278,6 +343,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
       {isCompare ? (
         <div className="cargo-box-main is-compare">
           <CargoCompareView
+            style={style}
             active={active && isCompare}
             schemes={st.schemes}
             selectedIds={st.compareSchemeIds}
@@ -286,14 +352,32 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
             onSyncOpenRatioChange={st.setSyncOpenRatio}
           />
         </div>
+      ) : isEstimate ? (
+        <CargoVolumeEstimator
+          scheme={scheme}
+          allSchemes={st.schemes}
+          compareSchemeIds={st.compareSchemeIds}
+          boxGeo={st.boxGeo}
+          report={st.measurementReport}
+          cuboid={st.cuboidResult}
+          onUpdateScheme={(fn) => st.updateActiveScheme(fn)}
+          onSaveAsCompareScheme={handleSaveAsCompareScheme}
+          onCompareSchemeIdsChange={st.setCompareSchemeIds}
+          onSendToDockFit={handleSendToDockFit}
+        />
       ) : (
         <>
-          <div className={`cargo-box-main ${isDemo || drawing ? 'is-demo' : ''}`}>
+          {!isDemo && !drawing && (
+            <div className="cargo-pane-tabs">
+              <Segmented size="small" aria-label="工作区" options={['对象', '画布', '参数']} value={panel} onChange={setPanel} />
+            </div>
+          )}
+          <div data-pane={panel} className={`cargo-box-main ${isDemo || drawing ? 'is-demo' : ''}`}>
             {!isDemo && !drawing && (
               <CargoObjectTree
                 scheme={scheme}
                 selected={st.selected}
-                onSelect={st.setSelected}
+                onSelect={(item) => { st.setSelected(item); setPanel('参数'); }}
                 onAddDoor={handleAddDoor}
                 onAddMember={handleAddMember}
                 onAddEnv={handleAddEnv}
@@ -329,14 +413,38 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
 
             <div className="cargo-box-canvas-wrap">
               <div className="cargo-box-canvas-toolbar">
-                <Segmented
-                  size="small"
-                  className="cargo-view-switch"
-                  value={st.viewMode}
-                  onChange={(v) => st.setViewMode(v as CargoViewMode)}
-                  options={VIEW_OPTIONS}
+                <CargoViewSwitch
+                  view={st.viewMode}
+                  onChange={(view) => {
+                    setPanel('画布');
+                    setFromSheet(false);
+                    st.setViewMode(view);
+                  }}
                 />
                 <Space size={6} wrap>
+                  {fromSheet && !summary && (
+                    <Button size="small" onClick={() => st.setViewMode('summary')}>
+                      返回汇总
+                    </Button>
+                  )}
+                  <Segmented
+                    size="small"
+                    aria-label="风格"
+                    value={style}
+                    options={[
+                      { label: '拟物', value: 'realistic' },
+                      { label: '图纸', value: 'drawing' },
+                    ]}
+                    onChange={(v) => {
+                      setStyle(v as CargoStyle);
+                      localStorage.setItem('vpw.cargo.style', String(v));
+                    }}
+                  />
+                  {summary && (
+                    <Checkbox checked={current} onChange={(e) => setCurrent(e.target.checked)}>
+                      沿用当前 3D 视角
+                    </Checkbox>
+                  )}
                   {st.viewMode === '3d' && (
                     <Segmented
                       size="small"
@@ -356,41 +464,54 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                   {axis && range && (
                     <Space size={8}>
                       {axis.toUpperCase()}
-                      <Slider style={{ width: 120 }} min={range.min} max={range.max} value={range.position}
-                        onChange={(positionMm) => st.setSlice({ axis, positionMm })} />
-                      <InputNumber size="small" min={range.min} max={range.max} value={range.position}
-                        onChange={(value) => value !== null && st.setSlice({ axis, positionMm: value })} suffix="mm" />
+                      <Slider
+                        style={{ width: 120 }}
+                        min={range.min}
+                        max={range.max}
+                        value={range.position}
+                        onChange={(positionMm) => st.setSlice({ axis, positionMm })}
+                      />
+                      <InputNumber
+                        size="small"
+                        min={range.min}
+                        max={range.max}
+                        value={range.position}
+                        onChange={(value) => value !== null && st.setSlice({ axis, positionMm: value })}
+                        suffix="mm"
+                      />
                     </Space>
                   )}
-                  {!summary && st.viewMode !== '3d' && <Segmented
+                  <Segmented
+                    aria-label="标注"
                     size="small"
                     value={scheme.annotationPreset}
-                    onChange={(v) =>
-                      st.updateActiveScheme((p) => ({ ...p, annotationPreset: v as AnnotationPreset }))
-                    }
+                    onChange={(v) => st.updateActiveScheme((p) => ({ ...p, annotationPreset: v as AnnotationPreset }))}
                     options={[
                       { label: '纯净', value: 'clean' },
                       { label: '基础', value: 'basic' },
                       { label: '详细', value: 'detailed' },
+                      ...(scheme.annotationPreset === 'custom' ? [{ label: '自定义', value: 'custom' }] : []),
                     ]}
-                  />}
-                  {st.viewMode === '3d' && <Tooltip title="半透明查看箱内构件">
-                    <Button
-                      size="small"
-                      type={scheme.layerVisibility.semiTransparent ? 'primary' : 'default'}
-                      onClick={() =>
-                        st.updateActiveScheme((p) => ({
-                          ...p,
-                          layerVisibility: {
-                            ...p.layerVisibility,
-                            semiTransparent: !p.layerVisibility.semiTransparent,
-                          },
-                        }))
-                      }
-                    >
-                      透视箱体
-                    </Button>
-                  </Tooltip>}
+                  />
+                  {st.viewMode === '3d' && (
+                    <Tooltip title="半透明查看箱内构件">
+                      <Button
+                        size="small"
+                        type={scheme.layerVisibility.semiTransparent ? 'primary' : 'default'}
+                        onClick={() =>
+                          st.updateActiveScheme((p) => ({
+                            ...p,
+                            layerVisibility: {
+                              ...p.layerVisibility,
+                              semiTransparent: !p.layerVisibility.semiTransparent,
+                            },
+                          }))
+                        }
+                      >
+                        透视箱体
+                      </Button>
+                    </Tooltip>
+                  )}
                   {st.viewMode === '3d' && st.previewMode === 'vehicle' && (
                     <Button
                       size="small"
@@ -411,9 +532,15 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
               </div>
 
               <div className="cargo-box-canvas-body">
-                {st.viewMode === '3d' ? (
+                <div className="absolute inset-0" style={{ visibility: st.viewMode === '3d' ? 'inherit' : 'hidden' }}>
                   <CargoScene3D
-                    active={active && !isCompare}
+                    active={active && !isCompare && st.viewMode === '3d'}
+                    capture={capture}
+                    style={style}
+                    summary={summary}
+                    current={current}
+                    onOverview={setOverview}
+                    onSection={(axis) => st.setViewMode(`section_${axis}`)}
                     projection={st.projection}
                     scheme={scheme}
                     boxGeo={st.boxGeo}
@@ -433,9 +560,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                             ? {
                                 ...d,
                                 leaves: d.leaves.map((l) =>
-                                  l.id === leafId
-                                    ? { ...l, openRatio: l.openRatio > 0.5 ? 0 : 1 }
-                                    : l,
+                                  l.id === leafId ? { ...l, openRatio: l.openRatio > 0.5 ? 0 : 1 } : l,
                                 ),
                               }
                             : d,
@@ -443,8 +568,16 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                       }))
                     }
                   />
-                ) : (
+                </div>
+                {st.viewMode !== '3d' && (
                   <CargoOrtho2D
+                    key={st.viewMode}
+                    style={style}
+                    overview={overview}
+                    onView={(view) => {
+                      setFromSheet(true);
+                      st.setViewMode(view);
+                    }}
                     scheme={scheme}
                     boxGeo={st.boxGeo}
                     viewMode={st.viewMode}
@@ -460,9 +593,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                       st.updateActiveScheme(
                         (p) => ({
                           ...p,
-                          doors: p.doors.map((d) =>
-                            d.id === doorId ? { ...d, hOffsetMm: hOff, vOffsetMm: vOff } : d,
-                          ),
+                          doors: p.doors.map((d) => (d.id === doorId ? { ...d, hOffsetMm: hOff, vOffsetMm: vOff } : d)),
                         }),
                         { recordUndo: false },
                       )
@@ -514,63 +645,64 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
             )}
           </div>
 
-          {!drawing && <CargoBottomBar
-            scheme={scheme}
-            boxGeo={st.boxGeo}
-            report={st.measurementReport}
-            cuboid={st.cuboidResult}
-            collision={st.collisionResult}
-            workerBusy={st.workerBusy}
-            slice={st.slice}
-            highlightedMeasureKey={st.highlightedMeasureKey}
-            onHighlightMeasure={st.setHighlightedMeasureKey}
-            onSliceChange={st.setSlice}
-            onOpenAllDoors={(ratio) =>
-              st.updateActiveScheme((p) => ({
-                ...p,
-                doors: p.doors.map((d) => ({
-                  ...d,
-                  leaves: d.leaves.map((l) => ({ ...l, openRatio: ratio })),
-                })),
-              }))
-            }
-            onLeafRatioChange={(doorId, leafId, ratio) =>
-              st.updateActiveScheme(
-                (p) => ({
+          {!drawing && (
+            <CargoBottomBar
+              scheme={scheme}
+              boxGeo={st.boxGeo}
+              report={st.measurementReport}
+              cuboid={st.cuboidResult}
+              collision={st.collisionResult}
+              workerBusy={st.workerBusy}
+              slice={st.slice}
+              highlightedMeasureKey={st.highlightedMeasureKey}
+              onHighlightMeasure={st.setHighlightedMeasureKey}
+              onSliceChange={st.setSlice}
+              onOpenAllDoors={(ratio) =>
+                st.updateActiveScheme((p) => ({
                   ...p,
-                  doors: p.doors.map((d) =>
-                    d.id === doorId
-                      ? {
-                          ...d,
-                          leaves: d.leaves.map((l) =>
-                            l.id === leafId ? { ...l, openRatio: ratio } : l,
-                          ),
-                        }
-                      : d,
-                  ),
-                }),
-                { recordUndo: false },
-              )
-            }
-            onTargetVolumeChange={(val) =>
-              st.updateActiveScheme((p) => ({
-                ...p,
-                measurement: { ...p.measurement, targetVolumeM3: val },
-              }))
-            }
-            onMinModeChange={(mode) =>
-              st.updateActiveScheme((p) => ({
-                ...p,
-                measurement: { ...p.measurement, minClearanceMode: mode },
-              }))
-            }
-            onScopeChange={(scopeId) =>
-              st.updateActiveScheme((p) => ({
-                ...p,
-                measurement: { ...p.measurement, scopeId },
-              }))
-            }
-          />}
+                  doors: p.doors.map((d) => ({
+                    ...d,
+                    leaves: d.leaves.map((l) => ({ ...l, openRatio: ratio })),
+                  })),
+                }))
+              }
+              onLeafRatioChange={(doorId, leafId, ratio) =>
+                st.updateActiveScheme(
+                  (p) => ({
+                    ...p,
+                    doors: p.doors.map((d) =>
+                      d.id === doorId
+                        ? {
+                            ...d,
+                            leaves: d.leaves.map((l) => (l.id === leafId ? { ...l, openRatio: ratio } : l)),
+                          }
+                        : d,
+                    ),
+                  }),
+                  { recordUndo: false },
+                )
+              }
+              onTargetVolumeChange={(val) =>
+                st.updateActiveScheme((p) => ({
+                  ...p,
+                  measurement: { ...p.measurement, targetVolumeM3: val },
+                }))
+              }
+              onMinModeChange={(mode) =>
+                st.updateActiveScheme((p) => ({
+                  ...p,
+                  measurement: { ...p.measurement, minClearanceMode: mode },
+                }))
+              }
+              onScopeChange={(scopeId) =>
+                st.updateActiveScheme((p) => ({
+                  ...p,
+                  measurement: { ...p.measurement, scopeId },
+                }))
+              }
+              onOpenVolumeEstimator={() => st.switchWorkspaceMode('estimate')}
+            />
+          )}
         </>
       )}
 
@@ -590,9 +722,8 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
         defaultFormat={exportState.format}
         activeScheme={scheme}
         compareSchemes={st.schemes.filter((s) => st.compareSchemeIds.includes(s.id))}
-        viewMode={st.viewMode}
-        slice={st.slice}
-        previewVehicle={st.previewMode === 'vehicle'}
+        viewMode={isCompare ? 'right' : st.viewMode}
+        exportSvg={exportSvg}
         syncOpenRatio={st.syncOpenRatio}
         onClose={() => setExportState((prev) => ({ ...prev, open: false }))}
       />

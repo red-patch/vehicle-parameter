@@ -31,6 +31,7 @@ import {
   serializeStandaloneSvg,
 } from '../../utils/adasScenario/exportUtils';
 import { ADAS_PRESET_SCENES } from '../../utils/adasScenario/presets';
+import { isRemoteMobileWebMode, remoteDeleteLabItem, remotePutLabJson } from '../../utils/remoteLabSync';
 import { AdasSceneSchema, isPresetScenarioId, sanitizeUserScenarioId } from '../../utils/adasScenario/schema';
 import {
   deleteScenario,
@@ -435,6 +436,22 @@ const AdasScenarioLab: React.FC<AdasScenarioLabProps> = ({ active }) => {
         message.error(`落盘失败，已暂存内存：${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    if (!isDesktop && isRemoteMobileWebMode()) {
+      const { outcome } = await remotePutLabJson<AdasSceneDocument>(
+        `./api/adas-scenario/scenarios/${encodeURIComponent(sceneToSave.id)}`,
+        sceneToSave,
+      );
+      setCustomScenes((prev) => [sceneToSave, ...prev.filter((s) => s.id !== sceneToSave.id)]);
+      handleSelectScene(sceneToSave.id);
+      if (outcome === 'synced') {
+        message.success(`已创建并同步到桌面端「${sceneToSave.title}」`);
+      } else if (outcome === 'disabled_local') {
+        message.warning(`已暂存当前会话「${sceneToSave.title}」（桌面端未开启远程保存）`);
+      } else {
+        message.warning(`已暂存当前会话「${sceneToSave.title}」（桌面端暂未在线）`);
+      }
+      return;
+    }
     setCustomScenes((prev) => [sceneToSave, ...prev.filter((s) => s.id !== sceneToSave.id)]);
     handleSelectScene(sceneToSave.id);
     message.success(`已加载生成场景「${sceneToSave.title}」`);
@@ -549,6 +566,35 @@ const AdasScenarioLab: React.FC<AdasScenarioLabProps> = ({ active }) => {
           return next;
         });
         message.success(isCurrentPreset ? `已另存为自定义场景「${saved.scene.title}」` : '已保存场景修改');
+      } else if (isRemoteMobileWebMode()) {
+        const { outcome } = await remotePutLabJson<AdasSceneDocument>(
+          `./api/adas-scenario/scenarios/${encodeURIComponent(nextDoc.id)}`,
+          nextDoc,
+        );
+        setCustomScenes((prev) => [
+          nextDoc,
+          ...prev.filter((s) => s.id !== nextDoc.id),
+        ]);
+        if (nextDoc.id !== baseScene.id && Object.keys(pendingForScene).length > 0) {
+          setPendingAssetsByScene((prev) => ({
+            ...prev,
+            [nextDoc.id]: pendingForScene,
+          }));
+        }
+        setSelectedId(nextDoc.id);
+        if (outcome === 'synced') {
+          setDraftOverridesByScene((prev) => {
+            const next = { ...prev };
+            delete next[baseScene.id];
+            delete next[nextDoc.id];
+            return next;
+          });
+          message.success(isCurrentPreset ? `已另存并同步到桌面端「${nextDoc.title}」` : '已保存并同步到桌面端');
+        } else if (outcome === 'disabled_local') {
+          message.warning('桌面端未开启远程保存，已暂存在当前会话中');
+        } else {
+          message.warning('桌面端暂未在线，已暂存在当前会话中');
+        }
       } else {
         setCustomScenes((prev) => [
           nextDoc,
@@ -577,6 +623,13 @@ const AdasScenarioLab: React.FC<AdasScenarioLabProps> = ({ active }) => {
         if (rootDir) {
           const fs = await getTauriFsDriver();
           await deleteScenario(rootDir, id, fs);
+        }
+      } else if (isRemoteMobileWebMode()) {
+        const outcome = await remoteDeleteLabItem(
+          `./api/adas-scenario/scenarios/${encodeURIComponent(id)}`,
+        );
+        if (outcome === 'disabled_local') {
+          message.warning('桌面端未开启远程保存，仅从当前会话移除');
         }
       }
       fingerprintByIdRef.current.delete(id);

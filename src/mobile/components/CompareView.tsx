@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { MobileApiError } from '../api';
 import { buildMobileDisambiguatedLabels, type ResolvedMobileAsset } from '../assetHelpers';
 import { copyMobileText } from '../clipboard';
@@ -48,6 +48,161 @@ interface CompareViewProps {
     onAuthRevoked: () => void;
     onNotify: (msg: string) => void;
 }
+
+const COMPARE_ROW_STEP = 80;
+
+interface DisplayCompareRow {
+    key: string;
+    group: string;
+    name: string;
+    values: string[];
+    hasDiff: boolean;
+    showGroup: boolean;
+    diffMask: boolean[];
+}
+
+interface CompareCardsSectionProps {
+    rows: DisplayCompareRow[];
+    entries: CompareVehicleEntry[];
+    compactLabels: string[];
+    hasPinned: boolean;
+    effectiveOnlyDiff: boolean;
+}
+
+const CompareCardsSection: React.FC<CompareCardsSectionProps> = React.memo(({
+    rows,
+    entries,
+    compactLabels,
+    hasPinned,
+    effectiveOnlyDiff,
+}) => (
+    <div className="m-compare-card-list">
+        {rows.map((row) => (
+            <React.Fragment key={row.key}>
+                {row.showGroup && <div className="m-compare-group-title">{row.group}</div>}
+                <section className="m-compare-param-card">
+                    <div className="m-compare-param-head">
+                        <span>{row.name}</span>
+                        {!effectiveOnlyDiff && row.hasDiff && (
+                            <span className="m-tag-mini m-tag-mini-warn">差异</span>
+                        )}
+                    </div>
+                    <div className="m-compare-param-vals">
+                        {entries.map((entry, idx) => {
+                            const val = row.values[idx];
+                            const isPinned = hasPinned && idx === 0;
+                            const isDiffCell = row.diffMask[idx];
+                            return (
+                                <div
+                                    key={entry.fileName}
+                                    className={`m-compare-param-line ${isPinned ? 'm-compare-param-line-pinned' : ''} ${isDiffCell ? 'm-compare-cell-diff' : ''}`}
+                                >
+                                    <span className="m-compare-param-car" title={entry.productName}>
+                                        <span className={`m-compare-car-idx ${isPinned ? 'm-compare-car-idx-pinned' : ''}`}>
+                                            {isPinned ? '基' : idx + 1}
+                                        </span>
+                                        <span className="m-compare-car-txt">{compactLabels[idx]}</span>
+                                    </span>
+                                    <span className={`m-compare-param-val ${val ? '' : 'm-compare-param-val-empty'}`}>
+                                        {val || '—'}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </section>
+            </React.Fragment>
+        ))}
+    </div>
+));
+
+interface CompareTableSectionProps {
+    rows: DisplayCompareRow[];
+    entries: CompareVehicleEntry[];
+    compactLabels: string[];
+    filledCountByIndex: number[];
+    hasPinned: boolean;
+    shouldFreezePinnedCol: boolean;
+    effectiveOnlyDiff: boolean;
+    onOpenColMenu: (fileName: string) => void;
+}
+
+const CompareTableSection: React.FC<CompareTableSectionProps> = React.memo(({
+    rows,
+    entries,
+    compactLabels,
+    filledCountByIndex,
+    hasPinned,
+    shouldFreezePinnedCol,
+    effectiveOnlyDiff,
+    onOpenColMenu,
+}) => (
+    <div className="m-compare-wrap">
+        <table className={`m-compare-table ${shouldFreezePinnedCol ? 'm-compare-table-has-pinned' : ''}`}>
+            <thead>
+                <tr>
+                    <th>参数项</th>
+                    {entries.map((entry, idx) => {
+                        const isPinned = hasPinned && idx === 0;
+                        return (
+                            <th
+                                key={entry.fileName}
+                                className={isPinned ? 'm-compare-col-pinned' : undefined}
+                            >
+                                <button
+                                    type="button"
+                                    className="m-compare-th-btn"
+                                    title={`${entry.productName}（有效 ${filledCountByIndex[idx]} 项，轻点操作）`}
+                                    onClick={() => onOpenColMenu(entry.fileName)}
+                                >
+                                    <span className="m-compare-th-name">
+                                        <span className={`m-compare-car-idx ${isPinned ? 'm-compare-car-idx-pinned' : ''}`}>
+                                            {isPinned ? '基' : idx + 1}
+                                        </span>
+                                        <span>{compactLabels[idx]}</span>
+                                    </span>
+                                </button>
+                            </th>
+                        );
+                    })}
+                </tr>
+            </thead>
+            <tbody>
+                {rows.map((row) => (
+                    <React.Fragment key={row.key}>
+                        {row.showGroup && (
+                            <tr className="m-compare-group">
+                                <td colSpan={entries.length + 1}>
+                                    <span className="m-compare-group-label">{row.group}</span>
+                                </td>
+                            </tr>
+                        )}
+                        <tr className={!effectiveOnlyDiff && row.hasDiff ? 'm-compare-diff' : ''}>
+                            <th>{row.name}</th>
+                            {row.values.map((val, i) => {
+                                const isPinned = hasPinned && i === 0;
+                                const isDiffCell = row.diffMask[i];
+                                return (
+                                    <td
+                                        key={i}
+                                        className={[
+                                            isPinned ? 'm-compare-col-pinned' : '',
+                                            isDiffCell ? 'm-compare-cell-diff' : '',
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' ') || undefined}
+                                    >
+                                        {val || '—'}
+                                    </td>
+                                );
+                            })}
+                        </tr>
+                    </React.Fragment>
+                ))}
+            </tbody>
+        </table>
+    </div>
+));
 
 const CompareView: React.FC<CompareViewProps> = ({
     compareList,
@@ -249,6 +404,62 @@ const CompareView: React.FC<CompareViewProps> = ({
             })
             .map((item) => item.row);
     }, [indexedRows, activeFieldGroup, hideEmpty, effectiveOnlyDiff, deferredQuery]);
+
+    // 预计算分组分隔与相对基准差异掩码，渲染期零 .toLowerCase() 分配
+    const displayRows = useMemo<DisplayCompareRow[]>(() => {
+        return visibleRows.map((row, rowIdx) => {
+            const showGroup = rowIdx === 0 || visibleRows[rowIdx - 1].group !== row.group;
+            const refNorm = hasPinned ? (row.values[0]?.toLowerCase() ?? '') : '';
+            const diffMask = hasPinned
+                ? row.values.map((v, i) => i > 0 && v.toLowerCase() !== refNorm)
+                : row.values.map(() => false);
+            return {
+                key: row.key,
+                group: row.group,
+                name: row.name,
+                values: row.values,
+                hasDiff: row.hasDiff,
+                showGroup,
+                diffMask,
+            };
+        });
+    }, [visibleRows, hasPinned]);
+
+    const paginationKey = `${activeCompareGroupId}|${selectedGroupId}|${hideEmpty ? 1 : 0}|${effectiveOnlyDiff ? 1 : 0}|${deferredQuery}|${viewMode}`;
+    const [rowLimitState, setRowLimitState] = useState<{ key: string; limit: number }>({
+        key: paginationKey,
+        limit: COMPARE_ROW_STEP,
+    });
+    const visibleRowLimit = rowLimitState.key === paginationKey ? rowLimitState.limit : COMPARE_ROW_STEP;
+    const expandVisibleRows = React.useCallback(() => {
+        setRowLimitState((prev) => ({
+            key: paginationKey,
+            limit: (prev.key === paginationKey ? prev.limit : COMPARE_ROW_STEP) + COMPARE_ROW_STEP,
+        }));
+    }, [paginationKey]);
+    const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+    const hasMoreRows = displayRows.length > visibleRowLimit;
+    const slicedDisplayRows = useMemo(
+        () => (hasMoreRows ? displayRows.slice(0, visibleRowLimit) : displayRows),
+        [displayRows, hasMoreRows, visibleRowLimit],
+    );
+
+    useEffect(() => {
+        if (!hasMoreRows || typeof IntersectionObserver === 'undefined') return;
+        const el = loadMoreSentinelRef.current;
+        if (!el) return;
+        const observer = new IntersectionObserver(
+            (items) => {
+                if (items.some((it) => it.isIntersecting)) {
+                    expandVisibleRows();
+                }
+            },
+            { rootMargin: '240px' },
+        );
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [hasMoreRows, slicedDisplayRows.length, expandVisibleRows]);
 
     const filledCountByIndex = useMemo(() => {
         return entries.map((_, idx) => allRows.reduce((acc, row) => acc + (row.values[idx] ? 1 : 0), 0));
@@ -648,131 +859,52 @@ const CompareView: React.FC<CompareViewProps> = ({
                 ) : visibleRows.length === 0 ? (
                     <div className="m-empty">当前筛选条件下没有可展示的参数行。</div>
                 ) : viewMode === 'cards' ? (
-                    /* 逐项卡片视图：基准车置顶并高亮相对基准差异 */
-                    <div className="m-compare-card-list">
-                        {(() => {
-                            let prevGroup = '';
-                            return visibleRows.map((row) => {
-                                const showGroup = row.group !== prevGroup;
-                                prevGroup = row.group;
-                                const refNorm = row.values[0]?.toLowerCase() ?? '';
-                                return (
-                                    <React.Fragment key={row.key}>
-                                        {showGroup && (
-                                            <div className="m-compare-group-title">{row.group}</div>
-                                        )}
-                                        <section className="m-compare-param-card">
-                                            <div className="m-compare-param-head">
-                                                <span>{row.name}</span>
-                                                {!effectiveOnlyDiff && row.hasDiff && (
-                                                    <span className="m-tag-mini m-tag-mini-warn">差异</span>
-                                                )}
-                                            </div>
-                                            <div className="m-compare-param-vals">
-                                                {entries.map((entry, idx) => {
-                                                    const val = row.values[idx];
-                                                    const isPinned = hasPinned && idx === 0;
-                                                    const isDiffCell = hasPinned && idx > 0 && val.toLowerCase() !== refNorm;
-                                                    return (
-                                                        <div
-                                                            key={entry.fileName}
-                                                            className={`m-compare-param-line ${isPinned ? 'm-compare-param-line-pinned' : ''} ${isDiffCell ? 'm-compare-cell-diff' : ''}`}
-                                                        >
-                                                            <span className="m-compare-param-car" title={entry.productName}>
-                                                                <span className={`m-compare-car-idx ${isPinned ? 'm-compare-car-idx-pinned' : ''}`}>
-                                                                    {isPinned ? '基' : idx + 1}
-                                                                </span>
-                                                                <span className="m-compare-car-txt">{compactLabels[idx]}</span>
-                                                            </span>
-                                                            <span className={`m-compare-param-val ${val ? '' : 'm-compare-param-val-empty'}`}>
-                                                                {val || '—'}
-                                                            </span>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        </section>
-                                    </React.Fragment>
-                                );
-                            });
-                        })()}
-                    </div>
+                    /* 逐项卡片视图：基准车置顶并高亮相对基准差异（渐进渲染防 500×20 卡顿） */
+                    <>
+                        <CompareCardsSection
+                            rows={slicedDisplayRows}
+                            entries={entries}
+                            compactLabels={compactLabels}
+                            hasPinned={hasPinned}
+                            effectiveOnlyDiff={effectiveOnlyDiff}
+                        />
+                        {hasMoreRows && (
+                            <div ref={loadMoreSentinelRef} style={{ textAlign: 'center', padding: '10px 0 14px' }}>
+                                <button
+                                    type="button"
+                                    className="m-btn m-btn-soft"
+                                    onClick={expandVisibleRows}
+                                >
+                                    显示剩余 {displayRows.length - slicedDisplayRows.length} 项参数
+                                </button>
+                            </div>
+                        )}
+                    </>
                 ) : (
                     /* 紧凑表格视图：宽屏支持「参数项 + 基准车」双列冻结，窄屏自动退化为仅置顶 */
-                    <div className="m-compare-wrap">
-                        <table className={`m-compare-table ${shouldFreezePinnedCol ? 'm-compare-table-has-pinned' : ''}`}>
-                            <thead>
-                                <tr>
-                                    <th>参数项</th>
-                                    {entries.map((entry, idx) => {
-                                        const isPinned = hasPinned && idx === 0;
-                                        return (
-                                            <th
-                                                key={entry.fileName}
-                                                className={isPinned ? 'm-compare-col-pinned' : undefined}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className="m-compare-th-btn"
-                                                    title={`${entry.productName}（有效 ${filledCountByIndex[idx]} 项，轻点操作）`}
-                                                    onClick={() => setActiveColMenuFile(entry.fileName)}
-                                                >
-                                                    <span className="m-compare-th-name">
-                                                        <span className={`m-compare-car-idx ${isPinned ? 'm-compare-car-idx-pinned' : ''}`}>
-                                                            {isPinned ? '基' : idx + 1}
-                                                        </span>
-                                                        <span>{compactLabels[idx]}</span>
-                                                    </span>
-                                                </button>
-                                            </th>
-                                        );
-                                    })}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {(() => {
-                                    let prevGroup = '';
-                                    return visibleRows.map((row) => {
-                                        const showGroup = row.group !== prevGroup;
-                                        prevGroup = row.group;
-                                        const refNorm = row.values[0]?.toLowerCase() ?? '';
-                                        return (
-                                            <React.Fragment key={row.key}>
-                                                {showGroup && (
-                                                    <tr className="m-compare-group">
-                                                        <td colSpan={entries.length + 1}>
-                                                            <span className="m-compare-group-label">{row.group}</span>
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                                <tr className={!effectiveOnlyDiff && row.hasDiff ? 'm-compare-diff' : ''}>
-                                                    <th>{row.name}</th>
-                                                    {row.values.map((val, i) => {
-                                                        const isPinned = hasPinned && i === 0;
-                                                        const isDiffCell =
-                                                            hasPinned && i > 0 && val.toLowerCase() !== refNorm;
-                                                        return (
-                                                            <td
-                                                                key={i}
-                                                                className={[
-                                                                    isPinned ? 'm-compare-col-pinned' : '',
-                                                                    isDiffCell ? 'm-compare-cell-diff' : '',
-                                                                ]
-                                                                    .filter(Boolean)
-                                                                    .join(' ') || undefined}
-                                                            >
-                                                                {val || '—'}
-                                                            </td>
-                                                        );
-                                                    })}
-                                                </tr>
-                                            </React.Fragment>
-                                        );
-                                    });
-                                })()}
-                            </tbody>
-                        </table>
-                    </div>
+                    <>
+                        <CompareTableSection
+                            rows={slicedDisplayRows}
+                            entries={entries}
+                            compactLabels={compactLabels}
+                            filledCountByIndex={filledCountByIndex}
+                            hasPinned={hasPinned}
+                            shouldFreezePinnedCol={shouldFreezePinnedCol}
+                            effectiveOnlyDiff={effectiveOnlyDiff}
+                            onOpenColMenu={setActiveColMenuFile}
+                        />
+                        {hasMoreRows && (
+                            <div ref={loadMoreSentinelRef} style={{ textAlign: 'center', padding: '10px 0 14px' }}>
+                                <button
+                                    type="button"
+                                    className="m-btn m-btn-soft"
+                                    onClick={expandVisibleRows}
+                                >
+                                    显示剩余 {displayRows.length - slicedDisplayRows.length} 项参数
+                                </button>
+                            </div>
+                        )}
+                    </>
                 )}
             </main>
 

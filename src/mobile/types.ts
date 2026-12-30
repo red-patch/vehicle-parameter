@@ -177,3 +177,23 @@ export interface PerfPingPayload {
     serverTimeMs: number;
     cacheWarm: boolean;
 }
+
+export interface MobileBootstrapPayload {
+    authenticated: boolean;
+    device: MobileDeviceSession;
+    capabilities?: {
+        labWrites?: boolean;
+    };
+    assets: MobileAssetSummary[];
+    meta: MobileAssetMetaMap;
+    tags: Record<string, string[]>;
+    tagGroups?: Record<string, unknown>;
+    facets: MobileFacetsPayload;
+    fieldGroups: MobileFieldGroup[];
+    workspace: MobileWorkspacePayload;
+}
+
+export interface MobileAssetsBatchPayload {
+    items: Record<string, MobileAssetDetail>;
+    missing: string[];
+}

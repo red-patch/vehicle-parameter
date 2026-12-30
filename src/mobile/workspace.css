@@ -789,8 +789,19 @@
 /* 工作区只有一个可滚动层，恢复时不再叠加文档滚动与底部安全区。 */
 html:has(.m-app.m-app-no-tab),
 body:has(.m-app.m-app-no-tab) {
+  height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+}
+#root > .m-app.m-app-no-tab {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--mobile-height, 100dvh);
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
 }
 .m-app.m-app-no-tab {
   height: var(--mobile-height, 100dvh);
@@ -821,36 +832,57 @@ body:has(.m-app.m-app-no-tab) {
 /* 内容列统一避让右侧状态区，固定定位的弹层也以内容列为边界。 */
 .m-space-rail { display: none; }
 html[data-mobile-rail] #root > .m-app {
-  margin-right: var(--mobile-rail);
+  right: var(--mobile-rail);
+  margin-right: 0;
+  width: auto;
   contain: layout;
   --survey-corner-right: 0px;
 }
 html[data-mobile-rail] .m-space-rail {
   position: fixed;
   right: 0;
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   width: var(--mobile-rail);
+  max-height: calc(var(--mobile-height, 100dvh) - 196px);
+  overflow-y: auto;
   display: flex;
   align-items: center;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  padding: 4px 0;
+  z-index: 42;
 }
 .m-space-rail button {
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 3px;
-  width: 56px;
-  height: 56px;
+  gap: 2px;
+  width: 58px;
+  min-height: 44px;
+  padding: 5px 2px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 16px;
   color: var(--text-2);
   background: var(--m-surface);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.15;
 }
-.m-space-rail button[aria-current], .m-space-rail button:active {
+.m-space-rail button.m-space-rail-action {
+  background: var(--m-surface-inset);
+  color: var(--text-1);
+}
+.m-space-rail button[aria-current],
+.m-space-rail button[aria-pressed="true"],
+.m-space-rail button:active {
   background: var(--m-brand-weak);
   color: var(--brand);
   font-weight: 600;
+}
+.m-space-rail-divider {
+  width: 28px;
+  height: 1px;
+  background: var(--m-border);
+  margin: 2px 0;
+  flex: none;
 }

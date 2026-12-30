@@ -20,6 +20,8 @@ import {
     IconClose,
     IconFlask,
     IconGauge,
+    IconGrid,
+    IconLayoutSplit,
     IconLink,
     IconRefresh,
     IconSettings,
@@ -98,13 +100,61 @@ const spaces = [
     ['labs', '仿真', IconFlask],
 ] as const;
 
-export function SpaceRail({ active, onSelect, onSettings }: {
+export interface SpaceRailLabContext {
+    activeLabLabel: string;
+    showImport: boolean;
+    showFullscreen: boolean;
+    isFullscreen: boolean;
+    onOpenSwitcher: () => void;
+    onOpenImport: () => void;
+    onToggleFullscreen: () => void;
+}
+
+export function SpaceRail({ active, onSelect, onSettings, labContext = null }: {
     active: MobileSpace;
     onSelect: (space: MobileSpace) => void;
     onSettings: () => void;
+    labContext?: SpaceRailLabContext | null;
 }) {
     return (
         <nav className="m-space-rail" aria-label="工作空间">
+            {labContext && (
+                <>
+                    <button
+                        type="button"
+                        className="m-space-rail-action"
+                        aria-label={`切换模块，当前 ${labContext.activeLabLabel}`}
+                        onClick={labContext.onOpenSwitcher}
+                    >
+                        <IconGrid size={18} />
+                        <span>模块</span>
+                    </button>
+                    {labContext.showImport && !labContext.isFullscreen && (
+                        <button
+                            type="button"
+                            className="m-space-rail-action"
+                            aria-label="导入车型"
+                            onClick={labContext.onOpenImport}
+                        >
+                            <IconAssets size={18} />
+                            <span>导入</span>
+                        </button>
+                    )}
+                    {labContext.showFullscreen && (
+                        <button
+                            type="button"
+                            className="m-space-rail-action"
+                            aria-pressed={labContext.isFullscreen}
+                            aria-label={labContext.isFullscreen ? '退出全屏' : '全屏'}
+                            onClick={labContext.onToggleFullscreen}
+                        >
+                            <IconLayoutSplit size={18} />
+                            <span>{labContext.isFullscreen ? '退出' : '全屏'}</span>
+                        </button>
+                    )}
+                    <span className="m-space-rail-divider" aria-hidden="true" />
+                </>
+            )}
             {spaces.map(([space, name, Icon]) => (
                 <button key={space} type="button" aria-current={active === space ? 'page' : undefined}
                     onClick={() => onSelect(space)}>
@@ -212,7 +262,7 @@ export const ModuleSwitcherSheet: React.FC<ModuleSwitcherSheetProps> = ({
                 <div className="m-switcher-sheet-head">
                     <div>
                         <div className="m-switcher-sheet-title">切换模块</div>
-                        <div className="m-subtitle">整车产品工作台 VPW · {MOBILE_VERSION_BADGE}</div>
+                        <div className="m-subtitle">VPW · {MOBILE_VERSION_BADGE}</div>
                     </div>
                     <button
                         type="button"

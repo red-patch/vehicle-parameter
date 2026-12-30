@@ -3,7 +3,9 @@ import type {
     MobileAnnouncementInfo,
     MobileAssetDetail,
     MobileAssetMetaMap,
+    MobileAssetsBatchPayload,
     MobileAssetSummary,
+    MobileBootstrapPayload,
     MobileDeviceSession,
     MobileFacetsPayload,
     MobileFieldGroup,
@@ -155,23 +157,101 @@ export async function fetchAssetTags(): Promise<MobileTagsPayload> {
     }
 }
 
+export function normalizeFieldGroups(raw: unknown): MobileFieldGroup[] {
+    const groups = (raw as { groups?: Array<{ id?: string; name?: string; fields?: string[]; required?: string[] }> } | null)?.groups;
+    if (!Array.isArray(groups) || groups.length === 0) return [];
+    return groups
+        .filter((g) => g && g.id && g.name && Array.isArray(g.fields) && g.fields.length > 0)
+        .map((g) => ({
+            id: String(g.id),
+            name: String(g.name),
+            fields: g.fields!.map((f) => String(f).trim()).filter(Boolean),
+            required: Array.isArray(g.required) ? g.required.map(String) : undefined,
+        }));
+}
+
+export async function fetchBootstrap(): Promise<MobileBootstrapPayload> {
+    const raw = await requestJson<{
+        authenticated: boolean;
+        device: MobileDeviceSession;
+        capabilities?: { labWrites?: boolean };
+        assets?: MobileAssetSummary[];
+        meta?: MobileAssetMetaMap;
+        tags?: Record<string, string[]>;
+        tagGroups?: Record<string, unknown>;
+        facets?: MobileFacetsPayload;
+        fieldGroups?: unknown;
+        workspace?: MobileWorkspacePayload;
+    }>('./api/bootstrap');
+
+    return {
+        authenticated: Boolean(raw.authenticated),
+        device: raw.device,
+        capabilities: raw.capabilities,
+        assets: Array.isArray(raw.assets) ? raw.assets : [],
+        meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {},
+        tags: raw.tags && typeof raw.tags === 'object' ? raw.tags : {},
+        tagGroups: raw.tagGroups && typeof raw.tagGroups === 'object' ? raw.tagGroups : {},
+        facets: raw.facets && typeof raw.facets === 'object' ? raw.facets : {},
+        fieldGroups: normalizeFieldGroups(raw.fieldGroups),
+        workspace:
+            raw.workspace && Array.isArray(raw.workspace.products)
+                ? raw.workspace
+                : { products: [], updatedAtMs: 0 },
+    };
+}
+
+const BATCH_CHUNK_MAX_FILES = 8;
+const BATCH_CHUNK_MAX_QUERY_LEN = 3500;
+
+/** 批量拉取多车详情（自动按 ≤8 车且 query ≤3500 字符切块并发，防止超长中文名撞 URL 限制） */
+export async function fetchAssetsBatch(fileNames: string[]): Promise<MobileAssetsBatchPayload> {
+    const unique = [...new Set(fileNames.filter((f) => f && f.trim()))];
+    if (unique.length === 0) return { items: {}, missing: [] };
+
+    const chunks: string[][] = [];
+    let current: string[] = [];
+    let currentLen = 0;
+
+    for (const file of unique) {
+        const partLen = 6 + encodeURIComponent(file).length; // "&file=" + encoded
+        if (
+            current.length > 0 &&
+            (current.length >= BATCH_CHUNK_MAX_FILES || currentLen + partLen > BATCH_CHUNK_MAX_QUERY_LEN)
+        ) {
+            chunks.push(current);
+            current = [];
+            currentLen = 0;
+        }
+        current.push(file);
+        currentLen += partLen;
+    }
+    if (current.length > 0) chunks.push(current);
+
+    const payloads = await Promise.all(
+        chunks.map((chunk) => {
+            const qs = chunk.map((f) => `file=${encodeURIComponent(f)}`).join('&');
+            return requestJson<MobileAssetsBatchPayload>(`./api/assets/batch?${qs}`);
+        }),
+    );
+
+    const items: Record<string, MobileAssetDetail> = {};
+    const missing: string[] = [];
+    for (const p of payloads) {
+        if (p?.items && typeof p.items === 'object') {
+            Object.assign(items, p.items);
+        }
+        if (Array.isArray(p?.missing)) {
+            missing.push(...p.missing);
+        }
+    }
+    return { items, missing };
+}
+
 export async function fetchFieldGroups(): Promise<MobileFieldGroup[]> {
     try {
-        const raw = await requestJson<{
-            groups?: Array<{ id?: string; name?: string; fields?: string[]; required?: string[] }>;
-        }>('./api/field-groups');
-
-        if (Array.isArray(raw.groups) && raw.groups.length > 0) {
-            return raw.groups
-                .filter((g) => g && g.id && g.name && Array.isArray(g.fields) && g.fields.length > 0)
-                .map((g) => ({
-                    id: String(g.id),
-                    name: String(g.name),
-                    fields: g.fields!.map((f) => String(f).trim()).filter(Boolean),
-                    required: Array.isArray(g.required) ? g.required.map(String) : undefined,
-                }));
-        }
-        return [];
+        const raw = await requestJson('./api/field-groups');
+        return normalizeFieldGroups(raw);
     } catch {
         return [];
     }

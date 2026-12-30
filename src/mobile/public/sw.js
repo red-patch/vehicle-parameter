@@ -40,9 +40,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 页面导航：网络优先，离线或 502/503/504 时回退缓存的 App Shell，由前端接管离线与现场调研界面
+  // 页面导航：无 ?pair= 且已有缓存时走 Stale-While-Revalidate（<5ms 秒开外壳，后台静默更新）；
+  // 首次无缓存或带 ?pair= 配对参数时仍走网络优先 + 离线回退。
   if (req.mode === 'navigate') {
-    event.respondWith(
+    const hasPairParam = url.searchParams.has('pair');
+    const revalidate = () =>
       fetch(req)
         .then((res) => {
           if (res.ok && res.headers.get('content-type')?.includes('text/html')) {
@@ -55,8 +57,21 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('./index.html').then((cached) => cached || new Response('离线中', { status: 503 })))
-    );
+        .catch(() => caches.match('./index.html').then((cached) => cached || new Response('离线中', { status: 503 })));
+
+    if (!hasPairParam) {
+      event.respondWith(
+        caches.match('./index.html').then((cached) => {
+          if (cached) {
+            event.waitUntil(revalidate());
+            return cached;
+          }
+          return revalidate();
+        })
+      );
+    } else {
+      event.respondWith(revalidate());
+    }
     return;
   }
 

@@ -2,15 +2,13 @@ import React from 'react';
 import { Button, Input, Modal, Spin } from 'antd';
 import type { InputRef } from 'antd';
 import {
-    AccountBookOutlined,
     ArrowRightOutlined,
     BookOutlined,
     DatabaseOutlined,
     GlobalOutlined,
     SearchOutlined,
-    ToolOutlined,
 } from '@ant-design/icons';
-import { ENABLE_PROCESS_GUIDE } from '../../constants/featureFlags';
+import { matchModules, MODULES, NAV_GROUPS } from '../Layout/navigation';
 import { useGlobalSearchStore } from '../../store/globalSearchStore';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { useAnnouncementStore } from '../../store/announcementStore';
@@ -37,7 +35,10 @@ import { getAssetTagGroupsSync } from '../../utils/assetTagGroups';
 const MAX_PER_GROUP = 5;
 
 type DomainKey = 'assets' | 'announcements' | 'regulations';
-type ScopeKey = 'all' | DomainKey;
+type ScopeKey = 'all' | 'modules' | DomainKey;
+interface SearchProps {
+    onNavigate?: (key: string) => void;
+}
 
 interface DomainMeta {
     tab: string;
@@ -115,7 +116,7 @@ function renderHighlight(text: string, rawQuery: string): React.ReactNode {
 /**
  * 全局搜索面板（⌘K）内容区：仅在面板打开时挂载，关闭时不订阅三域 store、不触发资产库扫描。
  */
-const GlobalSearchContent: React.FC = () => {
+const GlobalSearchContent: React.FC<SearchProps> = ({ onNavigate }) => {
     const close = useGlobalSearchStore(s => s.close);
     const setPendingGlobalSearch = useVehicleStore(s => s.setPendingGlobalSearch);
     const assetLibraryPath = useVehicleStore(s => s.assetLibraryPath);
@@ -186,9 +187,18 @@ const GlobalSearchContent: React.FC = () => {
     }, [index, debouncedQuery]);
 
     const visibleDomains = React.useMemo<DomainKey[]>(
-        () => (scope === 'all' ? DOMAIN_ORDER : [scope]),
+        () => scope === 'all' ? DOMAIN_ORDER : scope === 'modules' ? [] : [scope],
         [scope],
     );
+
+    const moduleMatches = React.useMemo(() => matchModules(debouncedQuery), [debouncedQuery]);
+    const showModules = scope === 'modules' || (scope === 'all' && !!debouncedQuery.trim());
+    const modules = showModules ? moduleMatches : [];
+
+    const openModule = (key: string) => {
+        onNavigate?.(key);
+        close();
+    };
 
     // 按域分组 + 扁平索引映射（供键盘 ↑↓ 导航与分组小标题渲染共享）
     const { groups, rows } = React.useMemo(() => {
@@ -217,10 +227,12 @@ const GlobalSearchContent: React.FC = () => {
         return { groups: outGroups, rows: outRows };
     }, [results, visibleDomains]);
 
+    const rowCount = modules.length + rows.length;
+
     // 异步数据就绪或切换范围导致 rows 缩小时夹紧 activeIndex，防止 Enter 命中越界索引
     React.useEffect(() => {
-        setActiveIndex(prev => (rows.length === 0 ? 0 : Math.min(prev, rows.length - 1)));
-    }, [rows.length]);
+        setActiveIndex(prev => (Math.max(0, Math.min(prev, rowCount - 1))));
+    }, [rowCount]);
 
     // 选中行为：跳页 + 预填（一次性信号，App 层消费后清空）
     const commit = React.useCallback((row: Row) => {
@@ -232,23 +244,29 @@ const GlobalSearchContent: React.FC = () => {
 
     // 键盘导航：↑↓ 移动、Enter 确认（若仍在防抖窗口内直接基于实时 query 算出首条命中）
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             setActiveIndex(prev => {
-                if (rows.length === 0) return 0;
-                if (e.key === 'ArrowDown') return (prev + 1) % rows.length;
-                return (prev - 1 + rows.length) % rows.length;
+                if (!rowCount) return 0;
+                if (e.key === 'ArrowDown') return (prev + 1) % rowCount;
+                return (prev - 1 + rowCount) % rowCount;
             });
         } else if (e.key === 'Enter') {
             e.preventDefault();
             const liveKeyword = query.trim();
-            if (!liveKeyword) return;
-            const safeIndex = Math.min(activeIndex, Math.max(0, rows.length - 1));
-            const row = rows[safeIndex];
-            if (row && debouncedQuery.trim() === liveKeyword) {
-                commit(row);
+            if (debouncedQuery.trim() === liveKeyword) {
+                const module = modules[activeIndex];
+                if (module) return openModule(module.key);
+                const row = rows[activeIndex - modules.length];
+                if (row) commit(row);
                 return;
             }
+            if (scope === 'modules' || (scope === 'all' && liveKeyword)) {
+                const first = matchModules(liveKeyword)[0];
+                if (first) return openModule(first.key);
+            }
+            if (!liveKeyword || !visibleDomains.length) return;
             // 用户在 150ms 防抖内快速敲完回车：立即算一次命中并跳转
             const immediate = searchAllDomains(index, liveKeyword);
             for (const domain of visibleDomains) {
@@ -265,7 +283,7 @@ const GlobalSearchContent: React.FC = () => {
     React.useEffect(() => {
         const el = listRef.current?.querySelectorAll<HTMLElement>('[data-row-index]')[activeIndex];
         el?.scrollIntoView?.({ block: 'nearest' });
-    }, [activeIndex]);
+    }, [activeIndex, scope, debouncedQuery]);
 
     const totalCounts = React.useMemo(() => ({
         assets: index.assets.length,
@@ -273,11 +291,12 @@ const GlobalSearchContent: React.FC = () => {
         regulations: index.regulations.length,
     }), [index]);
 
-    const hasQuery = debouncedQuery.trim().length > 0;
-    const loading = snapshot.loading || announcementLoading || regulationLoading;
+    const hasQuery = debouncedQuery.trim().length > 0 || scope === 'modules';
+    const loading = scope !== 'modules' && (snapshot.loading || announcementLoading || regulationLoading);
 
     const totalAllIndexed = totalCounts.assets + totalCounts.announcements + totalCounts.regulations;
-    const totalMatched = results.assets.total + results.announcements.total + results.regulations.total;
+    const totalMatched = results.assets.total + results.announcements.total + results.regulations.total + moduleMatches.length;
+    const matchedInScope = visibleDomains.reduce((n, key) => n + results[key].total, modules.length);
 
     const selectScope = (next: ScopeKey) => {
         setScope(next);
@@ -286,7 +305,8 @@ const GlobalSearchContent: React.FC = () => {
     };
 
     const scopeTabs: Array<{ key: ScopeKey; label: string; count: number }> = [
-        { key: 'all', label: '全部', count: hasQuery ? totalMatched : totalAllIndexed },
+        { key: 'all', label: '全部', count: hasQuery ? totalMatched : totalAllIndexed + MODULES.length },
+        { key: 'modules', label: '功能', count: moduleMatches.length },
         { key: 'assets', label: '车型资产', count: hasQuery ? results.assets.total : totalCounts.assets },
         { key: 'announcements', label: '公告记录', count: hasQuery ? results.announcements.total : totalCounts.announcements },
         { key: 'regulations', label: '法规标准', count: hasQuery ? results.regulations.total : totalCounts.regulations },
@@ -378,7 +398,7 @@ const GlobalSearchContent: React.FC = () => {
                         ref={inputRef}
                         variant="borderless"
                         className="!px-0 !text-title"
-                        placeholder="搜索车型资产、公告记录或法规标准…"
+                        placeholder="搜索功能或资料，例如尾板、门洞、公告号…"
                         value={query}
                         onChange={e => setQuery(e.target.value)}
                         onKeyDown={handleKeyDown}
@@ -423,8 +443,8 @@ const GlobalSearchContent: React.FC = () => {
                 </div>
 
                 {/* 主体结果/空态区 */}
-                <div ref={listRef} className="flex-1 min-h-[200px] overflow-y-auto">
-                    {loading && rows.length === 0 && (
+                <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto">
+                    {loading && rowCount === 0 && (
                         <div className="flex flex-col items-center justify-center gap-2 py-12 text-aux text-3">
                             <Spin size="small" />
                             <span>正在索引数据…</span>
@@ -480,54 +500,50 @@ const GlobalSearchContent: React.FC = () => {
                                 })}
                             </div>
 
-                            <div className={`grid gap-2 ${ENABLE_PROCESS_GUIDE ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setPendingGlobalSearch({ tab: 'bom', keyword: '' });
-                                        close();
-                                    }}
-                                    className="vp-pressable w-full flex items-center justify-between gap-2 rounded-lg border border-default surface-inset hover:bg-surface-hover hover:border-[var(--border-hover)] px-3 py-2 text-left"
-                                >
-                                    <span className="inline-flex items-center gap-2 min-w-0 text-aux text-2">
-                                        <AccountBookOutlined className="text-brand shrink-0" />
-                                        <span className="font-medium text-1 shrink-0">整车 BOM</span>
-                                        <span className="text-caption text-3 truncate">成本桥 · 报价对比 · 降本沙盘</span>
-                                    </span>
-                                    <ArrowRightOutlined className="text-[11px] text-3 shrink-0" />
-                                </button>
-                                {ENABLE_PROCESS_GUIDE && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setPendingGlobalSearch({ tab: 'process', keyword: '' });
-                                            close();
-                                        }}
-                                        className="vp-pressable w-full flex items-center justify-between gap-2 rounded-lg border border-default surface-inset hover:bg-surface-hover hover:border-[var(--border-hover)] px-3 py-2 text-left"
-                                    >
-                                        <span className="inline-flex items-center gap-2 min-w-0 text-aux text-2">
-                                            <ToolOutlined className="text-brand shrink-0" />
-                                            <span className="font-medium text-1 shrink-0">结构工艺</span>
-                                            <span className="text-caption text-3 truncate">安装图谱 · 开模 ROI · 防错库</span>
-                                        </span>
-                                        <ArrowRightOutlined className="text-[11px] text-3 shrink-0" />
-                                    </button>
-                                )}
-                            </div>
-
-                            <div className="text-caption text-3 text-center pt-1">
-                                输入关键字即时检索，按回车直达目标模块并自动回填筛选
+                            <div className="flex items-center flex-wrap gap-2 text-aux text-2">
+                                {NAV_GROUPS.find(group => group.id === 'engineering')?.items.map(item => (
+                                    <Button key={item.key} size="small" icon={item.icon} onClick={() => openModule(item.key)}>
+                                        {item.label}
+                                    </Button>
+                                ))}
+                                <span className="flex-1" />
+                                <Button type="text" size="small" onClick={() => selectScope('modules')}>
+                                    全部功能 <ArrowRightOutlined />
+                                </Button>
                             </div>
                         </div>
                     )}
 
-                    {hasQuery && !loading && rows.length === 0 && (
+                    {modules.length > 0 && (
+                        <div className="py-1.5">
+                            <div className="px-4 py-1 text-caption font-medium text-3">打开功能</div>
+                            {modules.map((item, i) => (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    aria-label={`打开${item.label}`}
+                                    data-row-index={i}
+                                    className={`flex items-center gap-2.5 mx-2 px-2.5 py-2 w-[calc(100%-1rem)] rounded-md text-left ${i === activeIndex ? 'bg-brand-weak' : 'hover:bg-surface-hover'}`}
+                                    onClick={() => openModule(item.key)}
+                                    onMouseEnter={() => setActiveIndex(i)}
+                                >
+                                    <span className="inline-flex w-6 justify-center text-brand">{item.icon}</span>
+                                    <span className="shrink-0 text-body font-medium text-1">{renderHighlight(item.label, debouncedQuery)}</span>
+                                    <span className="min-w-0 flex-1 truncate text-aux text-3">{renderHighlight(item.description, debouncedQuery)}</span>
+                                    <ArrowRightOutlined className="shrink-0 text-3" />
+                                </button>
+                            ))}
+                        </div>
+                    )}
+
+                    {hasQuery && !loading && rowCount === 0 && (
                         <div className="flex flex-col items-center justify-center gap-2 py-12 px-4 text-center vp-section-enter">
                             <SearchOutlined className="text-[20px] text-4" />
                             <div className="text-body text-2">没有匹配的结果</div>
                             <div className="text-caption text-3">
                                 {scope === 'all'
-                                    ? '试试更换车型名、别名、公告号或国标号'
+                                    ? '试试功能名称、车型名、公告号或国标号'
+                                    : scope === 'modules' ? '试试模块名或用途，例如「门洞」'
                                     : `当前仅在「${DOMAIN_META[scope].label}」中检索`}
                             </div>
                             {scope !== 'all' && (
@@ -548,7 +564,7 @@ const GlobalSearchContent: React.FC = () => {
                                             <span>{meta.label}</span>
                                             <span className="tabular-nums">{group.total} 条</span>
                                         </div>
-                                        {group.entries.map(({ row, flatIndex }) => renderRow(row, flatIndex))}
+                                        {group.entries.map(({ row, flatIndex }) => renderRow(row, flatIndex + modules.length))}
                                     </div>
                                 );
                             })}
@@ -566,7 +582,7 @@ const GlobalSearchContent: React.FC = () => {
                         </span>
                         <span className="inline-flex items-center gap-1">
                             <kbd className="vp-kbd">↵</kbd>
-                            <span>跳转筛选</span>
+                            <span>{activeIndex < modules.length ? '打开功能' : '跳转筛选'}</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
                             <kbd className="vp-kbd">Esc</kbd>
@@ -574,7 +590,7 @@ const GlobalSearchContent: React.FC = () => {
                         </span>
                     </div>
                     <span className="tabular-nums shrink-0">
-                        {hasQuery ? `共 ${totalMatched} 条匹配` : `已索引 ${totalAllIndexed} 条`}
+                        {hasQuery ? `共 ${matchedInScope} 条匹配` : `已索引 ${totalAllIndexed} 条资料`}
                     </span>
                 </div>
             </div>
@@ -585,11 +601,11 @@ const GlobalSearchContent: React.FC = () => {
 /**
  * 全局搜索面板（⌘K）外壳：常驻挂载 MainLayout 监听快捷键，打开时才挂载内容与订阅数据。
  */
-const GlobalSearchModal: React.FC = () => {
+const GlobalSearchModal: React.FC<SearchProps> = (props) => {
     useGlobalSearchHotkey();
     const isOpen = useGlobalSearchStore(s => s.isOpen);
     if (!isOpen) return null;
-    return <GlobalSearchContent />;
+    return <GlobalSearchContent {...props} />;
 };
 
 export default GlobalSearchModal;

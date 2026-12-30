@@ -1,3 +1,4 @@
+import { projectCargo, type DrawingOptions } from './projection';
 // 货箱设计多格式导出：矢量 SVG、高清 PNG、打印级 HTML/PDF 报告、多工作表 Excel、独立离线交互 HTML
 // 所有颜色统一取自 src/design-tokens/domains.js，零硬编码裸色值；PDF 沿用 reportExport.ts @media print 约定。
 
@@ -5,16 +6,14 @@ import { buildDrawingSvg } from './drawing';
 import * as XLSX from 'xlsx';
 import { getCargoPalette } from '../../design-tokens';
 import { buildReportHtmlDocument, escapeHtml, formatReportTimestamp } from '../reportExport';
-import { computeChassisPreview, resolveBoxGeometry } from './boxModel';
+import { resolveBoxGeometry } from './boxModel';
 import { buildComparisonColumns, COMPARISON_ROWS } from './comparison';
-import { evaluateOpeningMetrics, getFaceDimensions, getStaticClearUv } from './doorKinematics';
+import { evaluateOpeningMetrics } from './doorKinematics';
 import { computeMeasurementReport, solveMaxInscribedCuboid } from './measurements';
 import { sanitizeSchemeForExport } from './storage';
 import type {
-  AnnotationPreset,
   CargoScheme,
   CargoViewMode,
-  SliceState,
 } from './types';
 
 function fmtDelta(v: number | null, digits = 3): string {
@@ -27,129 +26,12 @@ function fmtDelta(v: number | null, digits = 3): string {
 export function buildCargoOrthoSvg(
   scheme: CargoScheme,
   view: Exclude<CargoViewMode, '3d'>,
-  options?: {
-    isDark?: boolean;
-    preset?: AnnotationPreset;
-    slice?: SliceState;
-    width?: number;
-    height?: number;
-    showChassis?: boolean;
-  },
+  options?: DrawingOptions,
 ): string {
   if (view === 'summary' || view === 'section_x' || view === 'section_y' || view === 'section_z') {
     return buildDrawingSvg(scheme, view, options);
   }
-  const pal = getCargoPalette(Boolean(options?.isDark));
-  const boxGeo = resolveBoxGeometry(scheme.box);
-  const preset = options?.preset ?? scheme.annotationPreset;
-  const W = options?.width ?? 760;
-  const H = options?.height ?? 440;
-  const pad = 64;
-  const showDims = preset !== 'clean';
-  const showDetail = preset === 'detailed' || preset === 'custom';
-  const openings = scheme.doors.map((d) => evaluateOpeningMetrics(d, boxGeo));
-
-  const els: string[] = [];
-  els.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="${pal.canvasBg}" rx="6"/>`);
-
-  const titleMap: Record<typeof view, string> = {
-    left: '左视图（车尾←→车头）',
-    right: '右视图（车头←→车尾）',
-    rear: '后视图（左←→右）',
-    front: '前视图（右←→左）',
-    top: '俯视图（车头←→车尾）',
-    unfold: '展开图（同尺度）',
-  };
-  if (showDims) {
-    els.push(`<text x="16" y="24" fill="${pal.textPrimary}" font-size="13" font-weight="600">${escapeHtml(scheme.name)} · ${escapeHtml(titleMap[view])}</text>`);
-    els.push(`<text x="${W - 16}" y="24" text-anchor="end" fill="${pal.textSecondary}" font-size="11">单位：mm / 视角不改坐标</text>`);
-  }
-
-  const drawRect = (x: number, y: number, w: number, h: number, fill: string, stroke: string, dash?: string, sw = 1.2) => {
-    const dAttr = dash ? ` stroke-dasharray="${dash}"` : '';
-    els.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${dAttr}/>`);
-  };
-
-  const drawDimLine = (x1: number, y1: number, x2: number, y2: number, label: string, color = pal.dimLine) => {
-    if (!showDims) return;
-    const mx = (x1 + x2) / 2;
-    const my = (y1 + y2) / 2;
-    els.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="1"/>`);
-    const tw = Math.max(36, label.length * 6.8 + 10);
-    els.push(`<rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 9).toFixed(1)}" width="${tw.toFixed(1)}" height="18" rx="3" fill="${pal.dimLabelBg}"/>`);
-    els.push(`<text x="${mx.toFixed(1)}" y="${(my + 4).toFixed(1)}" text-anchor="middle" fill="${pal.textPrimary}" font-size="11">${escapeHtml(label)}</text>`);
-  };
-
-  if (view === 'unfold') {
-    const L = boxGeo.outer.length;
-    const BW = boxGeo.outer.width;
-    const BH = boxGeo.outer.height;
-    const totalW = L + BW * 2 + 200;
-    const totalH = BH * 2 + BW + 200;
-    const scale = Math.min((W - pad * 2) / totalW, (H - pad * 2) / totalH);
-    const ox = (W - (BW + L + BW) * scale) / 2;
-    const oy = (H - (BH + BW + BH) * scale) / 2;
-    const s = (n: number) => n * scale;
-    // 顶面中置
-    drawRect(ox + s(BW), oy + s(BH), s(L), s(BW), pal.panelInner, pal.panelEdge);
-    // 左/右侧
-    drawRect(ox + s(BW), oy, s(L), s(BH), pal.panelOuter, pal.panelEdge);
-    drawRect(ox + s(BW), oy + s(BH + BW), s(L), s(BH), pal.panelOuter, pal.panelEdge);
-    // 前/后面
-    drawRect(ox, oy + s(BH), s(BW), s(BH), pal.panelOuter, pal.panelEdge);
-    drawRect(ox + s(BW + L), oy + s(BH), s(BW), s(BH), pal.panelOuter, pal.panelEdge);
-    if (showDims) {
-      els.push(`<text x="${(ox + s(BW + L / 2)).toFixed(1)}" y="${(oy + s(BH + BW / 2)).toFixed(1)}" text-anchor="middle" fill="${pal.textSecondary}" font-size="11">顶面 ${Math.round(L)}×${Math.round(BW)}</text>`);
-      els.push(`<text x="${(ox + s(BW + L / 2)).toFixed(1)}" y="${(oy + s(BH / 2)).toFixed(1)}" text-anchor="middle" fill="${pal.textSecondary}" font-size="11">左侧面</text>`);
-      els.push(`<text x="${(ox + s(BW + L / 2)).toFixed(1)}" y="${(oy + s(BH + BW + BH / 2)).toFixed(1)}" text-anchor="middle" fill="${pal.textSecondary}" font-size="11">右侧面</text>`);
-      els.push(`<text x="${(ox + s(BW / 2)).toFixed(1)}" y="${(oy + s(BH + BH / 2)).toFixed(1)}" text-anchor="middle" fill="${pal.textSecondary}" font-size="11">前面</text>`);
-      els.push(`<text x="${(ox + s(BW + L + BW / 2)).toFixed(1)}" y="${(oy + s(BH + BH / 2)).toFixed(1)}" text-anchor="middle" fill="${pal.textSecondary}" font-size="11">后面</text>`);
-    }
-  } else {
-    const face = view === 'top' ? 'roof' : view;
-    const f = getFaceDimensions(face, boxGeo);
-    const scale = Math.min((W - pad * 2) / Math.max(1, f.outerSpanMm), (H - pad * 2) / Math.max(1, f.outerHeightMm));
-    const ox = (W - f.outerSpanMm * scale) / 2;
-    const oy = (H + f.outerHeightMm * scale) / 2;
-    drawRect(ox, oy - f.outerHeightMm * scale, f.outerSpanMm * scale, f.outerHeightMm * scale, pal.panelOuter, pal.panelEdge, undefined, 2);
-    drawRect(
-      ox + f.innerOffsetStartMm * scale,
-      oy - (f.innerFloorOffsetMm + f.innerHeightMm) * scale,
-      f.innerSpanMm * scale,
-      f.innerHeightMm * scale,
-      pal.panelInner,
-      pal.frame,
-      '4 3',
-      1,
-    );
-
-    if (options?.showChassis && scheme.chassisPreview.enabled) {
-      const res = computeChassisPreview(boxGeo, scheme.chassisPreview);
-      drawDimLine(ox, oy - f.outerHeightMm * scale - 22, ox + f.outerSpanMm * scale, oy - f.outerHeightMm * scale - 22, `整车高 ${Math.round(res.combinedHeightMm)} mm${res.exceedHeightMm > 0 ? `（超 ${Math.round(res.exceedHeightMm)}）` : ''}`, res.exceedHeightMm > 0 ? pal.exceedStroke : pal.standardEnvelope);
-    }
-
-    const faceDoors = scheme.doors.filter((d) => d.face === face);
-    for (const d of faceDoors) {
-      const uv = getStaticClearUv(d, boxGeo);
-      const sx = ox + (f.innerOffsetStartMm + uv.struct.uMin) * scale;
-      const sy = oy - (f.innerFloorOffsetMm + uv.struct.vMax) * scale;
-      const sw = d.structWidthMm * scale;
-      const sh = d.structHeightMm * scale;
-      drawRect(sx, sy, sw, sh, pal.doorSelectedFill, pal.doorLeafStroke, undefined, 1.6);
-      if (showDims) {
-        els.push(`<text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + sh / 2).toFixed(1)}" text-anchor="middle" fill="${pal.textPrimary}" font-size="11" font-weight="600">${escapeHtml(d.code)}</text>`);
-        if (showDetail) {
-          els.push(`<text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + sh / 2 + 14).toFixed(1)}" text-anchor="middle" fill="${pal.textSecondary}" font-size="11">净 ${Math.round(uv.widthMm)}×${Math.round(uv.heightMm)}</text>`);
-        }
-      }
-    }
-
-    drawDimLine(ox, oy + 24, ox + f.outerSpanMm * scale, oy + 24, `外 ${Math.round(f.outerSpanMm)} / 内 ${Math.round(f.innerSpanMm)}`);
-    drawDimLine(ox - 28, oy, ox - 28, oy - f.outerHeightMm * scale, `外 ${Math.round(f.outerHeightMm)}`);
-    void openings;
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${els.join('')}</svg>`;
+  return projectCargo(scheme, view, options).svg;
 }
 
 /** 导出 SVG 字符串为高清 PNG Blob */

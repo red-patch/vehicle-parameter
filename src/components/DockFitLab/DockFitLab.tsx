@@ -2,8 +2,8 @@
 
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './DockFitLab.css';
-import { Button, message, Segmented, Tooltip } from 'antd';
-import { AimOutlined, ColumnWidthOutlined, EyeOutlined, NodeIndexOutlined } from '@ant-design/icons';
+import { Button, message, Modal, Segmented } from 'antd';
+import { DockViewTools } from './DockViewTools';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewportPaneHeight } from '../../hooks/useViewportPaneHeight';
 import { useVehicleStore } from '../../store/vehicleStore';
@@ -18,7 +18,8 @@ import { evaluatePoseAt } from '../../utils/dockFit/kinematics';
 import { computeOverlapMetrics } from '../../utils/dockFit/overlapAndPass';
 import { debugSheet, formatSheet } from '../../utils/dockFit/parameterSheet';
 import { saveExportedFile } from '../../utils/adasScenario/exportUtils';
-import { cloneScenario, createPassingDemoAPreset } from '../../utils/dockFit/presets';
+import { cloneScenario, createPassingDemoAPreset, DOCK_FIT_PRESETS } from '../../utils/dockFit/presets';
+import { loadDockFitResume, saveDockFitResume } from '../../utils/workspaceResume';
 import { withBridge } from '../../utils/dockFit/linkage';
 import { getTargetDoorOpenAngleDeg } from '../../utils/dockFit/rearDoor';
 import { checkFrameInterferences } from '../../utils/dockFit/satCollision';
@@ -27,6 +28,7 @@ import {
   listDockFitScenarios,
   saveDockFitScenario,
 } from '../../utils/dockFit/storage';
+import { RemoteLabConflictError, type RemoteLabSyncOutcome } from '../../utils/remoteLabSync';
 import type { TimingCandidateInterval } from '../../utils/dockFit/timingSolver';
 import type {
   DockFitScenario,
@@ -88,10 +90,25 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       })),
     );
 
-  const [scenario, setScenario] = useState<DockFitScenario>(() => createPassingDemoAPreset());
+  const initialResumeRef = useRef(loadDockFitResume());
+  const [scenario, setScenario] = useState<DockFitScenario>(() => {
+    const targetId = initialResumeRef.current.scenarioId;
+    if (targetId) {
+      const preset = DOCK_FIT_PRESETS.find((p) => p.id === targetId);
+      if (preset) return cloneScenario(preset);
+    }
+    return createPassingDemoAPreset();
+  });
+  const initialScenarioIdRef = useRef(scenario.id);
+  const userChangedScenarioRef = useRef(false);
+  const [scenariosLoaded, setScenariosLoaded] = useState(false);
   const [savedScenarios, setSavedScenarios] = useState<DockFitScenario[]>([]);
-  const [viewMode, setViewMode] = useState<DockViewMode>('3d');
-  const [workMode, setWorkMode] = useState<DockWorkMode>('playback');
+  const [viewMode, setViewMode] = useState<DockViewMode>(
+    () => initialResumeRef.current.viewMode ?? '3d',
+  );
+  const [workMode, setWorkMode] = useState<DockWorkMode>(
+    () => initialResumeRef.current.workMode ?? 'playback',
+  );
   const [focusedFieldKey, setFocusedFieldKey] = useState<string | null>(null);
   const [ySliceMm, setYSliceMm] = useState<number>(0);
   const [showAssetModal, setShowAssetModal] = useState(false);
@@ -150,31 +167,6 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
     doorOpenAngleDeg: getTargetDoorOpenAngleDeg(scenario),
   });
 
-  useEffect(() => {
-    let cancelled = false;
-    void listDockFitScenarios({ libraryPath: assetLibraryPath }).then((list) => {
-      if (!cancelled) setSavedScenarios(list);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [assetLibraryPath]);
-
-  useEffect(() => {
-    if (!pendingDockFitTransfer) return;
-    const payload = pendingDockFitTransfer;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setScenario((prev) => applyDockFitTransfer(prev, payload));
-      message.success(`已从「${payload.sourceLabel}」单向导入车端参数`);
-      setPendingDockFitTransfer(null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pendingDockFitTransfer, setPendingDockFitTransfer]);
-
   const syncFreeDebugFromScenario = useCallback((s: DockFitScenario) => {
     setFreeDebug({
       parkingDistanceMm: s.vehicle.parkingDistanceMm ?? 1580,
@@ -189,6 +181,65 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       doorOpenAngleDeg: getTargetDoorOpenAngleDeg(s),
     });
   }, []);
+
+  useEffect(() => {
+    if (scenario.id !== initialScenarioIdRef.current) {
+      userChangedScenarioRef.current = true;
+    }
+  }, [scenario.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listDockFitScenarios({ libraryPath: assetLibraryPath })
+      .then((list) => {
+        if (cancelled) return;
+        setSavedScenarios(list);
+        const resumeId = initialResumeRef.current.scenarioId;
+        if (
+          resumeId &&
+          !userChangedScenarioRef.current &&
+          !pendingDockFitTransfer
+        ) {
+          const hit = list.find((item) => item.id === resumeId);
+          if (hit) {
+            initialScenarioIdRef.current = hit.id;
+            setScenario(hit);
+            syncFreeDebugFromScenario(hit);
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setScenariosLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetLibraryPath, pendingDockFitTransfer, syncFreeDebugFromScenario]);
+
+  useEffect(() => {
+    if (!scenariosLoaded) return;
+    saveDockFitResume({
+      scenarioId: scenario.id,
+      viewMode,
+      workMode,
+    });
+  }, [scenariosLoaded, scenario.id, viewMode, workMode]);
+
+  useEffect(() => {
+    if (!pendingDockFitTransfer) return;
+    const payload = pendingDockFitTransfer;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      userChangedScenarioRef.current = true;
+      setScenario((prev) => applyDockFitTransfer(prev, payload));
+      message.success(`已从「${payload.sourceLabel}」单向导入车端参数`);
+      setPendingDockFitTransfer(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingDockFitTransfer, setPendingDockFitTransfer]);
 
   const scenarioSignature = useMemo(
     () => JSON.stringify({ ...scenario, name: '', updatedAt: '' }),
@@ -522,24 +573,68 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
   };
 
   const handleSaveScenario = async () => {
+    let syncOutcome: RemoteLabSyncOutcome | null = null;
     try {
       const saved = await saveDockFitScenario(
         { ...scenario, id: scenario.id.startsWith('preset-') ? `dock-${Date.now()}` : scenario.id },
-        { libraryPath: assetLibraryPath },
+        {
+          libraryPath: assetLibraryPath,
+          onSyncOutcome: (outcome) => {
+            syncOutcome = outcome;
+          },
+        },
       );
       setScenario(saved);
       setSavedScenarios(await listDockFitScenarios({ libraryPath: assetLibraryPath }));
-      message.success(`已保存场景「${saved.name}」`);
-    } catch {
+      if (syncOutcome === 'synced') {
+        message.success(`已保存并同步到桌面端「${saved.name}」`);
+      } else if (syncOutcome === 'disabled_local') {
+        message.warning(`已暂存本机浏览器「${saved.name}」（桌面端未开启远程保存）`);
+      } else if (syncOutcome === 'offline_local') {
+        message.warning(`已暂存本机浏览器「${saved.name}」（桌面端暂未在线）`);
+      } else {
+        message.success(`已保存场景「${saved.name}」`);
+      }
+    } catch (err) {
+      if (err instanceof RemoteLabConflictError) {
+        Modal.confirm({
+          title: '桌面端已更新该场景',
+          content: `${err.message}。为避免静默覆盖桌面端修改，是否另存为新副本？`,
+          okText: '另存为副本',
+          cancelText: '取消',
+          onOk: async () => {
+            const copy = await saveDockFitScenario(
+              { ...scenario, id: `dock-${Date.now()}`, name: `${scenario.name}（远程副本）` },
+              { libraryPath: assetLibraryPath },
+            );
+            setScenario(copy);
+            setSavedScenarios(await listDockFitScenarios({ libraryPath: assetLibraryPath }));
+            message.success(`已另存为副本「${copy.name}」`);
+          },
+        });
+        return;
+      }
       message.error('保存场景失败，请检查目录权限');
     }
   };
 
   const handleDeleteSaved = async (id: string) => {
-    await deleteDockFitScenario(id, { libraryPath: assetLibraryPath });
+    let syncOutcome: RemoteLabSyncOutcome | null = null;
+    await deleteDockFitScenario(id, {
+      libraryPath: assetLibraryPath,
+      onSyncOutcome: (outcome) => {
+        syncOutcome = outcome;
+      },
+    });
     setSavedScenarios(await listDockFitScenarios({ libraryPath: assetLibraryPath }));
     if (scenario.id === id) handleSelectScenario(createPassingDemoAPreset());
-    message.success('已删除场景');
+    if (syncOutcome === 'synced') {
+      message.success('已删除并移入桌面端回收站');
+    } else if (syncOutcome === 'disabled_local') {
+      message.warning('仅从本机缓存移除（桌面端未开启远程保存）');
+    } else {
+      message.success('已删除场景');
+    }
   };
 
   const handleImportFromDesigner = () => {
@@ -612,8 +707,8 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
         hasDesignerSnapshot={Boolean(latestDockFitSnapshot)}
         leftCollapsed={leftCollapsed}
         rightCollapsed={rightCollapsed}
-        onToggleLeft={() => setLeftCollapsed((c) => !c)}
-        onToggleRight={() => setRightCollapsed((c) => !c)}
+        onToggleLeft={() => { setPanel('画布'); setLeftCollapsed((c) => !c); }}
+        onToggleRight={() => { setPanel('画布'); setRightCollapsed((c) => !c); }}
         onBridge={(mode) => {
           const next = withBridge(scenario, mode);
           setFocusedFieldKey(null);
@@ -655,7 +750,11 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       />
 
       <div className="dock-tabs">
-        <Segmented size="small" options={['参数', '画布', '判定']} value={panel} onChange={setPanel} />
+        <Segmented size="small" options={['参数', '画布', '判定']} value={panel} onChange={(next) => {
+          if (next === '参数') setLeftCollapsed(false);
+          if (next === '判定') setRightCollapsed(false);
+          setPanel(next);
+        }} />
       </div>
 
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
@@ -692,69 +791,18 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
             className="flex-1 min-h-0 relative"
             onPointerDown={() => setFocusedFieldKey(null)}
           >
-            {/* 画布左上悬浮工具胶囊：视图切换 + 3D 透视/轨迹开关 */}
-            <div
-              className="dock-view-tools absolute top-2.5 left-2.5 flex items-center gap-1 p-1 rounded-md border border-default"
-              style={{ background: 'var(--surface-elevated)', zIndex: 'var(--z-sticky)' }}
-            >
-              <Segmented
-                size="small"
-                value={viewMode}
-                onChange={(v) => {
-                  setViewMode(v as DockViewMode);
-                  setPanel('画布');
-                }}
-                options={[
-                  { label: '3D', value: '3d' },
-                  { label: '侧视', value: 'side' },
-                  { label: '俯视', value: 'top' },
-                ]}
-              />
-              {viewMode === '3d' && (
-                <>
-                  <Tooltip title="透视近侧月台墙体与车厢侧壁">
-                    <Button
-                      size="small"
-                      type={xrayDock ? 'primary' : 'text'}
-                      icon={<EyeOutlined />}
-                      onClick={() => setXrayDock((v) => !v)}
-                    >
-                      透视
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title={scenario.scenarioType === 'E_direct_floor' ? '显示板舌轨迹和后轮止步线' : '显示尾板槽净空虚线框、后轮止步红线与板尖/根轴轨迹弧'}>
-                    <Button
-                      size="small"
-                      type={showTrajectory ? 'primary' : 'text'}
-                      icon={<NodeIndexOutlined />}
-                      onClick={() => setShowTrajectory((v) => !v)}
-                    >
-                      轨迹
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="显示 3D CAD 关键尺寸标尺（点击部件看角度/坡度/高差）">
-                    <Button
-                      size="small"
-                      type={showDimensions ? 'primary' : 'text'}
-                      icon={<ColumnWidthOutlined />}
-                      onClick={() => setShowDimensions((v) => !v)}
-                    >
-                      标尺
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="3D 两点手动测距（分解 ΔX / ΔY / ΔZ 与坡度）">
-                    <Button
-                      size="small"
-                      type={measureMode ? 'primary' : 'text'}
-                      icon={<AimOutlined />}
-                      onClick={() => setMeasureMode((v) => !v)}
-                    >
-                      测距
-                    </Button>
-                  </Tooltip>
-                </>
-              )}
-            </div>
+            <DockViewTools
+              view={viewMode}
+              onView={(v) => { setViewMode(v); setPanel('画布'); }}
+              xray={xrayDock}
+              onXray={setXrayDock}
+              trajectory={showTrajectory}
+              onTrajectory={setShowTrajectory}
+              dimensions={showDimensions}
+              onDimensions={setShowDimensions}
+              measuring={measureMode}
+              onMeasure={setMeasureMode}
+            />
 
             {/* V1.5 预览浮条（底部居中，避开右侧机位栏与左下角图例） */}
             {previewCandidate && (

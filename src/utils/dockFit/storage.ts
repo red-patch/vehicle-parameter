@@ -1,4 +1,10 @@
-import {normalizeMechanism} from './linkage';
+import { normalizeMechanism } from './linkage';
+import {
+  isRemoteMobileWebMode,
+  remoteDeleteLabItem,
+  remotePutLabJson,
+  type RemoteLabSyncOutcome,
+} from '../remoteLabSync';
 // 月台适配仿真场景持久化驱动（沿用 adasScenario 文件系统抽象风格）
 // Tauri 运行时：落盘 {assetLibraryPath}/dock-fit/<id>.json（未设库路径回退 appDataDir/dock-fit/）
 // 浏览器 / dev:mock：降级 localStorage（key: vpw-dock-fit-scenarios-v1）
@@ -152,7 +158,10 @@ export async function listDockFitScenarios(options?: {
       }
     }
     for (const local of localItems) {
-      merged.set(local.id, local);
+      const prev = merged.get(local.id);
+      if (!prev || (local.updatedAt || '') >= (prev.updatedAt || '')) {
+        merged.set(local.id, local);
+      }
     }
     return [...merged.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -181,16 +190,18 @@ export async function listDockFitScenarios(options?: {
   }
 }
 
-/** 保存单个场景（原子临时文件替换；浏览器模式写 localStorage） */
+/** 保存单个场景（原子临时文件替换；远程浏览器按 ADR-0007 受控写回桌面，离线或禁用时降级 localStorage） */
 export async function saveDockFitScenario(
   scenario: DockFitScenario,
   options?: {
     libraryPath?: string | null;
     driver?: DockFitFsDriver;
     dir?: string;
+    onSyncOutcome?: (outcome: RemoteLabSyncOutcome) => void;
   },
 ): Promise<DockFitScenario> {
   const safeId = sanitizeScenarioId(scenario.id);
+  const prevUpdatedAt = scenario.updatedAt;
   const stamped: DockFitScenario = {
     ...scenario,
     schemaVersion: DOCK_FIT_SCHEMA_VERSION,
@@ -202,6 +213,19 @@ export async function saveDockFitScenario(
   const dir = options?.dir ?? (await resolveDockFitDir(options?.libraryPath));
 
   if (!driver || !dir) {
+    if (!options?.driver && !options?.dir && isRemoteMobileWebMode()) {
+      const { outcome, data } = await remotePutLabJson<DockFitScenario>(
+        `./api/dock-fit/scenarios/${encodeURIComponent(safeId)}`,
+        stamped,
+        { expectedUpdatedAt: prevUpdatedAt || undefined },
+      );
+      options?.onSyncOutcome?.(outcome);
+      if (outcome === 'synced') {
+        const remaining = readLocalScenarios().filter((s) => s.id !== safeId);
+        writeLocalScenarios(remaining);
+        return normalizeMechanism(data ?? stamped);
+      }
+    }
     const existing = readLocalScenarios().filter((s) => s.id !== safeId);
     writeLocalScenarios([stamped, ...existing]);
     return stamped;
@@ -211,12 +235,34 @@ export async function saveDockFitScenario(
     await driver.mkdir(dir, { recursive: true });
   }
   const targetPath = await driver.join(dir, `${safeId}.json`);
-  const tmpPath = await driver.join(dir, `.${safeId}.tmp.${Date.now()}`);
+  // 不用前导点 `.`：Tauri v2 plugin-fs 的 `fs:scope` `**` 在 Unix 下默认不匹配隐藏文件
+  const tmpName = `__tmp_${safeId}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  const tmpPath = await driver.join(dir, tmpName);
   assertDockSubPath(dir, targetPath);
   assertDockSubPath(dir, tmpPath);
 
-  await driver.writeTextFile(tmpPath, JSON.stringify(stamped, null, 2));
-  await driver.rename(tmpPath, targetPath);
+  try {
+    await driver.writeTextFile(tmpPath, JSON.stringify(stamped, null, 2));
+    try {
+      await driver.rename(tmpPath, targetPath);
+    } catch {
+      if (!(await driver.exists(tmpPath))) {
+        throw new Error(`原子写入临时文件丢失：${tmpPath}`);
+      }
+      if (await driver.exists(targetPath)) {
+        await driver.remove(targetPath);
+      }
+      await driver.rename(tmpPath, targetPath);
+    }
+  } finally {
+    try {
+      if (await driver.exists(tmpPath)) {
+        await driver.remove(tmpPath);
+      }
+    } catch {
+      // 忽略临时文件清理失败
+    }
+  }
   return stamped;
 }
 
@@ -227,6 +273,7 @@ export async function deleteDockFitScenario(
     libraryPath?: string | null;
     driver?: DockFitFsDriver;
     dir?: string;
+    onSyncOutcome?: (outcome: RemoteLabSyncOutcome) => void;
   },
 ): Promise<void> {
   const safeId = sanitizeScenarioId(scenarioId);
@@ -236,6 +283,10 @@ export async function deleteDockFitScenario(
   if (!driver || !dir) {
     const existing = readLocalScenarios().filter((s) => s.id !== safeId);
     writeLocalScenarios(existing);
+    if (!options?.driver && !options?.dir && isRemoteMobileWebMode()) {
+      const outcome = await remoteDeleteLabItem(`./api/dock-fit/scenarios/${encodeURIComponent(safeId)}`);
+      options?.onSyncOutcome?.(outcome);
+    }
     return;
   }
 

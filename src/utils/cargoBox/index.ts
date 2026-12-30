@@ -8,3 +8,4 @@ export * from './templates';
 export * from './storage';
 export * from './bridge';
 export * from './exports';
+export * from './volumeEstimate';

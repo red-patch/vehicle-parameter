@@ -63,7 +63,7 @@ const PairingView: React.FC<PairingViewProps> = ({ initialCode, reasonMessage, o
                 >
                     <img src="./icon.svg" width="44" height="44" alt="VPW" />
                     <div>
-                        <h1 className="m-title">配对整车产品工作台</h1>
+                        <h1 className="m-title">配对 VPW</h1>
                         <p className="m-subtitle" style={{ marginTop: 6 }}>
                             只读查阅电脑上的车型参数资产。请在桌面端打开「设置 → 手机查看」获取 8 位一次性配对码。
                         </p>
