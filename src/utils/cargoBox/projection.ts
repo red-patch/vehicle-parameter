@@ -2,7 +2,17 @@ import { getCargoPalette } from '../../design-tokens';
 import { computeChassisPreview, resolveBoxGeometry } from './boxModel';
 import { draftingTools, mm, pair, type Draft } from './dimensionLines';
 import { getFaceDimensions, getStaticClearUv, evaluateOpeningMetrics } from './doorKinematics';
-import { getDoorCertaintyStatus, isFaceLocked, isFaceUncertain } from './paramCertainty';
+import {
+  lerpHexColor,
+  resolveDoorAccentColor,
+  resolveDoorLeafVisualSpec,
+} from './doorVisualSpec';
+import {
+  getDoorCertaintyStatus,
+  hasAnyAnnotatedParam,
+  isFaceLocked,
+  isFaceUncertain,
+} from './paramCertainty';
 import type {
   AnnotationPreset,
   CargoScheme,
@@ -22,16 +32,24 @@ export interface DrawingOptions {
   showChassis?: boolean;
   style?: CargoStyle;
   overview?: string;
+  idPrefix?: string;
 }
 
-export function finishes({ pal, parts }: Draft) {
+export interface DrawFaceCompareOptions {
+  hideDefaultDimensions?: boolean;
+  hideDoorCenterText?: boolean;
+  idPrefix?: string;
+}
+
+export function finishes({ pal, parts }: Draft, idPrefix = '') {
+  const finish = getCargoPalette(false);
   for (const [name, a, b, c] of [
-    ['alloy', pal.panelCut, pal.panelInner, pal.floorTop],
-    ['leaf', pal.panelCut, pal.panelInner, pal.gridMinor],
+    ['alloy', finish.panelCut, finish.panelInner, finish.floorTop],
+    ['leaf', finish.panelCut, finish.panelInner, finish.gridMinor],
     ['recess', pal.gridMajor, pal.panelInner, pal.gridMinor],
   ])
     parts.push(
-      `<linearGradient id="${name}" x2="0.24" y2="1"><stop stop-color="${a}"/><stop offset=".37" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient>`,
+      `<linearGradient id="${idPrefix}${name}" x2="0.24" y2="1"><stop stop-color="${a}"/><stop offset=".37" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient>`,
     );
 }
 
@@ -53,11 +71,14 @@ export function drawFace(
   k: number,
   options: DrawingOptions,
   unfold = false,
+  compareOptions?: DrawFaceCompareOptions,
 ) {
   const { pal, rect, path, text, dimension, parts, paper } = d;
+  const finish = getCargoPalette(false);
+  const pfx = compareOptions?.idPrefix ?? options.idPrefix ?? '';
   const real = options.style === 'realistic';
   const preset = options.preset ?? scheme.annotationPreset;
-  const dims = preset !== 'clean';
+  const dims = !compareOptions?.hideDefaultDimensions && preset !== 'clean';
   const detail = preset === 'detailed' || preset === 'custom';
   const reverse = !unfold && (face === 'left' || face === 'front');
   const f = getFaceDimensions(face, geo);
@@ -65,25 +86,50 @@ export function drawFace(
     h = f.outerHeightMm * k;
   const X = (u: number, span: number) =>
     x + (reverse ? w - (f.innerOffsetStartMm + u + span) * k : (f.innerOffsetStartMm + u) * k);
-  const faceUnc = isFaceUncertain(scheme, face);
-  const faceLocked = !faceUnc && isFaceLocked(scheme, face);
+  const showState =
+    scheme.layerVisibility.highlightUncertain !== false && hasAnyAnnotatedParam(scheme);
+  const faceUnc = showState && isFaceUncertain(scheme, face);
+  const faceLocked = showState && !faceUnc && isFaceLocked(scheme, face);
   if (faceUnc) parts.push('<g stroke-dasharray="7 4">');
   rect(
     x,
     y,
     w,
     h,
-    real ? 'url(#alloy)' : paper,
+    real ? `url(#${pfx}alloy)` : paper,
     faceUnc ? pal.warnStroke : faceLocked ? pal.doorSelected : pal.dimLine,
     faceUnc || faceLocked ? 2.4 : 2,
   );
   if (faceUnc) parts.push('</g>');
+
+  // 拟物模式下补齐与 3D 一致的底梁收口与左右立柱包角
+  if (real && !unfold && face !== 'roof') {
+    const sillH = Math.max(0, f.innerFloorOffsetMm * k);
+    if (sillH > 1) {
+      rect(x, y + h - sillH, w, sillH, finish.sill, pal.panelEdge, 0.8);
+    }
+    const postLeftW = Math.max(0, (reverse ? f.outerSpanMm - f.innerOffsetStartMm - f.innerSpanMm : f.innerOffsetStartMm) * k);
+    const postRightW = Math.max(0, (reverse ? f.innerOffsetStartMm : f.outerSpanMm - f.innerOffsetStartMm - f.innerSpanMm) * k);
+    const postH = Math.max(0, h - sillH);
+    if (postLeftW > 1 && postH > 1) rect(x, y, postLeftW, postH, finish.sill, pal.panelEdge, 0.7);
+    if (postRightW > 1 && postH > 1) rect(x + w - postRightW, y, postRightW, postH, finish.sill, pal.panelEdge, 0.7);
+  }
+
   const ix = X(0, f.innerSpanMm),
     iy = y + h - (f.innerFloorOffsetMm + f.innerHeightMm) * k;
   parts.push('<g stroke-dasharray="' + (real ? 'none' : '6 4') + '">');
-  rect(ix, iy, f.innerSpanMm * k, f.innerHeightMm * k, real ? 'url(#leaf)' : 'none', pal.dimMuted);
+  rect(
+    ix,
+    iy,
+    f.innerSpanMm * k,
+    f.innerHeightMm * k,
+    real ? `url(#${pfx}leaf)` : 'none',
+    real ? finish.panelEdge : pal.dimMuted,
+    real ? 0.8 : 1,
+  );
   parts.push('</g>');
   const targets: Target[] = [];
+  const leafGradCache = new Set<string>();
   for (const door of scheme.doors.filter((a) => a.face === face && !a.hidden)) {
     const uv = getStaticClearUv(door, geo);
     const dx = X(uv.struct.uMin, door.structWidthMm),
@@ -91,7 +137,7 @@ export function drawFace(
     const dw = door.structWidthMm * k,
       dh = door.structHeightMm * k;
     targets.push({ door, x: dx, y: dy, w: dw, h: dh, scale: k, reverse });
-    const doorStatus = getDoorCertaintyStatus(scheme, door.id);
+    const doorStatus = showState ? getDoorCertaintyStatus(scheme, door.id) : 'confirmed';
     const doorFrameUnc = doorStatus === 'uncertain';
     const doorFrameLocked = doorStatus === 'locked';
     if (doorFrameUnc) parts.push('<g stroke-dasharray="5 3">');
@@ -100,17 +146,18 @@ export function drawFace(
       dy,
       dw,
       dh,
-      doorFrameUnc ? pal.obstacleFill : doorFrameLocked ? pal.doorSelectedFill : real ? pal.frame : pal.panelCut,
+      doorFrameUnc ? pal.obstacleFill : doorFrameLocked ? pal.doorSelectedFill : real ? finish.frame : pal.panelCut,
       doorFrameUnc ? pal.warnStroke : doorFrameLocked ? pal.doorSelected : pal.dimLine,
       doorFrameUnc || doorFrameLocked ? 2 : 1.6,
     );
     if (doorFrameUnc) parts.push('</g>');
     const top = y + h - (f.innerFloorOffsetMm + uv.clear.vMax) * k;
     const clearX = X(uv.clear.uMin, uv.widthMm);
-    rect(clearX, top, uv.widthMm * k, uv.heightMm * k, real ? 'url(#recess)' : paper, pal.dimLine);
-    // 门扇以实际运动后顶点投影，展开只画本面范围，避免压到邻面。
+    rect(clearX, top, uv.widthMm * k, uv.heightMm * k, real ? `url(#${pfx}recess)` : paper, pal.dimLine);
+    // 门扇以实际运动后顶点投影，外观与五金严格遵循 doorVisualSpec 与 3D 保持 100% 一致
     const metrics = evaluateOpeningMetrics(door, geo);
     for (const pose of metrics.leafPoses) {
+      const rawLeaf = door.leaves.find((lv) => lv.id === pose.leafId);
       for (const poly of pose.polyhedra) {
         const b = poly.aabb;
         const end = face === 'front' || face === 'rear';
@@ -123,28 +170,137 @@ export function drawFace(
           width = (r - l) * k,
           height = (high - low) * k;
         const edge = y + h - (f.innerFloorOffsetMm + high) * k;
-        parts.push(`<g stroke-dasharray="${pose.openRatio ? '6 3' : 'none'}">`);
-        rect(left, edge, width, height, real ? 'url(#leaf)' : paper, pal.dimLine, 1.4);
-        parts.push('</g>');
-        if (real && width > 18 && height > 30) {
-          rect(left + 3, edge + 3, width - 6, height - 6, 'none', pal.frame, 1.5);
-          for (const fraction of [0.15, 0.85]) {
-            const px = left + width * fraction;
-            path(`M${px} ${edge + height * 0.07}v${height * 0.86}`, pal.gridMajor, '', 2);
-            path(`M${px + 1} ${edge + height * 0.07}v${height * 0.86}`, pal.panelInner);
-          }
-          rect(
-            left + width * 0.42,
-            edge + height * 0.87,
-            width * 0.16,
-            Math.min(6, height * 0.05),
-            pal.frame,
-            pal.panelEdge,
+
+        if (!real) {
+          parts.push(`<g stroke-dasharray="${pose.openRatio ? '6 3' : 'none'}">`);
+          rect(left, edge, width, height, paper, pal.dimLine, 1.4);
+          parts.push('</g>');
+          continue;
+        }
+
+        const accent = resolveDoorAccentColor(door.doorType, doorStatus, false, finish, poly.partKind);
+        const baseFinish = lerpHexColor(finish.panelInner, accent, 0.4);
+        const gradKey = `${pfx}lf-${door.doorType}-${doorStatus}-${poly.partKind}`;
+        if (!leafGradCache.has(gradKey)) {
+          leafGradCache.add(gradKey);
+          const hi = lerpHexColor(baseFinish, finish.white, 0.2);
+          const lo = lerpHexColor(baseFinish, finish.sill, 0.16);
+          parts.push(
+            `<defs><linearGradient id="${gradKey}" x1="0" y1="0" x2="0.2" y2="1">` +
+              `<stop offset="0%" stop-color="${hi}"/>` +
+              `<stop offset="45%" stop-color="${baseFinish}"/>` +
+              `<stop offset="100%" stop-color="${lo}"/>` +
+              `</linearGradient></defs>`,
           );
         }
+
+        const spec = resolveDoorLeafVisualSpec({
+          doorType: door.doorType,
+          hingeSide: rawLeaf?.hingeSide,
+          slideDirection: rawLeaf?.slideDirection,
+          widthMm: r - l,
+          heightMm: high - low,
+          reverseScreenX: reverse,
+        });
+
+        const rx = Math.min(3, Math.max(1, 9 * k));
+        parts.push(`<g stroke-dasharray="${pose.openRatio ? '6 3' : 'none'}">`);
+        // 门扇外包边（与 3D 相同使用 sill 金属边框）
+        parts.push(
+          `<rect x="${left}" y="${edge}" width="${width}" height="${height}" rx="${rx}" ` +
+            `fill="${poly.partKind === 'leaf' && spec.showDetail ? finish.sill : `url(#${gradKey})`}" ` +
+            `stroke="${pal.panelEdge}" stroke-width="1.1"/>`,
+        );
+
+        if (poly.partKind === 'leaf' && spec.showDetail && width > 14 && height > 22) {
+          const outerInset = Math.max(1.8, spec.outerFrameInsetMm * k);
+          const innerInset = Math.max(3, spec.innerPanelInsetMm * k);
+          // 黑色密封胶条槽（与 3D wheelFill 对应）
+          parts.push(
+            `<rect x="${left + outerInset}" y="${edge + outerInset}" ` +
+              `width="${Math.max(1, width - outerInset * 2)}" height="${Math.max(1, height - outerInset * 2)}" ` +
+              `rx="${Math.max(1, rx * 0.6)}" fill="${finish.wheelFill}"/>`,
+          );
+          // 门扇内板喷涂金属面（与 3D meshPhysicalMaterial 对应）
+          parts.push(
+            `<rect x="${left + innerInset}" y="${edge + innerInset}" ` +
+              `width="${Math.max(1, width - innerInset * 2)}" height="${Math.max(1, height - innerInset * 2)}" ` +
+              `rx="${Math.max(1, rx * 0.7)}" fill="url(#${gradKey})" stroke="${finish.panelEdge}" stroke-width="0.6"/>`,
+          );
+
+          // 压筋 / 卷帘板条（与 3D 完全同位置）
+          if (spec.ribKind === 'slats') {
+            const slatCount = Math.max(5, Math.min(12, Math.floor((high - low) / 160)));
+            const slatW = Math.max(4, width - innerInset * 2 - 4);
+            for (let i = 1; i < slatCount; i++) {
+              const sy = edge + height * (i / slatCount);
+              rect(left + (width - slatW) / 2, sy - 0.8, slatW, Math.max(1.2, 10 * k), finish.frame);
+            }
+          } else {
+            const ribW = Math.max(6, width - Math.min(width * 0.24, 160 * k));
+            const ribH = Math.max(2, 22 * k);
+            const ribHighlight = lerpHexColor(baseFinish, finish.white, 0.34);
+            const ribShade = lerpHexColor(baseFinish, finish.wheelFill, 0.18);
+            for (const frac of spec.ribYFractions) {
+              const ry = edge + height * (0.5 - frac) - ribH / 2;
+              parts.push(
+                `<rect x="${left + (width - ribW) / 2}" y="${ry}" width="${ribW}" height="${ribH}" ` +
+                  `rx="${Math.max(1, ribH * 0.3)}" fill="${baseFinish}" stroke="${ribShade}" stroke-width="0.7"/>`,
+              );
+              path(`M${left + (width - ribW) / 2 + 1} ${ry + 0.8}h${ribW - 2}`, ribHighlight, '', 0.8);
+            }
+          }
+
+          // 侧滑门顶部滑轨
+          if (spec.hasSlideRail) {
+            const railW = Math.max(8, width - 10);
+            const railH = Math.max(2.5, 32 * k);
+            rect(left + (width - railW) / 2, edge + Math.max(2, 24 * k), railW, railH, finish.frame, finish.panelEdge, 0.6);
+          }
+
+          // 仅平开门绘制 3 副金属合页（与 3D hingeSide 一致且支持左右镜像）
+          if (spec.hasSwingHinges) {
+            const hPlateW = Math.max(5, 125 * k);
+            const hPlateH = Math.max(3, 52 * k);
+            const hCx = left + width / 2 + spec.hingeScreenSignX * Math.max(0, width / 2 - spec.hingeInsetMm * k);
+            const pinW = Math.max(2, 28 * k);
+            const pinH = Math.max(5, 84 * k);
+            const pinCx = hCx + spec.hingeScreenSignX * Math.max(1, 53 * k);
+            for (const frac of spec.hingeYFractions) {
+              const hCy = edge + height * (0.5 - frac);
+              parts.push(
+                `<rect x="${hCx - hPlateW / 2}" y="${hCy - hPlateH / 2}" width="${hPlateW}" height="${hPlateH}" ` +
+                  `rx="1.2" fill="${finish.floorTop}" stroke="${finish.panelEdge}" stroke-width="0.7"/>`,
+              );
+              parts.push(
+                `<rect x="${pinCx - pinW / 2}" y="${hCy - pinH / 2}" width="${pinW}" height="${pinH}" ` +
+                  `rx="${pinW / 2}" fill="${finish.frame}" stroke="${finish.panelEdge}" stroke-width="0.6"/>`,
+              );
+            }
+          }
+
+          // 把手（与 3D doorVisualSpec 完全同位置、同横竖朝向）
+          const isVert = spec.handlePos.orientation === 'vertical';
+          const boxW = Math.max(isVert ? 4 : 8, (isVert ? 72 : 148) * k);
+          const boxH = Math.max(isVert ? 8 : 4, (isVert ? 160 : 86) * k);
+          const hdx = left + width / 2 + spec.handlePos.screenXOffsetMm * k;
+          const hdy = edge + height / 2 - spec.handlePos.yOffsetMm * k;
+          parts.push(
+            `<rect x="${hdx - boxW / 2}" y="${hdy - boxH / 2}" width="${boxW}" height="${boxH}" ` +
+              `rx="${Math.max(1, Math.min(boxW, boxH) * 0.16)}" fill="${finish.chassisStroke}" stroke="${finish.wheelFill}" stroke-width="0.7"/>`,
+          );
+          const barW = Math.max(isVert ? 1.8 : 5, (isVert ? 20 : 100) * k);
+          const barH = Math.max(isVert ? 5 : 1.8, (isVert ? 110 : 21) * k);
+          const barCy = isVert ? hdy : hdy - Math.max(0.8, 12 * k);
+          parts.push(
+            `<rect x="${hdx - barW / 2}" y="${barCy - barH / 2}" width="${barW}" height="${barH}" ` +
+              `rx="${Math.max(0.8, Math.min(barW, barH) * 0.4)}" fill="${finish.floorTop}" stroke="${finish.panelEdge}" stroke-width="0.4"/>`,
+          );
+        }
+        parts.push('</g>');
       }
     }
-    if (dims && dw > 28 && dh > 24) {
+    if (dims && !compareOptions?.hideDoorCenterText && dw > 28 && dh > 24) {
       if (door.leaves.some((l) => l.openRatio > 0)) {
         path(
           `M${clearX} ${top}h${uv.widthMm * k}v${uv.heightMm * k}h${-uv.widthMm * k}Z`,

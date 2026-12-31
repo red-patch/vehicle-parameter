@@ -1,17 +1,17 @@
 // 多维度同屏对比工作台：
-// 1）高频工程场景一键 presets（侧门宽 / 尾门高 / 俯视外伸 / 高度结构 / 容积剖面）联动维度 + 视角 + 排列 + 图内直显参数
-// 2）支持「自动 / 上下叠排（比宽长）/ 左右并排（比高立体）」与图内参数直显（带相对基准差值 + 叠排比例条）
-// 3）3D 整箱 / 开门（单 <Canvas> + 多 <View>，同比例尺 + 6 视角预设 + 真联动旋转 + 门开度演示）
-// 4）2D 剖面 / 投影（同比例尺左对齐/底对齐 + 同步开度驱动有效净口）
-// 5）结构高度剖面（并排/叠排对比货台/内高/门框/三态标注与红线余量）
+// 1）对齐展板（默认，开箱即截图）：同一比例尺上下叠排/左右并排 + 跨方案虚线对齐引导线 + 门宽/门高原位尺寸线 + 一键复制对比图
+// 2）自由拖拽叠影：任意拖动方案到任意位置（含直接叠影），实时磁吸前壁/主门中线/底面 + 叠影透明度 + 一键复制对比图
+// 3）3D 联动：单 <Canvas> + 多 <View>，同比例尺 + 6 视角预设 + 真联动旋转 + 门开度演示（仅保留底部精简 HUD）
+// 4）结构高度：并排对比货台/内高/门框/三态标注与红线余量
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, View } from '@react-three/drei';
-import { Button, Checkbox, Segmented, Slider, Space, Switch, Tooltip } from 'antd';
+import { Button, Checkbox, Segmented, Slider, Space, Switch, Tooltip, message } from 'antd';
 import {
   BranchesOutlined,
   CompressOutlined,
+  CopyOutlined,
   ExpandOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
@@ -21,82 +21,43 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getCargoPalette } from '../../../design-tokens';
 import { useThemeStore } from '../../../store/themeStore';
 import {
-  buildCargoOrthoSvg,
+  buildCompareBoardSvg,
   buildComparisonColumns,
   COMPARISON_ROWS,
   computeChassisPreview,
   evaluateOpeningMetrics,
   evaluateVolumeEstimate,
+  rasterizeSvgToPng,
   resolveBoxGeometry,
   type CargoScheme,
   type CargoStyle,
+  type Compare2DFace,
+  type CompareAlignAnchor,
+  type CompareInlineDim,
   type ComparisonColumn,
+  type FreeDragPreset,
 } from '../../../utils/cargoBox';
 import { CargoAlignmentTable } from '../CargoAlignmentTable';
 import { VolumeSectionDiagram } from '../VolumeSectionDiagram';
+import { CargoCompareFreeStage } from './CargoCompareFreeStage';
 import { CargoSceneContent } from './CargoScene3D';
 
-type CompareDimension = '3d' | '2d' | 'structure';
-type Compare2DView = 'section_x' | 'section_y' | 'section_z' | 'right' | 'rear' | 'top' | 'unfold';
+type CompareMode = 'board' | 'drag' | '3d' | 'structure';
 type CameraPresetId = 'rear_right' | 'front_right' | 'rear_left' | 'right' | 'rear' | 'top';
 type TableTab = 'summary' | 'doors' | 'volume' | 'alignment';
-type CompareLayoutMode = 'auto' | 'stack' | 'side';
+type CompareLayoutMode = 'stack' | 'side';
 type CompareScenarioId =
   | 'door_width'
   | 'rear_loading'
   | 'aisle_sweep'
-  | 'height_stack'
-  | 'volume_section';
-type OverlayMetricGroup = 'door_clear' | 'sweep' | 'dims' | 'height' | 'volume';
+  | 'overlay_ghost'
+  | 'height_stack';
 
 interface SharedCameraSync {
   version: number;
   sourceId: string;
   relOffset: [number, number, number];
   relTarget: [number, number, number];
-}
-
-interface ScenarioPreset {
-  id: CompareScenarioId;
-  label: string;
-  tip: string;
-  dimension: CompareDimension;
-  cameraPreset: CameraPresetId;
-  view2D: Compare2DView;
-  layout: 'stack' | 'side';
-  overlayMetrics: OverlayMetricGroup[];
-  tableTab: TableTab;
-  openToFullIfClosed?: boolean;
-}
-
-interface SchemeOverlayStat {
-  schemeId: string;
-  rightMaxContWidthMm: number;
-  rightEffW: number;
-  rightEffH: number;
-  rightOpenAreaM2: number;
-  rearMaxContWidthMm: number;
-  rearEffW: number;
-  rearEffH: number;
-  rearOpenAreaM2: number;
-  maxOutreachRightMm: number;
-  maxOutreachRearMm: number;
-  totalOccupyWidthMm: number;
-  totalOccupyLengthMm: number;
-  innerL: number;
-  innerW: number;
-  innerH: number;
-  outerL: number;
-  outerW: number;
-  outerH: number;
-  unloadedVehicleHeightMm: number;
-  platformHeightMm: number;
-  doorClearHeightMm: number;
-  doorVsInnerHeightDeltaMm: number;
-  bodyVolumeM3: number;
-  geometricVolumeM3: number;
-  maxCuboidVolumeM3: number;
-  span2DMm: number;
 }
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; dir: [number, number, number] }> = [
@@ -108,73 +69,20 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; dir: [number, n
   { id: 'top', label: '正俯视', dir: [0.01, 1.0, -0.02] },
 ];
 
-const SCENARIO_PRESETS: ScenarioPreset[] = [
-  {
-    id: 'door_width',
-    label: '侧门宽',
-    tip: '上下叠排 + 正右侧视角 + 直显开门宽/高与外伸占宽',
-    dimension: '3d',
-    cameraPreset: 'right',
-    view2D: 'right',
-    layout: 'stack',
-    overlayMetrics: ['door_clear', 'sweep'],
-    tableTab: 'doors',
-    openToFullIfClosed: true,
-  },
-  {
-    id: 'rear_loading',
-    label: '尾门高',
-    tip: '左右并排 + 正尾部视角 + 直显开门宽/高与高度标高',
-    dimension: '3d',
-    cameraPreset: 'rear',
-    view2D: 'rear',
-    layout: 'side',
-    overlayMetrics: ['door_clear', 'height'],
-    tableTab: 'doors',
-    openToFullIfClosed: true,
-  },
-  {
-    id: 'aisle_sweep',
-    label: '俯视外伸',
-    tip: '上下叠排 + 正俯视 + 直显外伸占宽与内外尺寸',
-    dimension: '3d',
-    cameraPreset: 'top',
-    view2D: 'top',
-    layout: 'stack',
-    overlayMetrics: ['sweep', 'dims'],
-    tableTab: 'doors',
-    openToFullIfClosed: true,
-  },
-  {
-    id: 'height_stack',
-    label: '高度结构',
-    tip: '左右并排 + 结构高度剖面 + 直显高度标高与容积',
-    dimension: 'structure',
-    cameraPreset: 'rear_right',
-    view2D: 'section_x',
-    layout: 'side',
-    overlayMetrics: ['height', 'volume'],
-    tableTab: 'alignment',
-  },
-  {
-    id: 'volume_section',
-    label: '容积剖面',
-    tip: '上下叠排 + 2D 横剖 A–A + 直显容积与内外尺寸',
-    dimension: '2d',
-    cameraPreset: 'rear_right',
-    view2D: 'section_x',
-    layout: 'stack',
-    overlayMetrics: ['volume', 'dims'],
-    tableTab: 'volume',
-  },
+const INLINE_DIM_OPTIONS: Array<{ id: CompareInlineDim; label: string }> = [
+  { id: 'door_width', label: '门宽' },
+  { id: 'door_height', label: '门高' },
+  { id: 'outer_dims', label: '外廓' },
+  { id: 'heights', label: '货台/车高' },
+  { id: 'outreach', label: '外伸' },
 ];
 
-const OVERLAY_METRIC_OPTIONS: Array<{ id: OverlayMetricGroup; label: string }> = [
-  { id: 'door_clear', label: '开门宽/高' },
-  { id: 'sweep', label: '外伸/占宽' },
-  { id: 'dims', label: '内外尺寸' },
-  { id: 'height', label: '高度标高' },
-  { id: 'volume', label: '容积' },
+const FACE_OPTIONS: Array<{ label: string; value: Compare2DFace }> = [
+  { label: '右视', value: 'right' },
+  { label: '后视', value: 'rear' },
+  { label: '俯视', value: 'top' },
+  { label: '左视', value: 'left' },
+  { label: '前视', value: 'front' },
 ];
 
 const DOOR_METRIC_KEYS = new Set([
@@ -212,53 +120,6 @@ function fmtSignedDelta(delta: number, digits = 0): string {
   return ` (${sign}${Math.abs(delta).toFixed(digits)})`;
 }
 
-function fmtPlainDelta(delta: number, digits = 0): string {
-  if (Math.abs(delta) < (digits === 0 ? 0.5 : Math.pow(10, -digits) / 2)) return '';
-  const sign = delta > 0 ? '+' : '−';
-  return `${sign}${Math.abs(delta).toFixed(digits)}`;
-}
-
-function withSyncedOpenRatio(scheme: CargoScheme, ratio: number): CargoScheme {
-  return {
-    ...scheme,
-    doors: scheme.doors.map((d) => ({
-      ...d,
-      leaves: d.leaves.map((l) => ({ ...l, openRatio: ratio })),
-    })),
-  };
-}
-
-function resolveAutoLayout(
-  dimension: CompareDimension,
-  cameraPreset: CameraPresetId,
-  view2D: Compare2DView,
-): 'stack' | 'side' {
-  if (dimension === '3d') {
-    return cameraPreset === 'right' || cameraPreset === 'top' ? 'stack' : 'side';
-  }
-  if (dimension === '2d') {
-    return view2D === 'right' || view2D === 'top' || view2D === 'section_x' || view2D === 'section_z'
-      ? 'stack'
-      : 'side';
-  }
-  return 'side';
-}
-
-function get2DSpanMm(
-  view2D: Compare2DView,
-  outerL: number,
-  outerW: number,
-  extraChassisMm: number,
-): number {
-  if (view2D === 'right' || view2D === 'top' || view2D === 'section_z') {
-    return outerL + extraChassisMm;
-  }
-  if (view2D === 'rear' || view2D === 'section_x' || view2D === 'section_y') {
-    return outerW;
-  }
-  return 1;
-}
-
 /** 单视口相机同步控制器：基于各方案自身中心偏移，实现真·多视口同步旋转与缩放 */
 function SyncedCompareCamera({
   viewId,
@@ -280,7 +141,6 @@ function SyncedCompareCamera({
     const controls = controlsRef.current;
     if (!controls) return;
     const sync = syncRef.current;
-    // 视角预设触发（sourceId === '__preset__'）无视 linkCamera 强制全部对齐；拖拽仅在 linkCamera 开启时同步
     const shouldApply =
       sync.version !== lastVersionRef.current &&
       sync.sourceId !== viewId &&
@@ -332,203 +192,6 @@ function SyncedCompareCamera({
   );
 }
 
-/** 图内直显参数浮层 / 顶部条：支持相对基准差值 + 上下叠排横向比例条 */
-function CompareOverlayPanel({
-  overlayMetrics,
-  stat,
-  refStat,
-  maxStats,
-  isRef,
-  isStack,
-  inline,
-}: {
-  overlayMetrics: OverlayMetricGroup[];
-  stat: SchemeOverlayStat;
-  refStat: SchemeOverlayStat;
-  maxStats: {
-    rightMaxContWidthMm: number;
-    rearMaxContWidthMm: number;
-    totalOccupyWidthMm: number;
-    totalOccupyLengthMm: number;
-    unloadedVehicleHeightMm: number;
-    geometricVolumeM3: number;
-  };
-  isRef: boolean;
-  isStack: boolean;
-  inline: boolean;
-}) {
-  if (overlayMetrics.length === 0) return null;
-
-  const has = (g: OverlayMetricGroup) => overlayMetrics.includes(g);
-  const chipClass = `cargo-compare-overlay-chip${isStack ? ' is-stack' : ''}`;
-
-  const renderBar = (val: number, maxVal: number) => {
-    if (!isStack || maxVal <= 0) return null;
-    const pct = Math.max(4, Math.min(100, (val / maxVal) * 100));
-    return (
-      <div className="cargo-compare-bar-track" aria-hidden="true">
-        <div
-          className={`cargo-compare-bar-fill${isRef ? ' is-ref' : ''}`}
-          style={{ width: `${pct.toFixed(1)}%` }}
-        />
-      </div>
-    );
-  };
-
-  const renderDelta = (val: number, refVal: number, digits = 0) => {
-    if (isRef) return null;
-    const txt = fmtPlainDelta(val - refVal, digits);
-    return txt ? <span className="cargo-compare-overlay-delta">{txt}</span> : null;
-  };
-
-  return (
-    <div
-      className={inline ? 'cargo-compare-overlay-inline' : 'cargo-compare-overlay'}
-      aria-label="图内对比参数"
-    >
-      {has('door_clear') && (
-        <>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">右连续净宽</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{Math.round(stat.rightMaxContWidthMm)}</strong> mm
-              {renderDelta(stat.rightMaxContWidthMm, refStat.rightMaxContWidthMm, 0)}
-            </span>
-            {renderBar(stat.rightMaxContWidthMm, maxStats.rightMaxContWidthMm)}
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">右有效净口</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>
-                {Math.round(stat.rightEffW)}×{Math.round(stat.rightEffH)}
-              </strong>{' '}
-              mm · {stat.rightOpenAreaM2.toFixed(2)} m²
-              {renderDelta(stat.rightOpenAreaM2, refStat.rightOpenAreaM2, 2)}
-            </span>
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">尾有效净口</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>
-                {Math.round(stat.rearEffW)}×{Math.round(stat.rearEffH)}
-              </strong>{' '}
-              mm · {stat.rearOpenAreaM2.toFixed(2)} m²
-              {renderDelta(stat.rearOpenAreaM2, refStat.rearOpenAreaM2, 2)}
-            </span>
-            {renderBar(stat.rearMaxContWidthMm, maxStats.rearMaxContWidthMm)}
-          </div>
-        </>
-      )}
-
-      {has('sweep') && (
-        <>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">右 / 尾外伸</span>
-            <span className="cargo-compare-overlay-val">
-              右 <strong>{Math.round(stat.maxOutreachRightMm)}</strong>
-              {renderDelta(stat.maxOutreachRightMm, refStat.maxOutreachRightMm, 0)} / 尾{' '}
-              <strong>{Math.round(stat.maxOutreachRearMm)}</strong> mm
-            </span>
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">作业总占宽</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{Math.round(stat.totalOccupyWidthMm)}</strong> mm
-              {renderDelta(stat.totalOccupyWidthMm, refStat.totalOccupyWidthMm, 0)}
-            </span>
-            {renderBar(stat.totalOccupyWidthMm, maxStats.totalOccupyWidthMm)}
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">作业总占长</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{Math.round(stat.totalOccupyLengthMm)}</strong> mm
-              {renderDelta(stat.totalOccupyLengthMm, refStat.totalOccupyLengthMm, 0)}
-            </span>
-          </div>
-        </>
-      )}
-
-      {has('dims') && (
-        <>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">内空 L×W×H</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>
-                {Math.round(stat.innerL)}×{Math.round(stat.innerW)}×{Math.round(stat.innerH)}
-              </strong>{' '}
-              mm
-            </span>
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">外廓 L×W×H</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>
-                {Math.round(stat.outerL)}×{Math.round(stat.outerW)}×{Math.round(stat.outerH)}
-              </strong>{' '}
-              mm
-            </span>
-          </div>
-        </>
-      )}
-
-      {has('height') && (
-        <>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">空载车高</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{Math.round(stat.unloadedVehicleHeightMm)}</strong> mm
-              {renderDelta(stat.unloadedVehicleHeightMm, refStat.unloadedVehicleHeightMm, 0)}
-            </span>
-            {renderBar(stat.unloadedVehicleHeightMm, maxStats.unloadedVehicleHeightMm)}
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">货台高</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{Math.round(stat.platformHeightMm)}</strong> mm
-              {renderDelta(stat.platformHeightMm, refStat.platformHeightMm, 0)}
-            </span>
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">门框净高 / 落差</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{Math.round(stat.doorClearHeightMm)}</strong> mm
-              {renderDelta(stat.doorClearHeightMm, refStat.doorClearHeightMm, 0)} · 差{' '}
-              {Math.round(stat.doorVsInnerHeightDeltaMm)}
-            </span>
-          </div>
-        </>
-      )}
-
-      {has('volume') && (
-        <>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">主体内容积</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{stat.bodyVolumeM3.toFixed(3)}</strong> m³
-              {renderDelta(stat.bodyVolumeM3, refStat.bodyVolumeM3, 3)}
-            </span>
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">实际几何容积</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{stat.geometricVolumeM3.toFixed(3)}</strong> m³
-              {renderDelta(stat.geometricVolumeM3, refStat.geometricVolumeM3, 3)}
-            </span>
-            {renderBar(stat.geometricVolumeM3, maxStats.geometricVolumeM3)}
-          </div>
-          <div className={chipClass}>
-            <span className="cargo-compare-overlay-label">最大长方体</span>
-            <span className="cargo-compare-overlay-val">
-              <strong>{stat.maxCuboidVolumeM3.toFixed(3)}</strong> m³
-              {renderDelta(stat.maxCuboidVolumeM3, refStat.maxCuboidVolumeM3, 3)}
-            </span>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
 interface CargoCompareViewProps {
   style: CargoStyle;
   active: boolean;
@@ -558,13 +221,21 @@ export function CargoCompareView({
   const pal = getCargoPalette(isDark);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  const [dimension, setDimension] = useState<CompareDimension>('3d');
+  const [mode, setMode] = useState<CompareMode>('board');
+  const [face2D, setFace2D] = useState<Compare2DFace>('right');
+  const [boardLayout, setBoardLayout] = useState<CompareLayoutMode>('stack');
+  const [alignAnchor, setAlignAnchor] = useState<CompareAlignAnchor>('door_center');
+  const [inlineDims, setInlineDims] = useState<CompareInlineDim[]>(['door_width', 'door_height', 'outer_dims']);
+  const [localStyle, setLocalStyle] = useState<CargoStyle>(style);
+  const [dragInit, setDragInit] = useState<{ preset: FreeDragPreset; opacity: number; key: number }>({
+    preset: 'stack_door',
+    opacity: 1,
+    key: 0,
+  });
+
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('rear_right');
-  const [view2D, setView2D] = useState<Compare2DView>('section_x');
-  const [preset2D, setPreset2D] = useState<'basic' | 'detailed'>('detailed');
-  const [layoutMode, setLayoutMode] = useState<CompareLayoutMode>('auto');
-  const [activeScenario, setActiveScenario] = useState<CompareScenarioId | null>(null);
-  const [overlayMetrics, setOverlayMetrics] = useState<OverlayMetricGroup[]>(['door_clear', 'sweep']);
+  const [layout3D, setLayout3D] = useState<CompareLayoutMode>('side');
+  const [activeScenario, setActiveScenario] = useState<CompareScenarioId | null>('door_width');
   const [linkCamera, setLinkCamera] = useState(true);
   const [semiTransparent, setSemiTransparent] = useState(false);
   const [showChassis, setShowChassis] = useState(true);
@@ -579,11 +250,7 @@ export function CargoCompareView({
 
   const refScheme = visibleSchemes[0];
 
-  const effectiveLayout: 'stack' | 'side' =
-    layoutMode === 'auto' ? resolveAutoLayout(dimension, cameraPreset, view2D) : layoutMode;
-  const isStack = effectiveLayout === 'stack';
-
-  // 计算共享包围球距离：所有方案使用完全一致的比例尺；叠排宽视口下适当拉近以撑满横向空间
+  // 计算共享包围球距离（3D 模式绝对同比例尺）
   const baseRadius = useMemo(() => {
     let maxL = 2.4;
     let maxW = 1.6;
@@ -602,7 +269,7 @@ export function CargoCompareView({
   }, [visibleSchemes, showChassis]);
 
   const computeSharedDist = useCallback(
-    (layout: 'stack' | 'side', presetId: CameraPresetId) => {
+    (layout: CompareLayoutMode, presetId: CameraPresetId) => {
       const halfFovRad = (34 * Math.PI) / 360;
       const mult = layout === 'stack' && (presetId === 'right' || presetId === 'top') ? 0.84 : 0.96;
       return Math.max(2.9, (baseRadius / Math.sin(halfFovRad)) * mult);
@@ -610,7 +277,7 @@ export function CargoCompareView({
     [baseRadius],
   );
 
-  const sharedDist = computeSharedDist(effectiveLayout, cameraPreset);
+  const sharedDist = computeSharedDist(layout3D, cameraPreset);
   const initialPreset = CAMERA_PRESETS.find((p) => p.id === cameraPreset) ?? CAMERA_PRESETS[0];
   const initialDir = normalizeVec(initialPreset.dir);
   const syncRef = useRef<SharedCameraSync>({
@@ -621,7 +288,7 @@ export function CargoCompareView({
   });
 
   const broadcastPreset = useCallback(
-    (presetId: CameraPresetId, layout: 'stack' | 'side') => {
+    (presetId: CameraPresetId, layout: CompareLayoutMode) => {
       const preset = CAMERA_PRESETS.find((p) => p.id === presetId) ?? CAMERA_PRESETS[0];
       const dir = normalizeVec(preset.dir);
       const dist = computeSharedDist(layout, presetId);
@@ -635,45 +302,12 @@ export function CargoCompareView({
     [computeSharedDist],
   );
 
-  // 切换视角预设时广播给全部 3D 视口
-  const handleSelectCameraPreset = (presetId: CameraPresetId) => {
-    setActiveScenario(null);
-    setCameraPreset(presetId);
-    const nextLayout = layoutMode === 'auto' ? resolveAutoLayout('3d', presetId, view2D) : layoutMode;
-    broadcastPreset(presetId, nextLayout);
-  };
-
-  // 一键应用工程对比场景预设
-  const handleSelectScenario = (scenario: ScenarioPreset) => {
-    setActiveScenario(scenario.id);
-    setDimension(scenario.dimension);
-    setCameraPreset(scenario.cameraPreset);
-    setView2D(scenario.view2D);
-    setLayoutMode(scenario.layout);
-    setOverlayMetrics(scenario.overlayMetrics);
-    setTableTab(scenario.tableTab);
-    if (scenario.openToFullIfClosed && syncOpenRatio < 0.1) {
-      setPlayingOpen(false);
-      onSyncOpenRatioChange(1);
-    }
-    if (scenario.dimension === '3d') {
-      broadcastPreset(scenario.cameraPreset, scenario.layout);
-    }
-  };
-
-  const toggleOverlayMetric = (id: OverlayMetricGroup) => {
-    setOverlayMetrics((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  };
-
-  // 当切换排列方式或显示底盘导致理想相机距离变化时，保持当前视角重新对齐
   useEffect(() => {
-    if (dimension !== '3d') return;
-    broadcastPreset(cameraPreset, effectiveLayout);
-  }, [dimension, cameraPreset, effectiveLayout, broadcastPreset]);
+    if (mode !== '3d') return;
+    broadcastPreset(cameraPreset, layout3D);
+  }, [mode, cameraPreset, layout3D, broadcastPreset]);
 
-  // 门开度往复动态演示（方便直观对比不同门型的开合扫掠与外伸）
+  // 门开度往复动态演示
   const playDirRef = useRef<1 | -1>(1);
   const openRatioRef = useRef(syncOpenRatio);
   useEffect(() => {
@@ -681,7 +315,7 @@ export function CargoCompareView({
   }, [syncOpenRatio]);
 
   useEffect(() => {
-    if (!playingOpen || !active || dimension === 'structure') return undefined;
+    if (!playingOpen || !active || mode === 'structure') return undefined;
     const timer = window.setInterval(() => {
       let next = openRatioRef.current + playDirRef.current * 0.04;
       if (next >= 1) {
@@ -694,7 +328,88 @@ export function CargoCompareView({
       onSyncOpenRatioChange(Number(next.toFixed(2)));
     }, 90);
     return () => window.clearInterval(timer);
-  }, [playingOpen, active, dimension, onSyncOpenRatioChange]);
+  }, [playingOpen, active, mode, onSyncOpenRatioChange]);
+
+  const handleCopySvg = useCallback(async (svg: string) => {
+    if (!svg) return;
+    try {
+      const pngBlob = await rasterizeSvgToPng(svg);
+      if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        message.success('对比图已复制到剪贴板，可直接粘贴');
+        return;
+      }
+      const url = URL.createObjectURL(pngBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `货箱对比图-${Date.now()}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      message.success('已下载对比 PNG 图片');
+    } catch {
+      message.warning('无法写入剪贴板，请使用导出功能');
+    }
+  }, []);
+
+  const handleApplyScenario = (scenarioId: CompareScenarioId) => {
+    setActiveScenario(scenarioId);
+    setPlayingOpen(false);
+    if (scenarioId === 'door_width') {
+      setMode('board');
+      setFace2D('right');
+      setBoardLayout('stack');
+      setAlignAnchor('door_center');
+      setInlineDims(['door_width', 'door_height']);
+      setTableTab('doors');
+      if (syncOpenRatio < 0.1) onSyncOpenRatioChange(1);
+    } else if (scenarioId === 'rear_loading') {
+      setMode('board');
+      setFace2D('rear');
+      setBoardLayout('side');
+      setAlignAnchor('floor');
+      setInlineDims(['door_width', 'door_height', 'heights']);
+      setTableTab('doors');
+      if (syncOpenRatio < 0.1) onSyncOpenRatioChange(1);
+    } else if (scenarioId === 'aisle_sweep') {
+      setMode('board');
+      setFace2D('top');
+      setBoardLayout('stack');
+      setAlignAnchor('front');
+      setInlineDims(['door_width', 'outreach', 'outer_dims']);
+      setTableTab('doors');
+      if (syncOpenRatio < 0.1) onSyncOpenRatioChange(1);
+    } else if (scenarioId === 'overlay_ghost') {
+      setMode('drag');
+      setFace2D('right');
+      setInlineDims(['door_width', 'door_height']);
+      setDragInit((prev) => ({ preset: 'overlay_door', opacity: 0.55, key: prev.key + 1 }));
+      setTableTab('doors');
+    } else {
+      setMode('structure');
+      setTableTab('alignment');
+    }
+  };
+
+  const toggleInlineDim = (dim: CompareInlineDim) => {
+    setInlineDims((prev) =>
+      prev.includes(dim) ? prev.filter((item) => item !== dim) : [...prev, dim],
+    );
+  };
+
+  const boardResult = useMemo(() => {
+    if (mode !== 'board') return null;
+    return buildCompareBoardSvg({
+      schemes: visibleSchemes,
+      view: face2D,
+      layout: boardLayout,
+      align: alignAnchor,
+      dims: inlineDims,
+      syncOpenRatio,
+      style: localStyle,
+      isDark,
+      showChassis,
+    });
+  }, [mode, visibleSchemes, face2D, boardLayout, alignAnchor, inlineDims, syncOpenRatio, localStyle, isDark, showChassis]);
 
   const cols = useMemo<ComparisonColumn[]>(
     () => buildComparisonColumns(visibleSchemes, refScheme?.id, syncOpenRatio),
@@ -702,99 +417,23 @@ export function CargoCompareView({
   );
   const refCol = cols[0];
 
-  // 计算每方案的图内直显指标、有效净口与 2D 同比例尺跨度
-  const { schemeStats, maxStats, max2DSpanMm } = useMemo(() => {
-    const stats: SchemeOverlayStat[] = visibleSchemes.map((s, idx) => {
-      const col = cols[idx];
-      const boxGeo = resolveBoxGeometry(s.box);
-      const ratioOverrides = Object.fromEntries(
-        s.doors.flatMap((d) => d.leaves.map((l) => [l.id, syncOpenRatio])),
-      );
-      const openings = s.doors.map((d) => evaluateOpeningMetrics(d, boxGeo, ratioOverrides));
-      const est = evaluateVolumeEstimate(s);
-
-      const pickFaceEff = (face: 'right' | 'rear') => {
-        const list = openings.filter((o) => o.face === face);
-        if (list.length === 0) return { w: 0, h: 0 };
-        const best = list.reduce((acc, cur) =>
-          cur.effectiveClearWidthMm * cur.effectiveClearHeightMm >
-          acc.effectiveClearWidthMm * acc.effectiveClearHeightMm
-            ? cur
-            : acc,
-        );
-        return { w: best.effectiveClearWidthMm, h: best.effectiveClearHeightMm };
-      };
-      const rightEff = pickFaceEff('right');
-      const rearEff = pickFaceEff('rear');
-
-      const extraChassisMm =
-        showChassis && s.chassisPreview.enabled ? s.chassisPreview.chassis.frontModuleLengthMm : 0;
-
-      return {
-        schemeId: s.id,
-        rightMaxContWidthMm: col?.rightMaxContWidthMm ?? 0,
-        rightEffW: rightEff.w,
-        rightEffH: rightEff.h,
-        rightOpenAreaM2: col?.rightOpenAreaM2 ?? 0,
-        rearMaxContWidthMm: col?.rearMaxContWidthMm ?? 0,
-        rearEffW: rearEff.w,
-        rearEffH: rearEff.h,
-        rearOpenAreaM2: col?.rearOpenAreaM2 ?? 0,
-        maxOutreachRightMm: col?.maxOutreachRightMm ?? 0,
-        maxOutreachRearMm: col?.maxOutreachRearMm ?? 0,
-        totalOccupyWidthMm: boxGeo.outer.width + (col?.maxOutreachRightMm ?? 0),
-        totalOccupyLengthMm: boxGeo.outer.length + (col?.maxOutreachRearMm ?? 0),
-        innerL: boxGeo.inner.length,
-        innerW: boxGeo.inner.width,
-        innerH: boxGeo.inner.height,
-        outerL: boxGeo.outer.length,
-        outerW: boxGeo.outer.width,
-        outerH: boxGeo.outer.height,
-        unloadedVehicleHeightMm: est.unloadedVehicleHeightMm,
-        platformHeightMm: est.platformHeightMm,
-        doorClearHeightMm: est.doorClearHeightMm,
-        doorVsInnerHeightDeltaMm: est.doorVsInnerHeightDeltaMm,
-        bodyVolumeM3: col?.bodyVolumeM3 ?? 0,
-        geometricVolumeM3: col?.geometricVolumeM3 ?? 0,
-        maxCuboidVolumeM3: col?.maxCuboidVolumeM3 ?? 0,
-        span2DMm: get2DSpanMm(view2D, boxGeo.outer.length, boxGeo.outer.width, extraChassisMm),
-      };
-    });
-
-    const maxOf = (fn: (st: SchemeOverlayStat) => number) =>
-      Math.max(0, ...stats.map(fn));
-
-    return {
-      schemeStats: stats,
-      maxStats: {
-        rightMaxContWidthMm: maxOf((x) => x.rightMaxContWidthMm),
-        rearMaxContWidthMm: maxOf((x) => x.rearMaxContWidthMm),
-        totalOccupyWidthMm: maxOf((x) => x.totalOccupyWidthMm),
-        totalOccupyLengthMm: maxOf((x) => x.totalOccupyLengthMm),
-        unloadedVehicleHeightMm: maxOf((x) => x.unloadedVehicleHeightMm),
-        geometricVolumeM3: maxOf((x) => x.geometricVolumeM3),
-      },
-      max2DSpanMm: Math.max(1, ...stats.map((x) => x.span2DMm)),
-    };
-  }, [visibleSchemes, cols, syncOpenRatio, showChassis, view2D]);
-
-  const refStat = schemeStats[0];
-
   const displayedRows = useMemo(() => {
     if (tableTab === 'doors') return COMPARISON_ROWS.filter((r) => DOOR_METRIC_KEYS.has(r.key));
     if (tableTab === 'volume') return COMPARISON_ROWS.filter((r) => VOLUME_METRIC_KEYS.has(r.key));
     return COMPARISON_ROWS;
   }, [tableTab]);
 
-  const gridColsStyle = isStack
+  const isStack3D = layout3D === 'stack';
+  const gridCols3D = isStack3D
     ? { gridTemplateColumns: 'minmax(0, 1fr)' }
     : { gridTemplateColumns: `repeat(${Math.max(1, visibleSchemes.length)}, minmax(0, 1fr))` };
-
-  const alignLabel = isStack ? '同比例尺左对齐' : '同比例尺底对齐';
+  const gridColsStruct = {
+    gridTemplateColumns: `repeat(${Math.max(1, visibleSchemes.length)}, minmax(0, 1fr))`,
+  };
 
   return (
     <div className="flex flex-col gap-2 h-full min-h-0 overflow-y-auto pb-2">
-      {/* 顶部控制条：方案 + 场景预设 + 排列/维度 + 图内直显参数 + 视图工具 */}
+      {/* 顶部控制条 */}
       <div className="cargo-box-topbar flex-col items-stretch gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Space size={8} wrap>
@@ -818,30 +457,17 @@ export function CargoCompareView({
           <Space size={8} wrap>
             <Segmented
               size="small"
-              aria-label="对比维度"
-              value={dimension}
+              aria-label="对比模式"
+              value={mode}
               onChange={(v) => {
                 setActiveScenario(null);
-                setDimension(v as CompareDimension);
+                setMode(v as CompareMode);
               }}
               options={[
-                { label: '3D 整箱 / 开门', value: '3d' },
-                { label: '2D 剖面 / 投影', value: '2d' },
-                { label: '结构高度剖面', value: 'structure' },
-              ]}
-            />
-            <Segmented
-              size="small"
-              aria-label="排列方式"
-              value={layoutMode}
-              onChange={(v) => {
-                setActiveScenario(null);
-                setLayoutMode(v as CompareLayoutMode);
-              }}
-              options={[
-                { label: '自动', value: 'auto' },
-                { label: '上下叠排', value: 'stack' },
-                { label: '左右并排', value: 'side' },
+                { label: '对齐展板', value: 'board' },
+                { label: '自由拖拽', value: 'drag' },
+                { label: '3D 联动', value: '3d' },
+                { label: '结构高度', value: 'structure' },
               ]}
             />
             <Button
@@ -849,7 +475,7 @@ export function CargoCompareView({
               icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
               onClick={() => setExpanded((e) => !e)}
             >
-              {expanded ? '显示指标表' : '展开大图'}
+              {expanded ? '显示指标表' : '纯图截图'}
             </Button>
             {onOpenDeriveVariant && (
               <Button size="small" icon={<BranchesOutlined />} onClick={onOpenDeriveVariant}>
@@ -864,87 +490,138 @@ export function CargoCompareView({
           </Space>
         </div>
 
-        {/* 快捷工程场景预设 + 图内直显参数开关 */}
+        {/* 快捷工程场景 + 图内原位尺寸线 */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line/60">
           <Space size={6} wrap>
             <span className="text-caption text-3">场景</span>
-            {SCENARIO_PRESETS.map((sc) => (
-              <Tooltip key={sc.id} title={sc.tip}>
-                <Button
-                  size="small"
-                  type={activeScenario === sc.id ? 'primary' : 'default'}
-                  className="cargo-compare-scenario-btn"
-                  onClick={() => handleSelectScenario(sc)}
-                >
-                  {sc.label}
-                </Button>
-              </Tooltip>
+            {[
+              { id: 'door_width' as const, label: '侧门宽' },
+              { id: 'rear_loading' as const, label: '尾门高' },
+              { id: 'aisle_sweep' as const, label: '俯视外伸' },
+              { id: 'overlay_ghost' as const, label: '自由叠影' },
+              { id: 'height_stack' as const, label: '高度结构' },
+            ].map((sc) => (
+              <Button
+                key={sc.id}
+                size="small"
+                type={activeScenario === sc.id ? 'primary' : 'default'}
+                onClick={() => handleApplyScenario(sc.id)}
+              >
+                {sc.label}
+              </Button>
             ))}
           </Space>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-caption text-3">图内直显</span>
-            {OVERLAY_METRIC_OPTIONS.map((opt) => {
-              const activeChip = overlayMetrics.includes(opt.id);
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={activeChip}
-                  className={`cargo-compare-metric-chip${activeChip ? ' is-active' : ''}`}
-                  onClick={() => toggleOverlayMetric(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          {(mode === 'board' || mode === 'drag') && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-caption text-3">图内尺寸</span>
+              {INLINE_DIM_OPTIONS.map((opt) => {
+                const activeChip = inlineDims.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={activeChip}
+                    className={`cargo-compare-metric-chip${activeChip ? ' is-active' : ''}`}
+                    onClick={() => toggleInlineDim(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* 视图专属工具栏 */}
-        {dimension !== 'structure' && (
+        {/* 模式专属工具栏 */}
+        {mode !== 'structure' && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line/60">
             <Space size={8} wrap>
-              {dimension === '3d' ? (
+              {mode === '3d' ? (
                 <>
                   <span className="text-caption text-3">视角</span>
                   <Segmented
                     size="small"
                     aria-label="对比视角"
                     value={cameraPreset}
-                    onChange={(v) => handleSelectCameraPreset(v as CameraPresetId)}
+                    onChange={(v) => {
+                      const next = v as CameraPresetId;
+                      setActiveScenario(null);
+                      setCameraPreset(next);
+                      broadcastPreset(next, layout3D);
+                    }}
                     options={CAMERA_PRESETS.map((p) => ({ label: p.label, value: p.id }))}
+                  />
+                  <Segmented
+                    size="small"
+                    aria-label="3D 排列"
+                    value={layout3D}
+                    onChange={(v) => setLayout3D(v as CompareLayoutMode)}
+                    options={[
+                      { label: '左右并排', value: 'side' },
+                      { label: '上下叠排', value: 'stack' },
+                    ]}
                   />
                 </>
               ) : (
                 <>
-                  <span className="text-caption text-3">2D 视图</span>
+                  <span className="text-caption text-3">视图</span>
                   <Segmented
                     size="small"
-                    aria-label="2D 对比视图"
-                    value={view2D}
+                    aria-label="对比视图"
+                    value={face2D}
                     onChange={(v) => {
                       setActiveScenario(null);
-                      setView2D(v as Compare2DView);
+                      setFace2D(v as Compare2DFace);
                     }}
-                    options={[
-                      { label: '横剖 A–A', value: 'section_x' },
-                      { label: '纵剖 B–B', value: 'section_y' },
-                      { label: '水平剖 C–C', value: 'section_z' },
-                      { label: '右视', value: 'right' },
-                      { label: '后视', value: 'rear' },
-                      { label: '俯视', value: 'top' },
-                      { label: '展开', value: 'unfold' },
-                    ]}
+                    options={FACE_OPTIONS}
                   />
+                  {mode === 'board' && (
+                    <>
+                      <Segmented
+                        size="small"
+                        aria-label="排列方式"
+                        value={boardLayout}
+                        onChange={(v) => {
+                          setActiveScenario(null);
+                          setBoardLayout(v as CompareLayoutMode);
+                        }}
+                        options={[
+                          { label: '上下叠排', value: 'stack' },
+                          { label: '左右并排', value: 'side' },
+                        ]}
+                      />
+                      <Segmented
+                        size="small"
+                        aria-label="对齐基准"
+                        value={alignAnchor}
+                        onChange={(v) => {
+                          setActiveScenario(null);
+                          setAlignAnchor(v as CompareAlignAnchor);
+                        }}
+                        options={
+                          boardLayout === 'stack'
+                            ? [
+                                { label: '主门中线', value: 'door_center' },
+                                { label: '前壁', value: 'front' },
+                                { label: '居中', value: 'center' },
+                              ]
+                            : [
+                                { label: '货台/底面', value: 'floor' },
+                                { label: '居中', value: 'center' },
+                              ]
+                        }
+                      />
+                    </>
+                  )}
                   <Segmented
                     size="small"
-                    aria-label="2D 标注等级"
-                    value={preset2D}
-                    onChange={(v) => setPreset2D(v as 'basic' | 'detailed')}
+                    aria-label="渲染质感"
+                    value={localStyle}
+                    onChange={(v) => setLocalStyle(v as CargoStyle)}
                     options={[
-                      { label: '基础', value: 'basic' },
-                      { label: '详细', value: 'detailed' },
+                      { label: '拟物', value: 'realistic' },
+                      { label: '图纸', value: 'drawing' },
                     ]}
                   />
                 </>
@@ -955,7 +632,7 @@ export function CargoCompareView({
               <div className="flex items-center gap-1.5 text-caption">
                 <span className="text-2">门开度</span>
                 <Slider
-                  className="w-[100px] m-0"
+                  className="w-[92px] m-0"
                   min={0}
                   max={100}
                   value={Math.round(syncOpenRatio * 100)}
@@ -963,7 +640,7 @@ export function CargoCompareView({
                 />
                 <span className="w-[34px] tabular-nums">{Math.round(syncOpenRatio * 100)}%</span>
                 <Space size={2}>
-                  {[0, 50, 100].map((pct) => (
+                  {[0, 100].map((pct) => (
                     <Button
                       key={pct}
                       size="small"
@@ -978,7 +655,7 @@ export function CargoCompareView({
                     </Button>
                   ))}
                 </Space>
-                <Tooltip title={playingOpen ? '暂停开门动态对比' : '往复播放 0% ↔ 100% 开合动画'}>
+                <Tooltip title={playingOpen ? '暂停开合动画' : '往复播放 0% ↔ 100% 开合动画'}>
                   <Button
                     size="small"
                     icon={playingOpen ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
@@ -990,7 +667,18 @@ export function CargoCompareView({
                 </Tooltip>
               </div>
 
-              {dimension === '3d' && (
+              {mode === 'board' && boardResult && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<CopyOutlined />}
+                  onClick={() => void handleCopySvg(boardResult.svg)}
+                >
+                  复制对比图
+                </Button>
+              )}
+
+              {mode === '3d' && (
                 <Space size={8} wrap>
                   <label className="flex items-center gap-1 text-caption">
                     <span className="text-2">联动视角</span>
@@ -1011,17 +699,42 @@ export function CargoCompareView({
         )}
       </div>
 
-      {/* 主对比画布区：3D 大图多视口 / 2D 剖面投影并排或叠排 / 高度结构剖面 */}
-      {dimension === '3d' && (
+      {/* 主对比画布区 */}
+      {mode === 'board' && boardResult && (
+        <div
+          className={`cargo-compare-board-wrap${expanded ? ' is-expanded' : ''}`}
+          style={{ background: isDark ? pal.studioBg : pal.white }}
+        >
+          <img
+            alt="同比例尺对齐展板对比图"
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(boardResult.svg)}`}
+          />
+        </div>
+      )}
+
+      {mode === 'drag' && (
+        <CargoCompareFreeStage
+          key={`${dragInit.key}-${face2D}`}
+          schemes={visibleSchemes}
+          view={face2D}
+          dims={inlineDims}
+          syncOpenRatio={syncOpenRatio}
+          style={localStyle}
+          initialPreset={dragInit.preset}
+          initialOpacity={dragInit.opacity}
+          onCopySvg={(svg) => void handleCopySvg(svg)}
+        />
+      )}
+
+      {mode === '3d' && (
         <div
           ref={stageRef}
           className={`cargo-compare-stage${expanded ? ' is-expanded' : ''}`}
           style={{ background: pal.canvasBg }}
         >
-          <div className="grid gap-1.5 p-1.5" style={gridColsStyle}>
+          <div className="grid gap-1.5 p-1.5" style={gridCols3D}>
             {visibleSchemes.map((s, idx) => {
               const col = cols[idx];
-              const stat = schemeStats[idx];
               const boxGeo = resolveBoxGeometry(s.box);
               const boxCenter: [number, number, number] = [
                 boxGeo.inner.length / 2000,
@@ -1057,55 +770,35 @@ export function CargoCompareView({
                         <span className="cargo-inheritance-badge is-base">母本</span>
                       ) : null}
                     </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="cargo-compare-align-badge">
-                        {isStack ? '同比例尺叠排' : '同比例尺并排'}
-                      </span>
-                      <span className="text-3 font-normal tabular-nums">
-                        {Math.round(boxGeo.outer.length)}×{Math.round(boxGeo.outer.width)}×{Math.round(boxGeo.outer.height)}
-                      </span>
-                    </div>
+                    <span className="text-3 font-normal tabular-nums shrink-0">
+                      {Math.round(boxGeo.outer.length)}×{Math.round(boxGeo.outer.width)}×{Math.round(boxGeo.outer.height)}
+                    </span>
                   </div>
 
-                  <div className="cargo-compare-view-wrap">
-                    <View className={`cargo-compare-viewport${isStack ? ' is-stack' : ''}`}>
-                      <PerspectiveCamera makeDefault position={initPos} fov={34} near={0.05} far={120} />
-                      <SyncedCompareCamera
-                        viewId={s.id}
-                        boxCenter={boxCenter}
-                        linkCamera={linkCamera}
-                        syncRef={syncRef}
-                      />
-                      <CargoSceneContent
-                        style={style}
-                        scheme={renderScheme}
-                        boxGeo={boxGeo}
-                        openings={openings}
-                        cuboid={null}
-                        chassisResult={chassisRes}
-                        previewMode={showChassis && s.chassisPreview.enabled ? 'vehicle' : 'box'}
-                        selected={null}
-                        slice={{ axis: null, positionMm: 0 }}
-                        isDemo={false}
-                        onSelect={() => {}}
-                        onToggleLeafOpen={() => {}}
-                      />
-                    </View>
+                  <View className={`cargo-compare-viewport${isStack3D ? ' is-stack' : ''}`}>
+                    <PerspectiveCamera makeDefault position={initPos} fov={34} near={0.05} far={120} />
+                    <SyncedCompareCamera
+                      viewId={s.id}
+                      boxCenter={boxCenter}
+                      linkCamera={linkCamera}
+                      syncRef={syncRef}
+                    />
+                    <CargoSceneContent
+                      style={localStyle}
+                      scheme={renderScheme}
+                      boxGeo={boxGeo}
+                      openings={openings}
+                      cuboid={null}
+                      chassisResult={chassisRes}
+                      previewMode={showChassis && s.chassisPreview.enabled ? 'vehicle' : 'box'}
+                      selected={null}
+                      slice={{ axis: null, positionMm: 0 }}
+                      isDemo={false}
+                      onSelect={() => {}}
+                      onToggleLeafOpen={() => {}}
+                    />
+                  </View>
 
-                    {stat && refStat && (
-                      <CompareOverlayPanel
-                        overlayMetrics={overlayMetrics}
-                        stat={stat}
-                        refStat={refStat}
-                        maxStats={maxStats}
-                        isRef={isRef}
-                        isStack={isStack}
-                        inline={false}
-                      />
-                    )}
-                  </div>
-
-                  {/* 门开度专项 HUD（当前开度实时净口 / 外伸 / 相对基准差值） */}
                   {col && refCol && (
                     <div className="cargo-compare-hud">
                       <span>
@@ -1149,98 +842,16 @@ export function CargoCompareView({
         </div>
       )}
 
-      {dimension === '2d' && (
-        <div
-          className="grid gap-2 rounded-lg border border-line p-2"
-          style={{ ...gridColsStyle, background: pal.canvasBg }}
-        >
-          {visibleSchemes.map((s, idx) => {
-            const stat = schemeStats[idx];
-            const isRef = idx === 0;
-            const openScheme = withSyncedOpenRatio(s, syncOpenRatio);
-            const svg = buildCargoOrthoSvg(openScheme, view2D, {
-              preset: preset2D,
-              isDark,
-              style,
-              showChassis: showChassis && s.chassisPreview.enabled,
-            });
-            const widthPct =
-              isStack && view2D !== 'unfold' && stat
-                ? Math.max(40, (stat.span2DMm / max2DSpanMm) * 100)
-                : 100;
-            return (
-              <div key={s.id} className="flex flex-col rounded-md border border-line/70 overflow-hidden">
-                <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-caption font-medium bg-surface-2 border-b border-line">
-                  <span className="truncate text-1 inline-flex items-center gap-1.5 min-w-0">
-                    <span className="truncate">
-                      {s.name}
-                      {isRef ? '（基准）' : ''}
-                    </span>
-                    {s.inheritance ? (
-                      <span className="cargo-inheritance-badge is-variant">↳ 继承</span>
-                    ) : baseSchemeIds?.has(s.id) ? (
-                      <span className="cargo-inheritance-badge is-base">母本</span>
-                    ) : null}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="cargo-compare-align-badge">{alignLabel}</span>
-                    <span className="text-3 font-normal tabular-nums">开度 {Math.round(syncOpenRatio * 100)}%</span>
-                  </div>
-                </div>
-                {stat && refStat && (
-                  <CompareOverlayPanel
-                    overlayMetrics={overlayMetrics}
-                    stat={stat}
-                    refStat={refStat}
-                    maxStats={maxStats}
-                    isRef={isRef}
-                    isStack={isStack}
-                    inline
-                  />
-                )}
-                <div
-                  className={`cargo-compare-svg-wrap${isStack ? ' is-stack' : ' is-side'}`}
-                  style={{ background: pal.canvasBg }}
-                >
-                  <img
-                    alt={`${s.name} ${view2D} 对比图`}
-                    style={isStack && view2D !== 'unfold' ? { width: `${widthPct.toFixed(1)}%` } : undefined}
-                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {dimension === 'structure' && (
-        <div className="grid gap-2" style={gridColsStyle}>
-          {visibleSchemes.map((s, idx) => {
+      {mode === 'structure' && (
+        <div className="grid gap-2" style={gridColsStruct}>
+          {visibleSchemes.map((s) => {
             const est = evaluateVolumeEstimate(s);
-            const stat = schemeStats[idx];
-            const isRef = idx === 0;
-            return (
-              <div key={s.id} className="flex flex-col rounded-lg border border-line overflow-hidden bg-surface-1">
-                {stat && refStat && (
-                  <CompareOverlayPanel
-                    overlayMetrics={overlayMetrics}
-                    stat={stat}
-                    refStat={refStat}
-                    maxStats={maxStats}
-                    isRef={isRef}
-                    isStack={isStack}
-                    inline
-                  />
-                )}
-                <VolumeSectionDiagram estimate={est} schemeName={s.name} scheme={s} />
-              </div>
-            );
+            return <VolumeSectionDiagram key={s.id} estimate={est} schemeName={s.name} scheme={s} />;
           })}
         </div>
       )}
 
-      {/* 下方多维度指标对比表（可收起以展开全屏大图） */}
+      {/* 下方多维度指标对比表（可收起纯图截图） */}
       {!expanded && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

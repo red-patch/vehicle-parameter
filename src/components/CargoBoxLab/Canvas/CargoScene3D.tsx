@@ -27,6 +27,7 @@ import {
   isDoorFrameUncertain,
   isFaceLocked,
   isFaceUncertain,
+  resolveDoorAccentColor,
   type CargoScheme,
   type CargoStyle,
   type AxisKey,
@@ -329,28 +330,17 @@ function CargoModel({
           if (rawDoor?.hidden) return null;
           const isSel = selected?.kind === 'door' && selected.id === op.doorId;
           const doorState = showState3D ? getDoorCertaintyStatus(scheme, op.doorId) : 'confirmed';
-          const leafColor = isSel
-            ? pal.doorSelected
-            : doorState === 'uncertain'
-              ? pal.warnStroke
-              : doorState === 'locked'
-                ? pal.doorSelected
-                : op.doorType === 'gullwing'
-                  ? pal.doorWing
-                  : op.doorType === 'sliding'
-                    ? pal.doorSliding
-                    : op.doorType === 'roller'
-                      ? pal.doorRoller
-                      : op.doorType === 'flip_up' || op.doorType === 'drop_down'
-                        ? pal.doorFlip
-                        : pal.doorLeaf;
-          return op.leafPoses.map((lp) =>
-            lp.polyhedra.map((poly) => (
+          const leafColor = resolveDoorAccentColor(op.doorType, doorState, isSel, pal);
+          return op.leafPoses.map((lp) => {
+            const rawLeaf = rawDoor?.leaves.find((l) => l.id === lp.leafId);
+            return lp.polyhedra.map((poly) => (
               <CargoDoorMesh
                 key={poly.id}
                 drawing={drawing}
                 poly={poly}
-                hinge={rawDoor?.leaves.find((l) => l.id === lp.leafId)?.hingeSide}
+                doorType={op.doorType}
+                hinge={rawLeaf?.hingeSide}
+                slideDirection={rawLeaf?.slideDirection}
                 color={poly.partKind === 'wing_roof' ? pal.doorWingTop : leafColor}
                 selected={isSel}
                 ghost={vis.semiTransparent || vis.frameOnly}
@@ -359,8 +349,8 @@ function CargoModel({
                   else onSelect({ kind: 'door', id: op.doorId });
                 }}
               />
-            )),
-          );
+            ));
+          });
         })}
 
       {/* 内部构件 */}

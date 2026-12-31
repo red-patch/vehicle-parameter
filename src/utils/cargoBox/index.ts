@@ -11,3 +11,5 @@ export * from './exports';
 export * from './volumeEstimate';
 export * from './paramCertainty';
 export * from './paramInheritance';
+export * from './doorVisualSpec';
+export * from './compareCanvas';
