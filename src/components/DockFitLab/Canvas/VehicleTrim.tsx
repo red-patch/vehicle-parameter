@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { LIGHT_DOCK_PALETTE as P } from '../../../design-tokens';
 import { toThreeVec3, transformPoint } from '../../../utils/dockFit/math3d';
 import { shoulderGap } from '../../../utils/dockFit/notch';
-import { plainDockMode, rampEnd, site } from '../../../utils/dockFit/ramp';
+import { plainDockMode, rampEnd, site, truck } from '../../../utils/dockFit/ramp';
 import type { DockFitScenario, DockPoseSnapshot } from '../../../utils/dockFit/types';
 import { getHazardStripeTexture } from './dockTextures';
 
@@ -16,7 +16,9 @@ export function VehicleTrim({
   pose: DockPoseSnapshot;
   xray?: boolean;
 }) {
-  const v = scenario.vehicle;
+  const v = truck(scenario);
+  const rearAxle = v.rearOverhangMm / 1000;
+  const frontAxle = rearAxle + v.wheelbaseMm / 1000;
   const b = site(scenario);
   const length = Math.max(800, v.cargoLengthMm) / 1000;
   const height = Math.max(600, v.cargoHeightMm) / 1000;
@@ -24,6 +26,9 @@ export function VehicleTrim({
   const hingeWidth = (scenario.lip.widthMm ?? scenario.deck.widthMm ?? 1900) / 1000;
   const hingeH = scenario.lip.hingeBumpHeightMm;
   const railHeight = Math.max(0.05, (v.cargoFloorHeightMm ?? 1000) / 1000 - v.wheelRadiusMm / 1000 - 0.09);
+  // 货厢短于轴距时，车架依然连到前桥。只补视觉连接，不改变干涉包络。
+  const frameEnd = Math.max(length, frontAxle + 0.16);
+  const frameStart = Math.min(length * 0.12, rearAxle);
   const dockH = (b.dockHeightMm ?? 1100) / 1000;
   const hazardTex = useMemo(() => getHazardStripeTexture(), []);
   const endRamp = rampEnd(scenario) / 1000;
@@ -53,10 +58,16 @@ export function VehicleTrim({
           <boxGeometry args={[0.08, 0.13, width]} />
           <meshStandardMaterial color={P.vehicleFrame} roughness={0.44} metalness={0.42} />
         </mesh>
-        <mesh position={[length * 0.56, -0.09 - railHeight / 2, 0]}>
-          <boxGeometry args={[length * 0.88, railHeight, width * 0.46]} />
+        <mesh position={[(frameStart + frameEnd) / 2, -0.09 - railHeight / 2, 0]}>
+          <boxGeometry args={[frameEnd - frameStart, railHeight, width * 0.46]} />
           <meshStandardMaterial color={P.vehicleFrame} roughness={0.55} metalness={0.35} />
         </mesh>
+        {[rearAxle, frontAxle].map((x, axle) => (
+          <mesh key={axle} position={[x, -0.09 - railHeight, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.06, 0.06, (axle ? v.frontTrackMm : v.rearTrackMm) / 1000, 16]} />
+            <meshStandardMaterial color={P.vehicleFrame} roughness={0.6} metalness={0.35} />
+          </mesh>
+        ))}
         {[-1, 1].map((sign) => (
           <group key={sign} position={[0, 0, sign * (width / 2 - 0.035)]}>
             <mesh position={[0, height / 2, 0]}>

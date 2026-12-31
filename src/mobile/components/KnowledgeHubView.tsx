@@ -13,6 +13,7 @@ import {
     matchesLowercaseTokens,
     tokenizeSearchQuery,
 } from '../searchHelpers';
+import { loadSessionSnapshot, patchKnowledgeSession } from '../sessionContinuity';
 import {
     clearRecentSearches,
     loadRecentSearches,
@@ -98,8 +99,9 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
         if (onSubTabChange) onSubTabChange(next);
         else setInnerSubTab(next);
     };
-    const [annQuery, setAnnQuery] = useState('');
-    const [regQuery, setRegQuery] = useState('');
+    const [initialSession] = useState(() => loadSessionSnapshot().knowledge);
+    const [annQuery, setAnnQuery] = useState(initialSession.annQuery);
+    const [regQuery, setRegQuery] = useState(initialSession.regQuery);
     const deferredAnnQuery = useDeferredValue(annQuery);
     const deferredRegQuery = useDeferredValue(regQuery);
     const [annRecentTerms, setAnnRecentTerms] = useState<string[]>(() =>
@@ -150,8 +152,21 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
         error: string | null;
     }>({ loaded: false, loading: false, configured: false, items: [], error: null });
     const regState = externalRegulations ?? innerRegState;
-    const [activeRegKey, setActiveRegKey] = useState<string | null>(null);
-    const [regStatusFilter, setRegStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [activeRegKey, setActiveRegKey] = useState<string | null>(initialSession.activeRegKey);
+    const [regStatusFilter, setRegStatusFilter] = useState<'all' | 'active' | 'inactive'>(
+        initialSession.regStatusFilter,
+    );
+
+    const activeAnnKey = activeAnn ? activeAnn.jsonFile || activeAnn.announceNo : null;
+    useEffect(() => {
+        patchKnowledgeSession({
+            annQuery,
+            regQuery,
+            regStatusFilter,
+            activeAnnKey,
+            activeRegKey,
+        });
+    }, [annQuery, regQuery, regStatusFilter, activeAnnKey, activeRegKey]);
 
     const loadAnnouncements = async () => {
         if (onRefreshAnnouncements) {
@@ -303,11 +318,13 @@ const KnowledgeHubView: React.FC<KnowledgeHubViewProps> = ({
         onNotify(ok ? `已复制「${label}」` : '复制失败，请长按复制');
     };
 
-    // 全局快搜直达选中公告或法规
+    // 全局快搜或会话续接直达选中公告或法规
     useEffect(() => {
-        if (!focusAnnouncementKey || annState.items.length === 0) return;
+        const targetKey = focusAnnouncementKey ?? initialSession.activeAnnKey;
+        if (!targetKey || annState.items.length === 0) return;
+        if (!focusAnnouncementKey && activeAnn) return;
         const hit = annState.items.find(
-            (a) => a.jsonFile === focusAnnouncementKey || a.announceNo === focusAnnouncementKey,
+            (a) => a.jsonFile === targetKey || a.announceNo === targetKey,
         );
         if (hit && hit.jsonFile !== activeAnn?.jsonFile) {
             void openAnnouncement(hit);

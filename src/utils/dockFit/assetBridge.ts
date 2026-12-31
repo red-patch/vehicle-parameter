@@ -1,5 +1,6 @@
 // 双源只读导入桥接（车型资产库 + 整车设计器快照 → 月台适配车端初值，永不回写源数据）
 
+import { parseCargoInnerDimensions } from '../cargoInnerDimensions';
 import type { SheetData } from '../../types';
 import type { DockFitTransferPayload } from '../../types/moduleBridge';
 import type { DerivedMetrics, VehicleParams } from '../../components/VehicleDesigner/types';
@@ -63,11 +64,13 @@ export function extractDockVehicleFromAsset(
     matchedLabels.push(label);
   };
 
+  let combined: ReturnType<typeof parseCargoInnerDimensions>;
   for (const row of activeRows) {
     const name = (row.name || '').trim();
     const raw = row.value;
     if (raw === null || raw === undefined || String(raw).trim() === '') continue;
     const text = String(raw).trim();
+    combined ??= parseCargoInnerDimensions(name, text);
 
     if (/尾门货台高度|后门货台高度|货台离地高度|货台高度/.test(name) && vehiclePatch.cargoFloorHeightMm === undefined) {
       const n = parseFirstNum(text);
@@ -162,6 +165,15 @@ export function extractDockVehicleFromAsset(
     }
   }
 
+  // 厢宽不是门洞实测净宽，组合尺寸仅补充月台所需的厢长、厢高。
+  if (combined && combined.length > 1000 && combined.length < 12000 && vehiclePatch.cargoLengthMm === undefined) {
+    vehiclePatch.cargoLengthMm = combined.length;
+    markAsset('vehicle.cargoLengthMm', `厢长 ${combined.length} mm`);
+  }
+  if (combined && combined.height > 800 && combined.height < 4000 && vehiclePatch.cargoHeightMm === undefined) {
+    vehiclePatch.cargoHeightMm = combined.height;
+    markAsset('vehicle.cargoHeightMm', `厢高 ${combined.height} mm`);
+  }
   const missingLabels: string[] = [];
   if (vehiclePatch.cargoFloorHeightMm === undefined) missingLabels.push('尾门货台高度');
   if (tailgatePatch.lengthMm === undefined) missingLabels.push('尾板规格（长×宽）');

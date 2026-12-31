@@ -1,0 +1,232 @@
+/* 手机和折叠屏窄窗共用底部工作区。桌面宿主不启用。 */
+.m-lab-host :is(.cargo-box-lab,.dock-workspace)[data-compact="true"] {
+  --touch-size: 38px;
+  --touch-gap: 6px;
+}
+.m-lab-host [data-compact="true"] :is(.dock-tabs,.cargo-pane-tabs) {
+  order: 5;
+  flex: none;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-default);
+  border-bottom: 0;
+  padding: 5px 10px;
+}
+.m-lab-host [data-compact="true"] :is(.dock-tabs,.cargo-pane-tabs) .ant-segmented {
+  width: min(100%, 480px);
+  padding: 3px;
+  border-radius: var(--radius-xl);
+}
+.m-lab-host [data-compact="true"] :is(.dock-tabs,.cargo-pane-tabs) .ant-segmented-item { flex: 1; }
+.m-lab-host [data-compact="true"] :is(.dock-tabs,.cargo-pane-tabs) .ant-segmented-item-label {
+  font-size: var(--fs-title);
+  font-weight: 600;
+  min-height: 40px;
+  line-height: 40px;
+}
+.m-lab-host [data-compact="true"] :is(.dock-tabs,.cargo-pane-tabs) .ant-segmented-item-selected {
+  color: var(--brand);
+  border-radius: var(--radius-lg);
+}
+.m-lab-host [data-compact="true"] :is(.cargo-box-topbar,.dock-topbar,.dock-touch-play,.cargo-box-canvas-toolbar) .ant-btn {
+  min-height: var(--touch-size);
+  font-size: var(--fs-body);
+  border-radius: var(--radius-lg);
+}
+.m-lab-host [data-compact="true"] :is(.cargo-box-topbar,.dock-touch-play) .ant-btn-icon-only {
+  width: var(--touch-size);
+}
+
+/* 货箱。外壳已经处理底部安全区。 */
+.m-lab-host[data-touch-lab="true"] .m-lab-pane-wrap:has(> .cargo-box-lab) { padding: 0; }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-topbar[data-setup="true"] .cargo-setup-actions {
+  flex: 1 0 100%;
+  justify-content: space-between;
+}
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-topbar[data-setup="true"] .cargo-setup-toggle { flex: 1 0 100%; }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-topbar[data-setup="true"] { max-height: 42dvh; }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-panel-head { font-size: var(--fs-title); }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-panel-body { padding: 10px 14px; }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-panel { border-radius: 0; }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-panel .ant-btn-text { color: var(--brand); }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-canvas-toolbar { max-height: 32dvh; }
+.m-lab-host .cargo-box-lab[data-compact="true"] { gap: 0; }
+.m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-topbar .cargo-setup-actions { flex: none; }
+.cargo-box-lab[data-compact="true"] .cargo-box-topbar[data-setup="false"] .ant-space-item:has(.cargo-new) { display: none; }
+.cargo-box-lab[data-compact="true"] .cargo-box-topbar .cargo-setup-toggle {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1;
+  padding-inline: 8px;
+  justify-content: space-between;
+}
+.cargo-box-lab[data-compact="true"] .cargo-box-topbar[data-setup="false"] .cargo-setup-options { display: none; }
+.cargo-box-lab[data-compact="true"] .cargo-box-topbar[data-setup="true"] .cargo-setup-options { order: 2; }
+.cargo-box-lab[data-compact="true"] .cargo-box-topbar .ant-space-item:has(.text-caption.text-3) { display: none; }
+.cargo-box-lab[data-compact="true"] .cargo-view-switch { flex: 1; min-width: min(100%, 340px); }
+.cargo-box-lab[data-compact="true"] .cargo-view-switch .ant-segmented { flex: 1; }
+.cargo-box-lab[data-compact="true"] .cargo-view-switch .ant-segmented-group { justify-content: space-between; }
+.m-lab-host [data-compact="true"] .cargo-box-canvas-toolbar .ant-segmented-item-label {
+  min-height: 34px;
+  line-height: 34px;
+  padding-inline: 7px;
+  font-size: var(--fs-body);
+}
+.cargo-touch-tools {
+  display: flex;
+  gap: var(--touch-gap);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex: 1 0 min(100%, 332px);
+}
+.cargo-touch-tools .cargo-slice-control { flex: 1 0 min(100%, 280px); padding-inline: 8px; }
+.cargo-touch-tools .cargo-slice-control > .ant-space-item:nth-child(2) { flex: 1; padding-inline: 8px; }
+.cargo-touch-tools .ant-input-number { min-height: 36px; align-items: center; }
+.cargo-display-settings, .dock-play-settings { display: grid; gap: 10px; min-width: 176px; }
+:is(.cargo-display-settings,.dock-play-settings) :is(.ant-btn,.ant-segmented-item-label) {
+  min-height: 38px;
+  line-height: 36px;
+}
+.cargo-display-settings .ant-segmented-item, .dock-play-settings .ant-segmented-item { flex: 1; }
+.cargo-box-lab[data-compact="true"] .cargo-box-bottom.is-collapsed .cargo-door-actions > .ant-space-item:not(:last-child),
+.cargo-box-lab[data-compact="true"]:has(.cargo-box-main:not(.is-demo):not([data-pane="画布"])) .cargo-box-bottom {
+  display: none;
+}
+.cargo-box-lab[data-compact="true"] .cargo-box-bottom { border-radius: 0; }
+.cargo-box-lab[data-compact="true"] .cargo-box-panel-body :is(.ant-input-number,.ant-input,.ant-select) { min-height: 38px; }
+.cargo-box-lab[data-compact="true"] .cargo-box-panel-body .ant-input-number-input { font-size: 16px; min-height: 36px; }
+.cargo-box-lab[data-compact="true"] .cargo-box-tree-item { min-height: 44px; }
+
+/* 看图时使用原图，缩小到手机宽度后可直接核对当前切面的读数。 */
+.cargo-touch-sheet { display: flex; height: 100%; flex-direction: column; }
+.cargo-touch-sheet .cargo-drawing { flex: 1; min-height: 0; position: relative; }
+.cargo-touch-sheet .cargo-drawing:not(.is-zoomed) { padding-bottom: 28px; }
+.cargo-touch-sheet .cargo-drawing:not(.is-zoomed)::after {
+  content: '点按图纸放大';
+  position: absolute;
+  bottom: 6px;
+  right: 10px;
+  padding: 3px 7px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass);
+  color: var(--text-2);
+  font-size: var(--fs-aux);
+}
+.cargo-section-readout, .cargo-sheet-index {
+  max-height: 52%;
+  overflow-y: auto;
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-default);
+  background: var(--surface-2);
+}
+.cargo-section-readout h3 { font-size: var(--fs-title); margin: 4px 0 8px; color: var(--brand); }
+.cargo-section-readout dl, .cargo-section-readout dd { margin: 0; }
+.cargo-section-readout dl > div,.cargo-sheet-index button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-default);
+}
+.cargo-section-readout dt { flex: none; color: var(--text-2); }
+.cargo-section-readout dd { margin-left: auto; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.cargo-sheet-index button { width: 100%; min-height: 48px; color: var(--text-2); background: none; border-width: 1px 0 0; }
+.cargo-sheet-index button:first-child { border: 0; }
+.cargo-sheet-index strong { color: var(--brand); margin-right: auto; }
+.cargo-touch-sheet:has(.is-zoomed) > :not(.cargo-drawing),
+.m-lab-host[data-cargo-focus="true"] .cargo-touch-sheet > :not(.cargo-drawing) { display: none; }
+
+/* 月台：播放与时间读数同排。调试参数只在对应模式展开。 */
+.m-lab-host .dock-workspace[data-compact="true"] .dock-topbar { gap: 6px; padding: 5px 8px; flex-wrap: nowrap; }
+.dock-workspace[data-compact="true"] .dock-topbar .dock-title { display: none; }
+.dock-workspace[data-compact="true"] .dock-topbar > div:first-child { flex: 1; min-width: 0; }
+.dock-workspace[data-compact="true"] .dock-topbar > div:first-child .ant-btn { max-width: 100%; }
+.dock-workspace[data-compact="true"] .dock-playback { padding: 6px 10px; }
+.dock-touch-play { display: flex; align-items: center; gap: var(--touch-gap); margin-bottom: 7px; }
+.dock-stage { flex: 1; min-width: 0; display: grid; text-align: center; color: var(--text-2); font-size: var(--fs-aux); }
+.dock-stage strong { font-size: var(--fs-body); color: var(--brand); }
+.dock-stage span { font-variant-numeric: tabular-nums; }
+.dock-workspace[data-compact="true"] .dock-debug { max-height: 35dvh; overflow-y: auto; }
+.dock-workspace[data-compact="true"] .dock-debug > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.m-lab-host[data-dock-fullscreen="false"] .dock-workspace[data-compact="true"]:not([data-pane="画布"]) :is(.dock-debug,.dock-playback:not(:has(.ant-btn-dangerous))) { display: none; }
+@media (max-height: 520px) {
+  .cargo-touch-sheet > :not(.cargo-drawing),
+  .cargo-touch-sheet .cargo-drawing:not(.is-zoomed)::after { display: none; }
+  .cargo-touch-sheet .cargo-drawing:not(.is-zoomed) { padding-bottom: 0; }
+  .m-lab-host [data-compact="true"] :is(.cargo-pane-tabs,.dock-tabs) { padding-block: 2px; }
+}
+
+.dock-scenario-menu .ant-dropdown-menu {
+  max-height: min(68dvh, 520px);
+  max-width: calc(100vw - 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dock-scenario-menu .ant-dropdown-menu .ant-dropdown-menu-item { min-height: 42px; white-space: normal; }
+.dock-workspace[data-compact="true"] .dock-pane,
+.cargo-box-lab[data-compact="true"] .cargo-box-panel {
+  --fs-caption: var(--fs-body);
+  --fs-micro: var(--fs-aux);
+  font-size: var(--fs-body);
+}
+.m-lab-host [data-compact="true"] :is(.dock-pane,.cargo-box-panel,.dock-debug) :is(.ant-btn-sm,.ant-segmented-item-label) {
+  min-height: 36px;
+  line-height: 34px;
+}
+.dock-workspace[data-compact="true"] .dock-pane :is(.ant-input,.ant-input-number-input),
+.cargo-touch-tools .ant-input-number-input {
+  min-height: 36px;
+  font-size: 16px;
+}
+.dock-workspace[data-compact="true"] .dock-field { padding: 5px 6px; }
+.dock-workspace[data-compact="true"] .dock-field > div:first-child { height: auto; min-height: 40px; }
+.dock-workspace[data-compact="true"] .dock-field [title] { white-space: normal; }
+.dock-workspace[data-compact="true"] .dock-field-quality {
+  width: auto;
+  min-height: 38px;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  background: var(--surface-3);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-aux);
+  color: var(--text-2);
+}
+.dock-workspace[data-compact="true"] .dock-quality-label { display: inline; }
+.dock-workspace[data-compact="true"] .dock-field .ant-slider { margin-block: 9px; }
+.dock-workspace[data-compact="true"] .dock-field + .dock-field { border-top-color: var(--border-default); }
+.dock-workspace[data-compact="true"] .dock-pane.right section dd { font-size: var(--fs-section); }
+.m-lab-host[data-touch-lab="true"] .m-lab-host-topbar { gap: 4px; }
+.m-lab-host[data-touch-lab="true"] .m-lab-host-right { gap: 4px; }
+.m-lab-host[data-touch-lab="true"] .m-lab-host-ctrl-btn { padding-inline: 8px; }
+@container (min-width: 541px) and (max-width: 899px) {
+  .cargo-box-lab[data-compact="true"] .cargo-touch-tools:has(.cargo-slice-control) { flex-basis: 100%; }
+}
+@container (max-width: 540px) {
+  .cargo-box-lab[data-compact="true"] .cargo-setup-name { display: none; }
+  .cargo-touch-tools .cargo-slice-control { flex-basis: 100%; }
+}
+@container (max-width: 378px) {
+  .cargo-box-lab[data-compact="true"] .cargo-other-label { display: none; }
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-canvas-toolbar .ant-segmented-item-label {
+    font-size: var(--fs-aux);
+    padding-inline: 4px;
+  }
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-topbar .ant-btn { padding-inline: 6px; }
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-bottom .ant-segmented-item-label { padding-inline: 4px; }
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-box-bottom { padding-inline: 6px; }
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-touch-tools .ant-btn { padding-inline: 5px; gap: 3px; }
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-touch-tools .ant-btn-icon,
+  .m-lab-host .cargo-box-lab[data-compact="true"] .cargo-setup-actions .ant-btn:not(.ant-btn-icon-only) .ant-btn-icon { display: none; }
+  .m-lab-host .dock-workspace[data-compact="true"] .dock-topbar .ant-btn { padding-inline: 6px; gap: 4px; }
+}
+@media (max-width: 365px) {
+  .m-lab-host[data-touch-lab="true"] .m-lab-host-ctrl-btn { font-size: var(--fs-aux); padding-inline: 6px; }
+  .m-lab-host[data-touch-lab="true"] .m-lab-host-ctrl-btn svg { display: none; }
+  .m-lab-host[data-touch-lab="true"] .m-switcher-pill { padding-inline: 6px; }
+}
+@media (max-height: 700px) {
+  .m-lab-host[data-touch-lab="true"] .dock-workspace:has(.dock-debug) .dock-3d .dock-joint { display: none; }
+}

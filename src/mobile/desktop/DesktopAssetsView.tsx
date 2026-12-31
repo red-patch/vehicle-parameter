@@ -32,6 +32,8 @@ import {
     IconStar,
 } from '../components/Icons';
 import type { ConnectionPhase } from '../components/ModuleSwitcher';
+import { useScrollRestore } from '../hooks/useScrollRestore';
+import { loadSessionSnapshot, patchAssetDetailSession, patchAssetListSession } from '../sessionContinuity';
 import {
     compareZhCN,
     fetchMobileAssetDetailCached,
@@ -130,14 +132,24 @@ const DesktopAssetInspector: React.FC<DesktopAssetInspectorProps> = ({
     onNotify,
 }) => {
     const summary = resolved?.asset;
-    const [tab, setTab] = useState<'params' | 'history'>('params');
-    const [paramQuery, setParamQuery] = useState('');
+    const [initialDetailSession] = useState(() => loadSessionSnapshot().assetDetail);
+    const [tab, setTab] = useState<'params' | 'history'>(initialDetailSession.tab);
+    const [paramQuery, setParamQuery] = useState(initialDetailSession.query);
     const deferredQuery = useDeferredValue(paramQuery);
-    const [hideEmpty, setHideEmpty] = useState(true);
+    const [hideEmpty, setHideEmpty] = useState(initialDetailSession.hideEmpty);
     const [paramCols, setParamCols] = useState<1 | 2>(2);
-    const [selectedGroupId, setSelectedGroupId] = useState('');
+    const [selectedGroupId, setSelectedGroupId] = useState(initialDetailSession.selectedGroupId);
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
     const [labMenuOpen, setLabMenuOpen] = useState(false);
+
+    useEffect(() => {
+        patchAssetDetailSession({
+            tab,
+            query: paramQuery,
+            hideEmpty,
+            selectedGroupId,
+        });
+    }, [tab, paramQuery, hideEmpty, selectedGroupId]);
 
     const [loadState, setLoadState] = useState<{
         file: string;
@@ -361,6 +373,16 @@ const DesktopAssetInspector: React.FC<DesktopAssetInspectorProps> = ({
             setCollapsed(next);
         }
     };
+
+    const detailScrollRef = useScrollRestore<HTMLDivElement>(
+        `desktop:asset-detail:${fileName}:${tab}`,
+        {
+            ready:
+                tab === 'params'
+                    ? Boolean(loadState.detail) && !loadState.loading
+                    : historyState.loaded && !historyState.loading,
+        },
+    );
 
     return (
         <div className="d-detail-pane">
@@ -600,7 +622,7 @@ const DesktopAssetInspector: React.FC<DesktopAssetInspectorProps> = ({
                 </div>
             )}
 
-            <div className="d-detail-scroll">
+            <div ref={detailScrollRef} className="d-detail-scroll">
                 {tab === 'history' ? (
                     historyState.loading ? (
                         <div className="d-empty">正在读取版本历史时间线…</div>
@@ -824,19 +846,53 @@ const DesktopAssetsView: React.FC<DesktopAssetsViewProps> = ({
     onAuthRevoked,
     onNotify,
 }) => {
+    const [initialListSession] = useState(() => loadSessionSnapshot().assetList);
     const [facetRailOpen, setFacetRailOpen] = useState(true);
-    const [displayMode, setDisplayMode] = useState<DisplayMode>('split');
-    const [query, setQuery] = useState('');
+    const [displayMode, setDisplayMode] = useState<DisplayMode>(initialListSession.displayMode);
+    const [query, setQuery] = useState(initialListSession.query);
     const deferredQuery = useDeferredValue(query);
-    const [onlyStarred, setOnlyStarred] = useState(false);
-    const [onlyKeyVehicle, setOnlyKeyVehicle] = useState(false);
-    const [includeSuperseded, setIncludeSuperseded] = useState(false);
-    const [familyFilter, setFamilyFilter] = useState('');
-    const [mfrFilter, setMfrFilter] = useState('');
-    const [batteryFilter, setBatteryFilter] = useState('');
-    const [levelFilter, setLevelFilter] = useState('');
-    const [sortBy, setSortBy] = useState<SortMode>('updated');
+    const [onlyStarred, setOnlyStarred] = useState(initialListSession.onlyStarred);
+    const [onlyKeyVehicle, setOnlyKeyVehicle] = useState(initialListSession.onlyKeyVehicle);
+    const [includeSuperseded, setIncludeSuperseded] = useState(initialListSession.includeSuperseded);
+    const [familyFilter, setFamilyFilter] = useState(initialListSession.familyFilter);
+    const [mfrFilter, setMfrFilter] = useState(initialListSession.mfrFilter);
+    const [batteryFilter, setBatteryFilter] = useState(initialListSession.batteryFilter);
+    const [levelFilter, setLevelFilter] = useState(initialListSession.levelFilter);
+    const [sortBy, setSortBy] = useState<SortMode>(initialListSession.sortBy);
     const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+
+    useEffect(() => {
+        patchAssetListSession({
+            displayMode,
+            query,
+            onlyStarred,
+            onlyKeyVehicle,
+            includeSuperseded,
+            familyFilter,
+            mfrFilter,
+            batteryFilter,
+            levelFilter,
+            sortBy,
+        });
+    }, [
+        displayMode,
+        query,
+        onlyStarred,
+        onlyKeyVehicle,
+        includeSuperseded,
+        familyFilter,
+        mfrFilter,
+        batteryFilter,
+        levelFilter,
+        sortBy,
+    ]);
+
+    const masterScrollRef = useScrollRestore<HTMLDivElement>('desktop:assets-list', {
+        ready: resolvedAssets.length > 0 && displayMode === 'split',
+    });
+    const tableScrollRef = useScrollRestore<HTMLDivElement>('desktop:assets-table', {
+        ready: resolvedAssets.length > 0 && displayMode === 'table',
+    });
     const [tableDrawerOpen, setTableDrawerOpen] = useState(false);
     const [showAllFamilies, setShowAllFamilies] = useState(false);
     const [showAllMfrs, setShowAllMfrs] = useState(false);
@@ -1422,7 +1478,7 @@ const DesktopAssetsView: React.FC<DesktopAssetsViewProps> = ({
                 {displayMode === 'split' ? (
                     <div className="d-split-pane">
                         <section className="d-master-pane" aria-label="车型列表">
-                            <div className="d-master-scroll">
+                            <div ref={masterScrollRef} className="d-master-scroll">
                                 {loadingAssets && resolvedAssets.length === 0 ? (
                                     <div className="d-empty">正在加载车型资产目录…</div>
                                 ) : displayed.length === 0 ? (
@@ -1538,7 +1594,7 @@ const DesktopAssetsView: React.FC<DesktopAssetsViewProps> = ({
                     </div>
                 ) : (
                     <div className="d-split-pane">
-                        <div className="d-table-wrap">
+                        <div ref={tableScrollRef} className="d-table-wrap">
                             {loadingAssets && resolvedAssets.length === 0 ? (
                                 <div className="d-empty">正在加载车型资产目录…</div>
                             ) : displayed.length === 0 ? (

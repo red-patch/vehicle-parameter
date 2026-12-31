@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { LayoutOverride } from '../hooks/useMobileViewport';
 import {
     formatBytesMB,
@@ -24,7 +24,9 @@ import {
     IconLayoutSplit,
     IconLink,
     IconRefresh,
+    IconSearch,
     IconSettings,
+    IconSliders,
     IconSurvey,
 } from './Icons';
 
@@ -105,64 +107,217 @@ export interface SpaceRailLabContext {
     showImport: boolean;
     showFullscreen: boolean;
     isFullscreen: boolean;
+    showLayoutToggle?: boolean;
+    layoutToggleLabel?: string;
+    layoutToggleActive?: boolean;
+    showResultToggle?: boolean;
+    resultToggleLabel?: string;
+    resultToggleActive?: boolean;
     onOpenSwitcher: () => void;
     onOpenImport: () => void;
     onToggleFullscreen: () => void;
+    onToggleLayout?: () => void;
+    onToggleResult?: () => void;
 }
 
-export function SpaceRail({ active, onSelect, onSettings, labContext = null }: {
+export function SpaceRail({
+    active,
+    phase = 'ready',
+    hasNewBuild = false,
+    onSelect,
+    onSettings,
+    onOpenQuickSearch,
+    labContext = null,
+}: {
     active: MobileSpace;
+    phase?: ConnectionPhase;
+    hasNewBuild?: boolean;
     onSelect: (space: MobileSpace) => void;
     onSettings: () => void;
+    onOpenQuickSearch?: () => void;
     labContext?: SpaceRailLabContext | null;
 }) {
+    const [toolsOpen, setToolsOpen] = useState(false);
+    const popoverVisible = Boolean(labContext && toolsOpen);
+
+    useEffect(() => {
+        if (!popoverVisible) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setToolsOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [popoverVisible]);
+
+    const runPopoverAction = (action: () => void) => {
+        setToolsOpen(false);
+        action();
+    };
+
     return (
-        <nav className="m-space-rail" aria-label="工作空间">
-            {labContext && (
+        <>
+            {popoverVisible && labContext && (
                 <>
-                    <button
-                        type="button"
-                        className="m-space-rail-action"
-                        aria-label={`切换模块，当前 ${labContext.activeLabLabel}`}
-                        onClick={labContext.onOpenSwitcher}
+                    <div
+                        className="m-rail-popover-backdrop"
+                        role="presentation"
+                        onClick={() => setToolsOpen(false)}
+                    />
+                    <div
+                        className="m-rail-popover"
+                        role="menu"
+                        aria-label={`${labContext.activeLabLabel} 工具`}
                     >
-                        <IconGrid size={18} />
-                        <span>模块</span>
-                    </button>
-                    {labContext.showImport && !labContext.isFullscreen && (
+                        <div className="m-rail-popover-head">
+                            <span>{labContext.activeLabLabel}</span>
+                            <button
+                                type="button"
+                                className="m-rail-popover-close"
+                                aria-label="关闭工具面板"
+                                onClick={() => setToolsOpen(false)}
+                            >
+                                <IconClose size={13} />
+                            </button>
+                        </div>
                         <button
                             type="button"
-                            className="m-space-rail-action"
-                            aria-label="导入车型"
-                            onClick={labContext.onOpenImport}
+                            role="menuitem"
+                            className="m-rail-popover-item"
+                            onClick={() => runPopoverAction(labContext.onOpenSwitcher)}
                         >
-                            <IconAssets size={18} />
-                            <span>导入</span>
+                            <IconGrid size={16} />
+                            <span>切换实验室</span>
                         </button>
-                    )}
-                    {labContext.showFullscreen && (
-                        <button
-                            type="button"
-                            className="m-space-rail-action"
-                            aria-pressed={labContext.isFullscreen}
-                            aria-label={labContext.isFullscreen ? '退出全屏' : '全屏'}
-                            onClick={labContext.onToggleFullscreen}
-                        >
-                            <IconLayoutSplit size={18} />
-                            <span>{labContext.isFullscreen ? '退出' : '全屏'}</span>
-                        </button>
-                    )}
-                    <span className="m-space-rail-divider" aria-hidden="true" />
+                        {labContext.showImport && !labContext.isFullscreen && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className="m-rail-popover-item"
+                                onClick={() => runPopoverAction(labContext.onOpenImport)}
+                            >
+                                <IconAssets size={16} />
+                                <span>导入车型</span>
+                            </button>
+                        )}
+                        {labContext.showLayoutToggle && labContext.layoutToggleLabel && labContext.onToggleLayout && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                aria-pressed={labContext.layoutToggleActive}
+                                className="m-rail-popover-item"
+                                onClick={() => runPopoverAction(labContext.onToggleLayout!)}
+                            >
+                                <IconLayoutSplit size={16} />
+                                <span>{labContext.layoutToggleLabel}</span>
+                            </button>
+                        )}
+                        {labContext.showResultToggle && labContext.resultToggleLabel && labContext.onToggleResult && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                aria-pressed={labContext.resultToggleActive}
+                                className="m-rail-popover-item"
+                                onClick={() => runPopoverAction(labContext.onToggleResult!)}
+                            >
+                                <IconGauge size={16} />
+                                <span>{labContext.resultToggleLabel}</span>
+                            </button>
+                        )}
+                        {labContext.showFullscreen && (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                aria-pressed={labContext.isFullscreen}
+                                className="m-rail-popover-item"
+                                onClick={() => runPopoverAction(labContext.onToggleFullscreen)}
+                            >
+                                <IconLayoutSplit size={16} />
+                                <span>{labContext.isFullscreen ? '退出全屏' : '全屏画布'}</span>
+                            </button>
+                        )}
+                        {onOpenQuickSearch && (
+                            <>
+                                <span className="m-rail-popover-divider" aria-hidden="true" />
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="m-rail-popover-item"
+                                    onClick={() => runPopoverAction(onOpenQuickSearch)}
+                                >
+                                    <IconSearch size={16} />
+                                    <span>全局快搜</span>
+                                </button>
+                            </>
+                        )}
+                    </div>
                 </>
             )}
-            {spaces.map(([space, name, Icon]) => (
-                <button key={space} type="button" aria-current={active === space ? 'page' : undefined}
-                    onClick={() => onSelect(space)}>
-                    <Icon size={20} />{name}
-                </button>
-            ))}
-            <button type="button" onClick={onSettings}><IconSettings size={20} />设置</button>
-        </nav>
+            <nav className="m-space-rail" aria-label="工作空间">
+                <div className="m-rail-group">
+                    {spaces.map(([space, name, Icon]) => (
+                        <button
+                            key={space}
+                            type="button"
+                            className="m-rail-btn"
+                            aria-current={active === space ? 'page' : undefined}
+                            onClick={() => {
+                                setToolsOpen(false);
+                                onSelect(space);
+                            }}
+                        >
+                            <Icon size={19} />
+                            <span>{name}</span>
+                        </button>
+                    ))}
+                </div>
+                <span className="m-space-rail-divider" aria-hidden="true" />
+                <div className="m-rail-group m-rail-utils">
+                    {labContext ? (
+                        <button
+                            type="button"
+                            className="m-rail-btn m-rail-btn-util"
+                            aria-haspopup="menu"
+                            aria-expanded={popoverVisible}
+                            aria-label={`实验室工具，当前 ${labContext.activeLabLabel}`}
+                            onClick={() => setToolsOpen((v) => !v)}
+                        >
+                            <IconSliders size={18} />
+                            <span>工具</span>
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            className="m-rail-btn m-rail-btn-util"
+                            aria-label="全局快搜"
+                            onClick={() => onOpenQuickSearch?.()}
+                        >
+                            <IconSearch size={18} />
+                            <span>快搜</span>
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        className="m-rail-btn m-rail-btn-util"
+                        aria-label="设置"
+                        onClick={() => {
+                            setToolsOpen(false);
+                            onSettings();
+                        }}
+                    >
+                        <span className="m-rail-icon-wrap">
+                            <IconSettings size={18} />
+                            <span
+                                className={`m-rail-status-dot ${hasNewBuild ? 'm-rail-status-dot-update' : `m-switcher-dot-${phase}`}`}
+                                aria-hidden="true"
+                            />
+                        </span>
+                        <span>设置</span>
+                    </button>
+                </div>
+            </nav>
+        </>
     );
 }
 

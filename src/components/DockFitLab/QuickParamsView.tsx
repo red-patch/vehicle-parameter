@@ -71,7 +71,7 @@ const QuickParamsView: React.FC<QuickParamsViewProps> = ({
   return (
     <div className="space-y-2">
       <div className="text-3 px-1.5" style={{ fontSize: 'var(--fs-caption)' }}>
-        仅显示当前工况高频旋钮；点击行首色点切换 实测 / 估算 / 未知
+        点按行首标记可切换实测、估算或未知
       </div>
 
       <div

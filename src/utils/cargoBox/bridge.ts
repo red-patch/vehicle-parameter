@@ -3,6 +3,7 @@
 // 2. 车型资产 → 货箱设计（只读解析，标出缺失项与来源）
 // 3. 货箱设计 → 月台适配（显式传递尾门净宽/形式/扇厚/开角，禁止拿门扇高替代洞口净高）
 
+import { parseCargoInnerDimensions } from '../cargoInnerDimensions';
 import type { SheetData } from '../../types';
 import type {
   CargoBoxTransferPayload,
@@ -166,6 +167,7 @@ export function extractCargoTransferFromAsset(
   const name = productName || active[0]?.productName || sheet.fileName.replace(/\.json$/i, '');
   const sourceLabel = `车型资产 · ${name}`;
 
+  let combined: ReturnType<typeof parseCargoInnerDimensions>;
   let innerL: number | undefined;
   let innerW: number | undefined;
   let innerH: number | undefined;
@@ -180,13 +182,14 @@ export function extractCargoTransferFromAsset(
     const v = r.value;
     if (v === null || v === undefined || String(v).trim() === '') continue;
     const text = String(v).trim();
-    if (/货厢内长|厢体内长/.test(k) && !innerL) {
+    combined ??= parseCargoInnerDimensions(k, text);
+    if (/货[厢箱]内长|厢体内长/.test(k) && !innerL) {
       const n = parseFirstNum(text);
       if (n && n > 500) { innerL = Math.round(n); mapped.push({ field: '主体内长', value: `${innerL} mm`, source: sourceLabel }); }
-    } else if (/货厢内宽|厢体内宽/.test(k) && !innerW) {
+    } else if (/货[厢箱]内宽|厢体内宽/.test(k) && !innerW) {
       const n = parseFirstNum(text);
       if (n && n > 500) { innerW = Math.round(n); mapped.push({ field: '主体内宽', value: `${innerW} mm`, source: sourceLabel }); }
-    } else if (/货厢内高|厢体内高/.test(k) && !innerH) {
+    } else if (/货[厢箱]内高|厢体内高/.test(k) && !innerH) {
       const n = parseFirstNum(text);
       if (n && n > 500) { innerH = Math.round(n); mapped.push({ field: '主体内高', value: `${innerH} mm`, source: sourceLabel }); }
     } else if (/尾门货台高度|货台离地高度|地板离地高度/.test(k) && !floorH) {
@@ -201,6 +204,14 @@ export function extractCargoTransferFromAsset(
     }
   }
 
+  if (combined) {
+    if (!innerL) mapped.push({ field: '主体内长', value: `${combined.length} mm`, source: sourceLabel });
+    if (!innerW) mapped.push({ field: '主体内宽', value: `${combined.width} mm`, source: sourceLabel });
+    if (!innerH) mapped.push({ field: '主体内高', value: `${combined.height} mm`, source: sourceLabel });
+    innerL ??= combined.length;
+    innerW ??= combined.width;
+    innerH ??= combined.height;
+  }
   const missing: string[] = [];
   if (!innerL) missing.push('货厢内长');
   if (!innerW) missing.push('货厢内宽');

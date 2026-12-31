@@ -113,8 +113,9 @@ export const MOBILE_LABS: readonly MobileLabMeta[] = [
 
 const LAB_MAP = new Map<MobileLabId, MobileLabMeta>(MOBILE_LABS.map((l) => [l.id, l]));
 
-export const BATCH1_LAB_OPTIONS: ReadonlyArray<{ id: MobileLabId; label: string }> = [
+export const ASSET_LAB_OPTIONS: ReadonlyArray<{ id: MobileLabId; label: string }> = [
     { id: 'dock-fit', label: '月台适配' },
+    { id: 'cargo-box', label: '货箱设计' },
     { id: 'dynamics', label: '动力制动' },
     { id: 'battery', label: '电池续航' },
     { id: 'turning', label: '转弯半径' },

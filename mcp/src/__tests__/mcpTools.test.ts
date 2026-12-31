@@ -49,16 +49,26 @@ function parseTextJson(res: Awaited<ReturnType<Client['callTool']>>): Record<str
 }
 
 describe('VPW MCP end-to-end via InMemoryTransport', () => {
-    it('exposes strictly 19 read-only + ADAS scenario tools & 2 resources by default and serves all workflows', async () => {
+    it('exposes strictly read-only A-class + lab tools & 2 resources by default (no A-class governance writes)', async () => {
         const { client, close } = await connectClient(false);
         try {
             const toolsRes = await client.listTools();
             const names = toolsRes.tools.map(t => t.name).sort();
             expect(names).toEqual([
+                'delete_adas_scenario',
                 'get_adas_scenario',
                 'get_adas_scene_schema',
                 'list_adas_scenarios',
                 'save_adas_scenario',
+                'vpw_cargo_create_scheme',
+                'vpw_cargo_delete_scheme',
+                'vpw_cargo_evaluate',
+                'vpw_cargo_export_report',
+                'vpw_cargo_get_scheme',
+                'vpw_cargo_list_projects',
+                'vpw_cargo_list_templates',
+                'vpw_cargo_patch_scheme',
+                'vpw_cargo_render_drawing',
                 'vpw_compare_vehicles',
                 'vpw_compare_with_announcement',
                 'vpw_get_announcement_detail',
@@ -75,7 +85,7 @@ describe('VPW MCP end-to-end via InMemoryTransport', () => {
                 'vpw_search_vehicles',
                 'vpw_smart_extract',
             ]);
-            // 默认绝不注册任何写工具
+            // 默认绝不注册任何 A 类治理写工具
             expect(names.some(n => n.includes('apply') || n.includes('propose') || n.includes('rollback'))).toBe(false);
 
             const resList = await client.listResources();

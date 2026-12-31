@@ -61,7 +61,7 @@ const CompactParamRow: React.FC<CompactParamRowProps> = ({
 
   return (
     <div
-      className="px-1.5 py-0.5 rounded border transition-colors"
+      className="dock-field px-1.5 py-0.5 rounded border transition-colors"
       style={{
         borderColor: focused ? 'var(--brand)' : 'transparent',
         background: focused ? 'var(--brand-weak)' : 'transparent',
@@ -75,7 +75,7 @@ const CompactParamRow: React.FC<CompactParamRowProps> = ({
             <button
               type="button"
               aria-label={`${label}数据状态：${QUALITY_LABEL[quality]}`}
-              className="w-3.5 h-3.5 flex items-center justify-center shrink-0 rounded-full hover:bg-surface-hover"
+              className="dock-field-quality w-3.5 h-3.5 flex items-center justify-center shrink-0 rounded-full hover:bg-surface-hover"
               onClick={(e) => {
                 e.stopPropagation();
                 onQualityChange(QUALITY_CYCLE[quality]);
@@ -85,6 +85,7 @@ const CompactParamRow: React.FC<CompactParamRowProps> = ({
                 className="inline-block w-1.5 h-1.5 rounded-full"
                 style={{ backgroundColor: QUALITY_DOT_COLOR[quality] }}
               />
+              <span className="hidden dock-quality-label">{QUALITY_LABEL[quality]}</span>
             </button>
           </Tooltip>
           <span

@@ -9,6 +9,8 @@ import {
     shareOrDownloadHtmlReport,
     type CompareVehicleEntry,
 } from '../compareReport';
+import { useScrollRestore } from '../hooks/useScrollRestore';
+import { loadSessionSnapshot, patchCompareSession } from '../sessionContinuity';
 import { fetchAssetDetailsBatched, matchesLowercaseTokens, tokenizeSearchQuery } from '../searchHelpers';
 import {
     MAX_COMPARE_GROUPS,
@@ -117,6 +119,7 @@ const CompareCardsSection: React.FC<CompareCardsSectionProps> = React.memo(({
 ));
 
 interface CompareTableSectionProps {
+    wrapRef?: React.RefObject<HTMLDivElement | null>;
     rows: DisplayCompareRow[];
     entries: CompareVehicleEntry[];
     compactLabels: string[];
@@ -128,6 +131,7 @@ interface CompareTableSectionProps {
 }
 
 const CompareTableSection: React.FC<CompareTableSectionProps> = React.memo(({
+    wrapRef,
     rows,
     entries,
     compactLabels,
@@ -137,7 +141,7 @@ const CompareTableSection: React.FC<CompareTableSectionProps> = React.memo(({
     effectiveOnlyDiff,
     onOpenColMenu,
 }) => (
-    <div className="m-compare-wrap">
+    <div ref={wrapRef} className="m-compare-wrap">
         <table className={`m-compare-table ${shouldFreezePinnedCol ? 'm-compare-table-has-pinned' : ''}`}>
             <thead>
                 <tr>
@@ -242,15 +246,26 @@ const CompareView: React.FC<CompareViewProps> = ({
         error: null,
         usedOffline: false,
     });
+    const [initialSession] = useState(() => loadSessionSnapshot().compare);
     // 默认「仅看差异」（与桌面端一致，一眼直击核心差异）
-    const [onlyDiff, setOnlyDiff] = useState(true);
-    const [hideEmpty, setHideEmpty] = useState(true);
-    const [selectedGroupId, setSelectedGroupId] = useState('');
-    const [query, setQuery] = useState('');
+    const [onlyDiff, setOnlyDiff] = useState(initialSession.onlyDiff);
+    const [hideEmpty, setHideEmpty] = useState(initialSession.hideEmpty);
+    const [selectedGroupId, setSelectedGroupId] = useState(initialSession.selectedGroupId);
+    const [query, setQuery] = useState(initialSession.query);
     const deferredQuery = useDeferredValue(query);
     // 搜索、已选车型增删、导出报告收进可展开工具抽屉，默认释放 ~150px 顶部高度给对比正文
-    const [expanded, setExpanded] = useState(false);
+    const [expanded, setExpanded] = useState(initialSession.expanded);
     const reading = !desktopMode && compareList.length >= 2 && !expanded;
+
+    useEffect(() => {
+        patchCompareSession({
+            onlyDiff,
+            hideEmpty,
+            selectedGroupId,
+            query,
+            expanded,
+        });
+    }, [onlyDiff, hideEmpty, selectedGroupId, query, expanded]);
     const [toolsOpen, setToolsOpen] = useState(false);
     // 展示模式：桌面或宽屏多车默认全宽横向表格；窄屏 2 车默认表格，3+ 车默认逐项卡片
     const [viewModeOverride, setViewModeOverride] = useState<{ count: number; mode: 'table' | 'cards' } | null>(null);
@@ -538,6 +553,15 @@ const CompareView: React.FC<CompareViewProps> = ({
 
     const isTableFillMode =
         compareList.length >= 2 && !loading && !error && visibleRows.length > 0 && viewMode === 'table';
+
+    const tableWrapRef = useScrollRestore<HTMLDivElement>(
+        `compare:${activeCompareGroupId}:table`,
+        { ready: isTableFillMode },
+    );
+    const cardsScrollRef = useScrollRestore<HTMLElement>(
+        `compare:${activeCompareGroupId}:cards`,
+        { ready: !loading && !error && visibleRows.length > 0 && viewMode === 'cards' },
+    );
 
     return (
         <div className={`${isTableFillMode ? 'm-compare-page-table' : ''} ${embedded ? 'm-compare-embedded' : ''} ${desktopMode ? 'd-compare-view' : ''}`.trim() || undefined}>
@@ -832,7 +856,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                 </div>
             )}
 
-            <main className={`m-content ${isSplit ? 'm-content-wide' : ''}`} style={isTableFillMode ? undefined : { paddingTop: reading ? 2 : 8 }}>
+            <main ref={cardsScrollRef} className={`m-content ${isSplit ? 'm-content-wide' : ''}`} style={isTableFillMode ? undefined : { paddingTop: reading ? 2 : 8 }}>
                 {compareList.length < 2 ? (
                     <div className="m-empty">
                         <p style={{ margin: '0 0 14px' }}>
@@ -884,6 +908,7 @@ const CompareView: React.FC<CompareViewProps> = ({
                     /* 紧凑表格视图：宽屏支持「参数项 + 基准车」双列冻结，窄屏自动退化为仅置顶 */
                     <>
                         <CompareTableSection
+                            wrapRef={tableWrapRef}
                             rows={slicedDisplayRows}
                             entries={entries}
                             compactLabels={compactLabels}

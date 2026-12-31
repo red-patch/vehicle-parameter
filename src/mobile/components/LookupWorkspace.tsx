@@ -25,6 +25,7 @@ import { IconLink, IconRefresh, IconSearch } from './Icons';
 interface LookupWorkspaceProps {
     switcherTrigger: React.ReactNode;
     versionBadge?: React.ReactNode;
+    hasRightRail?: boolean;
     lookupView: LookupSubView;
     isSplit: boolean;
     phase: ConnectionPhase;
@@ -87,6 +88,7 @@ interface LookupWorkspaceProps {
 const LookupWorkspace: React.FC<LookupWorkspaceProps> = ({
     switcherTrigger,
     versionBadge,
+    hasRightRail = false,
     lookupView,
     isSplit,
     phase,
@@ -416,11 +418,13 @@ const LookupWorkspace: React.FC<LookupWorkspaceProps> = ({
 
     return (
         <div className="m-lookup-shell">
-            <header className="m-lookup-topbar">
-                <div className="m-lookup-topbar-left">
-                    {switcherTrigger}
-                    {versionBadge}
-                </div>
+            <header className={`m-lookup-topbar ${switcherTrigger ? '' : 'm-lookup-topbar-no-switcher'}`}>
+                {(switcherTrigger || versionBadge) && (
+                    <div className="m-lookup-topbar-left">
+                        {switcherTrigger}
+                        {versionBadge}
+                    </div>
+                )}
 
                 <nav className="m-lookup-subnav" aria-label="查数与资料切换">
                     <button
@@ -474,15 +478,17 @@ const LookupWorkspace: React.FC<LookupWorkspaceProps> = ({
                 </nav>
 
                 <div className="m-lookup-topbar-right">
-                    <button
-                        type="button"
-                        className={isSplit ? 'm-qsearch-trigger-wide' : 'm-icon-btn'}
-                        aria-label="全局快搜"
-                        onClick={onOpenQuickSearch}
-                    >
-                        <IconSearch size={15} />
-                        {isSplit && <span>快搜</span>}
-                    </button>
+                    {!hasRightRail && (
+                        <button
+                            type="button"
+                            className={isSplit ? 'm-qsearch-trigger-wide' : 'm-icon-btn'}
+                            aria-label="全局快搜"
+                            onClick={onOpenQuickSearch}
+                        >
+                            <IconSearch size={15} />
+                            {isSplit && <span>快搜</span>}
+                        </button>
+                    )}
                     <button
                         type="button"
                         className="m-icon-btn"

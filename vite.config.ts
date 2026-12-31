@@ -94,6 +94,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [react(), tauriMock(), devBuildStampPlugin(initialBuildId)],
     build: {
+      reportCompressedSize: false,
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
         output: {

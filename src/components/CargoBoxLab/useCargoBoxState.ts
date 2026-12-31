@@ -117,6 +117,24 @@ export function useCargoBoxState() {
   const saveTimerRef = useRef<number | null>(null);
   const pendingSchemeRef = useRef<CargoScheme | null>(null);
   const mountedRef = useRef(true);
+  const saveStatusRef = useRef<CargoSaveStatus>('saved');
+  const lastRefreshAtRef = useRef(0);
+  const lastSignatureRef = useRef('');
+  const activeIdsRef = useRef({ projectId: '', schemeId: '' });
+
+  useEffect(() => {
+    saveStatusRef.current = saveStatus;
+  }, [saveStatus]);
+
+  useEffect(() => {
+    activeIdsRef.current = { projectId: activeProjectId, schemeId: activeSchemeId };
+  }, [activeProjectId, activeSchemeId]);
+
+  useEffect(() => {
+    const pSig = projects.map((p) => `${p.id}@${p.updatedAt}`).sort().join('|');
+    const sSig = schemes.map((s) => `${s.projectId}/${s.id}@${s.updatedAt}`).sort().join('|');
+    lastSignatureRef.current = `${pSig}||${sSig}`;
+  }, [projects, schemes]);
 
   const reportSaveError = useCallback((action: string, err: unknown) => {
     const detail = err instanceof Error ? err.message : String(err);
@@ -177,6 +195,70 @@ export function useCargoBoxState() {
       alive = false;
     };
   }, [assetLibraryPath, reportSaveError]);
+
+  // 窗口聚焦 / 页面重新可见时自动检测磁盘或远端变更（MCP 远程/本地写入后切回即见）
+  const refreshFromDisk = useCallback(() => {
+    const now = Date.now();
+    if (now - lastRefreshAtRef.current < 1500) return;
+    if (
+      pendingSchemeRef.current !== null
+      || dragSnapshotRef.current !== null
+      || saveStatusRef.current === 'saving'
+    ) {
+      return;
+    }
+    lastRefreshAtRef.current = now;
+    void loadCargoWorkspace({ libraryPath: assetLibraryPath })
+      .then((bundle) => {
+        if (!mountedRef.current) return;
+        if (
+          pendingSchemeRef.current !== null
+          || dragSnapshotRef.current !== null
+          || saveStatusRef.current === 'saving'
+        ) {
+          return;
+        }
+        if (bundle.projects.length === 0 || bundle.schemes.length === 0) return;
+        const pSig = bundle.projects.map((p) => `${p.id}@${p.updatedAt}`).sort().join('|');
+        const sSig = bundle.schemes.map((s) => `${s.projectId}/${s.id}@${s.updatedAt}`).sort().join('|');
+        const sig = `${pSig}||${sSig}`;
+        if (sig === lastSignatureRef.current) return;
+        lastSignatureRef.current = sig;
+        setProjects(bundle.projects);
+        setSchemes(bundle.schemes);
+        setTemplates(bundle.templates);
+        const cur = activeIdsRef.current;
+        const schemeHit = cur.schemeId
+          ? bundle.schemes.find((s) => s.id === cur.schemeId)
+          : undefined;
+        const projHit = (schemeHit
+          ? bundle.projects.find((p) => p.id === schemeHit.projectId)
+          : undefined)
+          ?? (cur.projectId ? bundle.projects.find((p) => p.id === cur.projectId) : undefined)
+          ?? bundle.projects[0];
+        const nextScheme = schemeHit
+          ?? bundle.schemes.find((s) => s.projectId === projHit.id)
+          ?? bundle.schemes[0];
+        setActiveProjectId(projHit.id);
+        setActiveSchemeId(nextScheme.id);
+      })
+      .catch(() => {
+        // 静默忽略后台刷新失败，不影响当前编辑态
+      });
+  }, [assetLibraryPath]);
+
+  useEffect(() => {
+    const onFocus = () => refreshFromDisk();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshFromDisk();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshFromDisk]);
 
   // 记住上次打开的项目、方案、视图与工作模式，重启后接回现场
   useEffect(() => {

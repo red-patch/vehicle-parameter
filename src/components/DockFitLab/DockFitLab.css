@@ -96,3 +96,19 @@
     flex-wrap: wrap;
   }
 }
+
+/* 以实际画布宽度避让读数，展开左右面板也不相互遮挡。 */
+.dock-3d { container: dockScene / inline-size; }
+@container dockScene (max-width: 545px) {
+  .dock-3d .dock-cameras { top: auto; bottom: 8px; right: 8px; }
+  .dock-3d .dock-legend { display: none; }
+  .dock-3d .dock-readings { max-width: calc(100cqw - 20px); }
+}
+@container (max-width: 540px) {
+  .dock-workspace .dock-topbar > div:first-child { flex: 1; min-width: 0; }
+  .dock-topbar > div:first-child .ant-btn { max-width: 100%; }
+  .dock-workspace .dock-topbar { gap: 6px; padding: 6px 8px; }
+  .dock-workspace .dock-playback .dock-play-controls { gap: 6px; }
+  .dock-playback .dock-play-controls > div:first-child { display: contents; }
+  .dock-workspace .dock-joint { height: clamp(100px, 15dvh, 136px); }
+}

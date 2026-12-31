@@ -434,6 +434,7 @@ const CameraRig = ({
 }) => {
   const { camera, size, gl } = useThree();
   const sizeRef = useRef(size);
+  const compact = !!gl.domElement.closest('.dock-workspace[data-compact="true"]');
 
   const center = presetSignal.preset === 'lift' ? pose.vehicleRearCenter : null;
   const cx = (center?.[0] ?? 0) / 1000;
@@ -476,6 +477,11 @@ const CameraRig = ({
       camera.position.set(0.2, 7.2, 0.01);
       ctrl.target.set(0.2, 1.0, 0);
     }
+    // 手机等轴视角同时容纳倒车起点和月台边缘，播放时不随车移动镜头。
+    if (compact && !extent && presetSignal.preset === 'iso') {
+      ctrl.target.set(1.7, 1.1, 0);
+      camera.position.set(-2.3, 4.8, 7.4);
+    }
     if (extent && presetSignal.preset !== 'lift' && presetSignal.preset !== 'slot') {
       const dx = Math.max(1.2, extent / 2 - 1);
       ctrl.target.x += dx;
@@ -491,7 +497,7 @@ const CameraRig = ({
         .add(ctrl.target);
     }
     ctrl.update();
-  }, [extent, camera, presetSignal, hasSize, cx, cy, cz]);
+  }, [extent, camera, presetSignal, hasSize, cx, cy, cz, compact]);
 
   return (
     <OrbitControls
@@ -500,7 +506,7 @@ const CameraRig = ({
       enableDamping
       dampingFactor={0.08}
       minDistance={1.0}
-      maxDistance={20}
+      maxDistance={compact ? 40 : 20}
     />
   );
 };

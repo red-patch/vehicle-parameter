@@ -34,6 +34,8 @@ import {
   removeSurveyManifest,
   upsertSurveyManifest,
 } from '../survey/surveyStore';
+import { useScrollRestore } from '../hooks/useScrollRestore';
+import { loadSessionSnapshot, patchSurveySession } from '../sessionContinuity';
 import { useFieldRecorder, type FieldRecorderStatus, type FinalizedDirectRecording } from '../survey/useFieldRecorder';
 import { useSurveyExport } from '../survey/useSurveyExport';
 import { useSurveyImport } from '../survey/useSurveyImport';
@@ -64,10 +66,11 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
   onSendSubjectToDockFit,
   onNotify,
 }) => {
+  const [initialSession] = useState(() => loadSessionSnapshot().survey);
   const [projects, setProjects] = useState<SurveyManifestV1[]>(() => loadSurveyManifests());
   const [cacheClearedIds, setCacheClearedIds] = useState<Set<string>>(() => loadCacheClearedProjectIds());
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<DetailTab>('timeline');
+  const [activeId, setActiveId] = useState<string | null>(initialSession.activeProjectId);
+  const [detailTab, setDetailTab] = useState<DetailTab>(initialSession.detailTab);
 
   const [thumbState, setThumbState] = useState<{ projectId: string | null; map: Record<string, string> }>({
     projectId: null,
@@ -79,7 +82,15 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const isWideLayout = useWideLayout();
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [matrix, setMatrix] = useState(true);
+  const [matrix, setMatrix] = useState(initialSession.matrix);
+
+  useEffect(() => {
+    patchSurveySession({
+      activeProjectId: activeId,
+      detailTab,
+      matrix,
+    });
+  }, [activeId, detailTab, matrix]);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -117,6 +128,10 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeId) ?? null,
     [projects, activeId],
+  );
+  const surveyScrollRef = useScrollRestore<HTMLElement>(
+    activeId ? `survey:${activeId}:${detailTab}` : null,
+    { ready: Boolean(activeProject) },
   );
 
   // 大图弹窗上下滑切换的导航序列：与时间轴同序（orderIndex → capturedAtMs），
@@ -665,6 +680,7 @@ const FieldSurveyView: React.FC<FieldSurveyViewProps> = ({
       </header>
 
       <main
+        ref={surveyScrollRef}
         className={`m-content ${detailTab === 'timeline' ? matrix ? 'm-survey-workspace smx-full' : 'm-survey-workspace' : 'm-survey-single-main'}`}
       >
         {importingStatus && <div className="m-card m-survey-importing">{importingStatus}</div>}

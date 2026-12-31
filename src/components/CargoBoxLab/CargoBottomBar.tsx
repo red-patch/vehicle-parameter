@@ -92,9 +92,9 @@ export function CargoBottomBar({
           )}
           {workerBusy && <span className="text-caption text-3">后台重算中…</span>}
         </Space>
-        <Space size={6}>
-          <Button size="small" onClick={() => onOpenAllDoors(0)}>全关</Button>
-          <Button size="small" onClick={() => onOpenAllDoors(1)}>全开</Button>
+        <Space className="cargo-door-actions" size={6}>
+          <Button size="small" disabled={!scheme.doors.length} onClick={() => onOpenAllDoors(0)}>全关</Button>
+          <Button size="small" disabled={!scheme.doors.length} onClick={() => onOpenAllDoors(1)}>全开</Button>
           <Button
             size="small"
             type="text"

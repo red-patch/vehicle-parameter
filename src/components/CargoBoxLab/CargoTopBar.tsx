@@ -85,6 +85,7 @@ export function CargoTopBar({
   onSendToDockFit,
   exportItems,
 }: CargoTopBarProps) {
+  const [showSetup, setShowSetup] = useState(false);
   const [nameModal, setNameModal] = useState<NameModalState>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
@@ -168,8 +169,19 @@ export function CargoTopBar({
           : null;
 
   return (
-    <div className="cargo-box-topbar">
-      <Space size={6} wrap>
+    <div className="cargo-box-topbar" data-setup={showSetup}>
+      <Button
+        className="cargo-setup-toggle"
+        aria-label={showSetup ? '收起方案设置' : '方案与新建导入'}
+        aria-expanded={showSetup}
+        onClick={() => setShowSetup(value => !value)}
+      >
+        <span className="truncate">
+          {showSetup ? '收起设置' : <>方案<span className="cargo-setup-name"> · {activeScheme?.name || '选择方案'}</span></>}
+        </span>
+        <DownOutlined rotate={showSetup ? 180 : 0} />
+      </Button>
+      <Space className="cargo-setup-options" size={6} wrap>
         <Space.Compact size="small">
           <Select
             size="small"
@@ -224,7 +236,7 @@ export function CargoTopBar({
         )}
       </Space>
 
-      <Space size={4} wrap>
+      <Space className="cargo-setup-actions" size={4} wrap>
         {saveLabel && (
           <span
             className={`text-caption mr-1 ${saveStatus === 'error' ? 'text-danger' : 'text-3'}`}
@@ -240,7 +252,7 @@ export function CargoTopBar({
             <Tooltip title="重做">
               <Button size="small" aria-label="重做" icon={<RedoOutlined />} disabled={!canRedo} onClick={onRedo} />
             </Tooltip>
-            <Button size="small" icon={<ImportOutlined />} onClick={onOpenImport}>
+            <Button className="cargo-new" size="small" icon={<ImportOutlined />} onClick={onOpenImport}>
               新建/导入
             </Button>
           </>

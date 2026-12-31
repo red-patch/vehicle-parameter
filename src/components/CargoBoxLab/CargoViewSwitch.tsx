@@ -34,7 +34,7 @@ export function CargoViewSwitch({ view, onChange }: { view: CargoViewMode; onCha
         menu={{ items: otherViews, selectedKeys: [view], onClick: ({ key }) => onChange(key as CargoViewMode) }}
       >
         <Button size="small" aria-label="其他视图" color={other ? 'primary' : 'default'} variant="outlined">
-          {other?.label ?? '其他视图'} <DownOutlined />
+          {other?.label ?? <>其他<span className="cargo-other-label">视图</span></>} <DownOutlined />
         </Button>
       </Dropdown>
     </div>
