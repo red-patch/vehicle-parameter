@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './mobile.css';
 import './workspace.css';
+import './components/assetReading.css';
 import App from './App';
 
 if (typeof window !== 'undefined') {

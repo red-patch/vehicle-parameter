@@ -25,9 +25,6 @@ use tiny_http::{Header, Method, Response, Server};
 
 use crate::assets::{is_asset_data_file, scan_asset_library_blocking, AssetFileInfo};
 
-// 编译期由 build.rs 生成的内嵌移动端静态资源表（`src-tauri/mobile-dist/`）
-include!(concat!(env!("OUT_DIR"), "/mobile_assets.rs"));
-
 /// 已配对设备名单。下划线前缀 ⇒ 被资产扫描谓词排除（同 `_asset_tags.json`）。
 const DEVICES_FILE: &str = "_mobile_devices.json";
 /// 手机服务配置（默认端口、手动公网地址、启动自动开启、暂停态）
@@ -277,12 +274,6 @@ struct BootstrapCachedPayload {
     payload: CachedPayload,
 }
 
-static STATIC_SHELL_CACHE: OnceLock<Mutex<HashMap<String, CachedPayload>>> = OnceLock::new();
-
-fn static_shell_cache() -> &'static Mutex<HashMap<String, CachedPayload>> {
-    STATIC_SHELL_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 pub struct State {
     library: Mutex<Option<PathBuf>>,
     /// 持久化配置（固定端口偏好、手动隧道公网地址、自动启动）
@@ -337,6 +328,7 @@ static GLOBAL: OnceLock<Arc<State>> = OnceLock::new();
 static RUNNING_PORT: OnceLock<Mutex<Option<u16>>> = OnceLock::new();
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static MOBILE_OVERRIDE_CACHE: OnceLock<Mutex<HashMap<PathBuf, FileCachedPayload>>> = OnceLock::new();
 
 fn mobile_override_cache() -> &'static Mutex<HashMap<PathBuf, FileCachedPayload>> {
@@ -347,11 +339,14 @@ fn running_port_slot() -> &'static Mutex<Option<u16>> {
     RUNNING_PORT.get_or_init(|| Mutex::new(None))
 }
 
-/// 由 `lib.rs` 在应用启动时登记，用于后端向前端推送实时状态变更事件及解析移动端热覆盖目录
+/// 由 `lib.rs` 在应用启动时登记，用于后端向前端推送实时状态变更事件及解析移动端静态资源目录
 pub fn register_app_handle(handle: tauri::AppHandle) {
     use tauri::Manager;
     if let Ok(dir) = handle.path().app_data_dir() {
         let _ = APP_DATA_DIR.set(dir);
+    }
+    if let Ok(dir) = handle.path().resource_dir() {
+        let _ = RESOURCE_DIR.set(dir);
     }
     let _ = APP_HANDLE.set(handle);
 }
@@ -359,7 +354,7 @@ pub fn register_app_handle(handle: tauri::AppHandle) {
 /// 解析外部移动端静态资源热覆盖目录（零 Rust 编译更新手机端）：
 /// 1. 优先 `VPW_MOBILE_DIST_DIR` 环境变量；
 /// 2. 其次 `{appDataDir}/mobile-dist-override`。
-/// 仅当目录存在且含 `index.html` 时生效，否则回退内嵌资源。
+/// 仅当目录存在且含 `index.html` 时生效，否则回退打包内置的 `mobile-dist` 资源目录。
 fn resolve_mobile_override_dir() -> Option<PathBuf> {
     if let Ok(raw) = std::env::var("VPW_MOBILE_DIST_DIR") {
         let trimmed = raw.trim();
@@ -377,6 +372,28 @@ fn resolve_mobile_override_dir() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// 解析随应用分发的 `mobile-dist` 资源目录（`bundle.resources`），避免把前端产物编进 Rust 二进制。
+fn resolve_bundled_mobile_dir() -> Option<PathBuf> {
+    if let Some(res_dir) = RESOURCE_DIR.get() {
+        let p = res_dir.join("mobile-dist");
+        if p.join("index.html").is_file() {
+            return Some(p);
+        }
+    }
+    #[cfg(any(debug_assertions, test))]
+    {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mobile-dist");
+        if p.join("index.html").is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn resolve_mobile_ui_dir() -> Option<PathBuf> {
+    resolve_mobile_override_dir().or_else(resolve_bundled_mobile_dir)
 }
 
 fn mobile_static_mime(rel: &str) -> &'static str {
@@ -1722,23 +1739,11 @@ fn serve_static_shell(
         }
     }
 
-    if let Some((bytes, mime)) = get_embedded_mobile_asset(normalized) {
-        let cc = mobile_static_cache_control(normalized);
-        let cached = static_shell_cache()
-            .lock()
-            .ok()
-            .and_then(|guard| guard.get(normalized).cloned());
-        let payload = match cached {
-            Some(p) => p,
-            None => {
-                let p = CachedPayload::from_vec(bytes.to_vec(), Compression::default());
-                if let Ok(mut guard) = static_shell_cache().lock() {
-                    guard.insert(normalized.to_string(), p.clone());
-                }
-                p
-            }
-        };
-        return Some(respond_cached_payload(req_headers, is_head, mime, cc, &payload));
+    // 回退到随应用分发的 bundle.resources/mobile-dist 目录（复用相同的防穿越、etag 与预压缩缓存）
+    if let Some(bundled_dir) = resolve_bundled_mobile_dir() {
+        if let Some(resp) = serve_override_static_file(&bundled_dir, req_headers, is_head, normalized) {
+            return Some(resp);
+        }
     }
 
     // 未构建 mobile-dist 时，根路径回退到内建配对引导页
@@ -1780,7 +1785,7 @@ fn handle(state: &Arc<State>, req: &mut tiny_http::Request) -> Response<std::io:
                 serde_json::json!({
                     "ok": true,
                     "deviceCount": n,
-                    "hasMobileUi": HAS_BUILT_MOBILE_DIST
+                    "hasMobileUi": resolve_mobile_ui_dir().is_some()
                 })
                 .to_string(),
             );
@@ -2382,7 +2387,7 @@ fn start_server(state: Arc<State>, preferred_port: u16) -> Result<u16, String> {
 // Tauri 命令
 // ============================================================
 
-/// 读取移动端构建标识（`version.json` → `v{version} · {buildId}`），优先读外部热覆盖目录，确保桌面与手机一致
+/// 读取移动端构建标识（`version.json` → `v{version} · {buildId}`），优先读外部热覆盖目录，未命中再读 bundle 资源目录
 fn embedded_mobile_ui_version() -> Option<String> {
     let parse_version = |bytes: &[u8]| -> Option<String> {
         let val: serde_json::Value = serde_json::from_slice(bytes).ok()?;
@@ -2400,8 +2405,9 @@ fn embedded_mobile_ui_version() -> Option<String> {
             }
         }
     }
-    let (bytes, _) = get_embedded_mobile_asset("version.json")?;
-    parse_version(bytes)
+    let bundled_dir = resolve_bundled_mobile_dir()?;
+    let bytes = std::fs::read(bundled_dir.join("version.json")).ok()?;
+    parse_version(&bytes)
 }
 
 #[derive(Serialize)]
@@ -4329,6 +4335,53 @@ mod tests {
         assert!(serve_override_static_file(&dist, &headers, false, "../secret.txt").is_none());
         assert!(serve_override_static_file(&dist, &headers, false, "assets/../../secret.txt").is_none());
         assert!(serve_override_static_file(&dist, &headers, false, "/etc/passwd").is_none());
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn mobile_resource_dir_reads_assets_version_and_requires_index() {
+        let root = temp_dir("mobile-resource-check");
+        let empty_dir = root.join("empty-dist");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        assert!(!empty_dir.join("index.html").is_file());
+
+        let dist = root.join("mobile-dist");
+        std::fs::create_dir_all(dist.join("assets")).unwrap();
+        std::fs::write(dist.join("index.html"), "<html>bundled</html>").unwrap();
+        std::fs::write(
+            dist.join("version.json"),
+            r#"{"version":"4.18.0","buildId":"1230-2300"}"#,
+        )
+        .unwrap();
+        std::fs::write(dist.join("assets/app.js"), "console.log('ok');").unwrap();
+
+        let headers = Vec::new();
+        let js_resp = serve_override_static_file(&dist, &headers, false, "assets/app.js")
+            .expect("应从 assets 子目录读取 js 资源");
+        assert_eq!(js_resp.status_code().0, 200);
+        let content_type = js_resp
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("Content-Type"))
+            .map(|h| h.value.as_str().to_string())
+            .unwrap_or_default();
+        assert!(content_type.contains("javascript"), "unexpected content-type: {content_type}");
+        let cache_control = js_resp
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("Cache-Control"))
+            .map(|h| h.value.as_str().to_string())
+            .unwrap_or_default();
+        assert!(cache_control.contains("immutable"), "unexpected cache-control: {cache_control}");
+
+        let ver_resp = serve_override_static_file(&dist, &headers, false, "version.json")
+            .expect("应读取 version.json");
+        assert_eq!(ver_resp.status_code().0, 200);
+        let mut ver_body = String::new();
+        ver_resp.into_reader().read_to_string(&mut ver_body).unwrap();
+        assert!(ver_body.contains("4.18.0"));
+        assert!(ver_body.contains("1230-2300"));
 
         std::fs::remove_dir_all(&root).ok();
     }

@@ -1,6 +1,7 @@
 // 交互式 2D 正投影 / 展开 / 三向剖面 SVG 视图：支持拖拉门洞（pointerdown/pointerup/Escape 撤销事务）、
 // 整车预览 L 型底盘与标准外廓叠加、4 档标注与剖切数据展示。
 
+import { CargoDrawingReadout } from './CargoDrawingReadout';
 import { CargoDrawing } from './CargoDrawing';
 import { useRef, useState } from 'react';
 import { getCargoPalette } from '../../../design-tokens';
@@ -19,6 +20,7 @@ import { projectCargo } from '../../../utils/cargoBox/projection';
 import type { SelectedEntity } from '../useCargoBoxState';
 
 interface CargoOrtho2DProps {
+  compact?: boolean;
   style: CargoStyle;
   overview: string;
   onView?: (view: CargoViewMode) => void;
@@ -37,6 +39,9 @@ interface CargoOrtho2DProps {
 }
 
 export function CargoOrtho2D({
+  compact,
+  boxGeo,
+  onView,
   scheme,
   style,
   overview,
@@ -63,7 +68,14 @@ export function CargoOrtho2D({
 
   if (viewMode === 'summary' || viewMode === 'section_x' || viewMode === 'section_y' || viewMode === 'section_z') {
     const svg = buildCargoOrthoSvg(scheme, viewMode, { slice, isDark, style, overview });
-    return <CargoDrawing svg={svg} summary={viewMode==='summary'} background={pal.canvasBg} />;
+    const drawing = <CargoDrawing svg={svg} summary={viewMode === 'summary'} background={pal.canvasBg} />;
+    if (!compact) return drawing;
+    return (
+      <div className="cargo-touch-sheet">
+        {drawing}
+        <CargoDrawingReadout view={viewMode} scheme={scheme} boxGeo={boxGeo} slice={slice} onView={onView} />
+      </div>
+    );
   }
 
   const {

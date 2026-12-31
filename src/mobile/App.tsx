@@ -27,6 +27,13 @@ import {
     type LabsCacheStatus,
     type LabsPreloadProgress,
 } from './labs/labsCacheManager';
+import {
+    clearRemoteSessionState,
+    installSessionFlushListeners,
+    loadSessionSnapshot,
+    patchLabsSession,
+    patchSessionSnapshot,
+} from './sessionContinuity';
 import { getRouteRecentEntry } from './navigation';
 import { clearMobileDetailCache } from './searchHelpers';
 import {
@@ -87,7 +94,6 @@ import type {
 } from './types';
 import LookupWorkspace from './components/LookupWorkspace';
 import {
-    MobileVersionChip,
     SpaceRail,
     ModuleSwitcherSheet,
     ModuleSwitcherTrigger,
@@ -167,6 +173,14 @@ const LAB_IMPORT_ENABLED = new Set<MobileLabId>([
     'adas-scenario',
 ]);
 
+const LAB_LAYOUT_TOGGLE_ENABLED = new Set<MobileLabId>([
+    'dynamics',
+    'battery',
+    'turning',
+    'designer',
+    'adas-scenario',
+]);
+
 function readInitialPairCode(): string | null {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -190,7 +204,12 @@ const App: React.FC = () => {
     const [railOverride, setRailOverride] = useState<RailOverride>(() =>
         loadRailOverride(),
     );
-    const [labDockFullscreen, setLabDockFullscreen] = useState(false);
+    const [labDockFullscreen, setLabDockFullscreen] = useState<boolean>(
+        () => loadSessionSnapshot().labs.dockFullscreen,
+    );
+    const [labLayoutPref, setLabLayoutPref] = useState<'canvas' | 'params' | 'split' | 'result' | null>(
+        () => loadSessionSnapshot().labs.layoutPref,
+    );
     const [labImportOpen, setLabImportOpen] = useState(false);
     const [shellModePref, setShellModePref] = useState<ShellModePreference>(() =>
         loadShellModePref(),
@@ -209,9 +228,15 @@ const App: React.FC = () => {
     const isDesktopShell = shellMode === 'desktop';
     const viewport = useMobileViewport(layoutOverride, !isDesktopShell, railOverride);
 
-    const [activeAssetFile, setActiveAssetFile] = useState<string | null>(null);
-    const [focusAnnouncementKey, setFocusAnnouncementKey] = useState<string | null>(null);
-    const [focusRegulationKey, setFocusRegulationKey] = useState<string | null>(null);
+    const [activeAssetFile, setActiveAssetFile] = useState<string | null>(
+        () => loadSessionSnapshot().activeAssetFile,
+    );
+    const [focusAnnouncementKey, setFocusAnnouncementKey] = useState<string | null>(
+        () => loadSessionSnapshot().knowledge.activeAnnKey,
+    );
+    const [focusRegulationKey, setFocusRegulationKey] = useState<string | null>(
+        () => loadSessionSnapshot().knowledge.activeRegKey,
+    );
 
     const [recordingStatus, setRecordingStatus] = useState<FieldRecorderStatus>('idle');
     const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -264,9 +289,10 @@ const App: React.FC = () => {
         toastRef.current?.show(msg);
     }, []);
 
-    // 启动时静默申请持久化存储，降低浏览器在低空间时自动驱逐调研数据的风险
+    // 启动时静默申请持久化存储，并注册会话滚动锚点退后台刷盘监听
     useEffect(() => {
         void requestPersistentStorageOnce();
+        return installSessionFlushListeners();
     }, []);
 
     // 静默探测服务端新构建（启动 + 回到前台 + 可见在线时每 2 分钟）+ 监听 SW controllerchange
@@ -425,7 +451,30 @@ const App: React.FC = () => {
             root.setAttribute('data-theme', themePref);
         }
         saveThemePref(themePref);
+
+        const syncThemeColor = () => {
+            const bg = getComputedStyle(root).getPropertyValue('--surface-2').trim();
+            if (bg) {
+                document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
+            }
+        };
+        syncThemeColor();
+
+        if (themePref === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+            const mq = window.matchMedia('(prefers-color-scheme: dark)');
+            mq.addEventListener('change', syncThemeColor);
+            return () => mq.removeEventListener('change', syncThemeColor);
+        }
+        return undefined;
     }, [themePref]);
+
+    useEffect(() => {
+        patchSessionSnapshot({ activeAssetFile });
+    }, [activeAssetFile]);
+
+    useEffect(() => {
+        patchLabsSession({ dockFullscreen: labDockFullscreen });
+    }, [labDockFullscreen]);
 
     useEffect(() => {
         saveLayoutOverride(layoutOverride);
@@ -483,6 +532,7 @@ const App: React.FC = () => {
     const handleAuthRevoked = useCallback(() => {
         purgeAllOfflineSnapshots();
         clearMobileDetailCache();
+        clearRemoteSessionState();
         setSnapshots({});
         setDevice(null);
         setAuthReason('当前设备凭证已失效或已在桌面端撤销，请重新扫码配对');
@@ -546,6 +596,9 @@ const App: React.FC = () => {
 
             const assetMap = new Map(assetList.map((a) => [a.fileName, a]));
             const currentSnapshots = loadOfflineSnapshots();
+            setActiveAssetFile((prev) =>
+                prev && !assetMap.has(prev) && !currentSnapshots[prev] ? null : prev,
+            );
             setCompareState((prev) => {
                 const { state: pruned, changed } = pruneCompareStateStaleFiles(
                     prev,
@@ -940,11 +993,13 @@ const App: React.FC = () => {
             setRoute((prev) => ({ ...prev, space: 'labs', activeLab: labId }));
             void import('./labs/mobileAssetBridge').then(async ({ dispatchMobileAssetToLab }) => {
                 const res = await dispatchMobileAssetToLab(labId, fileName, productName, detail);
+                // 货箱、月台在实际消费参数后已有成功提示，避免两端同时遮挡画布。
+                if (res?.matchedCount && (res.cargoBox || res.dockFit)) return;
                 const label = getLabMeta(labId).shortName;
                 notify(
                     res && res.matchedCount > 0
                         ? `已将「${productName}」送入${label}（匹配 ${res.matchedCount} 项）`
-                        : `已打开${label}并载入「${productName}」`,
+                        : `已打开${label}，未匹配到专属参数`,
                 );
             });
         },
@@ -993,24 +1048,39 @@ const App: React.FC = () => {
         [route, viewport.isSplit, phase, switcherOpen, handleOpenSwitcher],
     );
 
-    const versionBadge = useMemo(
-        () => (
-            <MobileVersionChip
-                wide={viewport.isExpanded}
-                hasNewBuild={hasNewBuild}
-                onClick={() => {
-                    if (hasNewBuild) {
-                        handleForceRefresh();
-                    } else {
-                        setShowPerfDiagnostics(false);
-                        setShowPairing(false);
-                        setShowSettings(true);
-                    }
-                }}
-            />
-        ),
-        [viewport.isExpanded, hasNewBuild, handleForceRefresh],
+    const handleChangeLabLayoutPref = useCallback(
+        (next: 'canvas' | 'params' | 'split' | 'result') => {
+            setLabLayoutPref(next);
+            patchLabsSession({ layoutPref: next });
+        },
+        [],
     );
+
+    const resolvedLabLayoutPref: 'canvas' | 'params' | 'split' | 'result' =
+        labLayoutPref ?? (viewport.tier === 'expanded' ? 'split' : 'canvas');
+    const narrowLabLayout =
+        resolvedLabLayoutPref === 'result' &&
+        route.activeLab === 'designer' &&
+        viewport.tier === 'medium'
+            ? 'result'
+            : resolvedLabLayoutPref === 'params'
+                ? 'params'
+                : 'canvas';
+    const effectiveLabLayout =
+        viewport.tier === 'expanded'
+            ? resolvedLabLayoutPref === 'canvas'
+                ? 'canvas'
+                : 'split'
+            : narrowLabLayout;
+    const labLayoutToggleLabel =
+        viewport.tier === 'expanded'
+            ? effectiveLabLayout === 'canvas'
+                ? '展开双栏'
+                : '专注画布'
+            : effectiveLabLayout === 'params'
+                ? '看画布'
+                : '调参数';
+    const labResultToggleLabel = effectiveLabLayout === 'result' ? '看画布' : '看指标';
 
     const snapshotCount = Object.keys(snapshots).length;
     const settingsConnectionState =
@@ -1186,11 +1256,14 @@ const App: React.FC = () => {
         {!hasFullOverlay && (
             <SpaceRail
                 active={route.space}
+                phase={phase}
+                hasNewBuild={hasNewBuild}
                 onSelect={space => {
                     if (space === route.space) setSwitcherOpen(true);
                     else selectSpace(space);
                 }}
                 onSettings={() => setShowSettings(true)}
+                onOpenQuickSearch={handleOpenQuickSearch}
                 labContext={
                     route.space === 'labs'
                         ? {
@@ -1198,9 +1271,28 @@ const App: React.FC = () => {
                               showImport: LAB_IMPORT_ENABLED.has(route.activeLab),
                               showFullscreen: route.activeLab === 'dock-fit',
                               isFullscreen: route.activeLab === 'dock-fit' && labDockFullscreen,
+                              showLayoutToggle: LAB_LAYOUT_TOGGLE_ENABLED.has(route.activeLab),
+                              layoutToggleLabel: labLayoutToggleLabel,
+                              layoutToggleActive:
+                                  viewport.tier === 'expanded'
+                                      ? effectiveLabLayout === 'canvas'
+                                      : effectiveLabLayout === 'params',
+                              showResultToggle: route.activeLab === 'designer' && viewport.tier === 'medium',
+                              resultToggleLabel: labResultToggleLabel,
+                              resultToggleActive: effectiveLabLayout === 'result',
                               onOpenSwitcher: () => setSwitcherOpen(true),
                               onOpenImport: () => setLabImportOpen(true),
                               onToggleFullscreen: () => setLabDockFullscreen((v) => !v),
+                              onToggleLayout: () => {
+                                  if (viewport.tier === 'expanded') {
+                                      handleChangeLabLayoutPref(effectiveLabLayout === 'canvas' ? 'split' : 'canvas');
+                                  } else {
+                                      handleChangeLabLayoutPref(effectiveLabLayout === 'params' ? 'canvas' : 'params');
+                                  }
+                              },
+                              onToggleResult: () => {
+                                  handleChangeLabLayoutPref(effectiveLabLayout === 'result' ? 'canvas' : 'result');
+                              },
                           }
                         : null
                 }
@@ -1232,8 +1324,8 @@ const App: React.FC = () => {
                 style={{ display: !hasFullOverlay && route.space === 'lookup' ? 'flex' : 'none' }}
             >
                 <LookupWorkspace
-                    switcherTrigger={switcherTrigger}
-                    versionBadge={versionBadge}
+                    switcherTrigger={viewport.hasRail ? null : switcherTrigger}
+                    hasRightRail={viewport.hasRail}
                     lookupView={route.lookupView}
                     isSplit={viewport.isSplit}
                     phase={phase}
@@ -1298,7 +1390,7 @@ const App: React.FC = () => {
                     >
                         <FieldSurveyView
                             onRecorderStatus={setRecordingStatus}
-                            switcherTrigger={switcherTrigger}
+                            switcherTrigger={viewport.hasRail ? null : switcherTrigger}
                             onSendSubjectToDockFit={handleSendSubjectToDockFit}
                             onNotify={notify}
                         />
@@ -1325,12 +1417,13 @@ const App: React.FC = () => {
                             tier={viewport.tier}
                             themePref={themePref}
                             switcherTrigger={switcherTrigger}
-                            versionBadge={versionBadge}
                             hasRightRail={viewport.hasRail}
                             dockFullscreen={labDockFullscreen}
                             onDockFullscreenChange={setLabDockFullscreen}
                             importOpen={labImportOpen}
                             onImportOpenChange={setLabImportOpen}
+                            layoutPref={resolvedLabLayoutPref}
+                            onChangeLayoutPref={handleChangeLabLayoutPref}
                             resolvedAssets={resolvedAssets}
                             offlineSnapshots={snapshots}
                             onSelectLab={selectLab}

@@ -19,6 +19,7 @@ const FACE_LABELS: Record<WallFace, string> = {
 };
 
 interface CargoObjectTreeProps {
+  compact?: boolean;
   scheme: CargoScheme;
   selected: SelectedEntity;
   onSelect: (entity: SelectedEntity) => void;
@@ -33,6 +34,7 @@ interface CargoObjectTreeProps {
 }
 
 export function CargoObjectTree({
+  compact,
   scheme,
   selected,
   onSelect,
@@ -51,14 +53,18 @@ export function CargoObjectTree({
     <div className="cargo-box-panel is-left">
       <div className="cargo-box-panel-head">
         <span>对象树</span>
-        <Space size={2}>
-          <Tooltip title="新增门洞">
-            <Button size="small" type="text" icon={<PlusOutlined />} onClick={onAddDoor} />
-          </Tooltip>
-          <Tooltip title="新增内部构件">
-            <Button size="small" type="text" icon={<BorderOutlined />} onClick={onAddMember} />
-          </Tooltip>
-        </Space>
+        {compact ? (
+          <Button size="small" icon={<PlusOutlined />} onClick={onAddDoor}>新增门洞</Button>
+        ) : (
+          <Space size={2}>
+            <Tooltip title="新增门洞">
+              <Button size="small" type="text" icon={<PlusOutlined />} onClick={onAddDoor} />
+            </Tooltip>
+            <Tooltip title="新增内部构件">
+              <Button size="small" type="text" icon={<BorderOutlined />} onClick={onAddMember} />
+            </Tooltip>
+          </Space>
+        )}
       </div>
       <div className="cargo-box-panel-body space-y-3">
         <div>
@@ -124,7 +130,7 @@ export function CargoObjectTree({
         <div>
           <div className="flex items-center justify-between text-caption text-3 mb-1">
             <span>内部构件（隐藏不改测量）</span>
-            <Button size="small" type="text" icon={<PlusOutlined />} onClick={onAddMember} />
+            <Button size="small" type="text" icon={<PlusOutlined />} onClick={onAddMember}>{compact && '新增构件'}</Button>
           </div>
           {scheme.members.map((m) => (
             <div
@@ -159,7 +165,7 @@ export function CargoObjectTree({
         <div>
           <div className="flex items-center justify-between text-caption text-3 mb-1">
             <span>作业参照物与障碍</span>
-            <Button size="small" type="text" icon={<PlusOutlined />} onClick={onAddEnv} />
+            <Button size="small" type="text" icon={<PlusOutlined />} onClick={onAddEnv}>{compact && '新增参照物'}</Button>
           </div>
           {scheme.envObjects.map((ev) => (
             <div

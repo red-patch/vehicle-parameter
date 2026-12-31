@@ -1,4 +1,6 @@
-import React, { useDeferredValue, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useScrollRestore } from '../hooks/useScrollRestore';
+import { loadSessionSnapshot, patchAssetListSession } from '../sessionContinuity';
 import {
     clearRecentSearches,
     deleteFilterPreset,
@@ -10,6 +12,7 @@ import {
     type MobileAssetFilterPreset,
     type RecentAssetEntry,
 } from '../storage';
+import { vehicleListTitle } from './vehicleReading';
 import { compactMobileCompareLabel, type ResolvedMobileAsset } from '../assetHelpers';
 import { compareZhCN, matchesLowercaseTokens, tokenizeSearchQuery } from '../searchHelpers';
 import type { MobileAssetMetaMap, MobileAssetSummary, OfflineSnapshot } from '../types';
@@ -67,8 +70,7 @@ interface AssetRowProps {
     asset: MobileAssetSummary;
     fullDisplayName: string;
     compactTitle: string;
-    vehicleFamily: string | null;
-    modelYear: string | null;
+    capacity: string | null;
     metaText: string;
     rev: number;
     isKeyVehicle: boolean;
@@ -86,8 +88,7 @@ const AssetRow: React.FC<AssetRowProps> = React.memo(({
     asset,
     fullDisplayName,
     compactTitle,
-    vehicleFamily,
-    modelYear,
+    capacity,
     metaText,
     rev,
     isKeyVehicle,
@@ -118,10 +119,10 @@ const AssetRow: React.FC<AssetRowProps> = React.memo(({
                 {isLegacy && <span className="m-tag-mini m-tag-mini-warn">旧版</span>}
             </div>
             <div className="m-asset-row-meta">
-                {vehicleFamily && <span className="m-tag-mini m-tag-mini-brand">{vehicleFamily}</span>}
-                {modelYear && <span>{modelYear}</span>}
+                {capacity && <strong className="m-asset-capacity">{capacity}</strong>}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{metaText}</span>
             </div>
+            {asset.vehicleModel && <span className="m-asset-model">{asset.vehicleModel}</span>}
         </button>
 
         <div className="m-asset-row-actions">
@@ -169,17 +170,46 @@ const AssetListView: React.FC<AssetListViewProps> = ({
     onGoCompare,
     onApplyWorkspaceCompare,
 }) => {
-    const [query, setQuery] = useState('');
-    const [onlyStarred, setOnlyStarred] = useState(false);
-    const [onlyKeyVehicle, setOnlyKeyVehicle] = useState(false);
-    const [includeSuperseded, setIncludeSuperseded] = useState(false);
-    const [familyFilter, setFamilyFilter] = useState<string>('');
-    const [mfrFilter, setMfrFilter] = useState<string>('');
-    const [batteryFilter, setBatteryFilter] = useState<string>('');
-    const [levelFilter, setLevelFilter] = useState<string>('');
+    const [initialSession] = useState(() => loadSessionSnapshot().assetList);
+    const [query, setQuery] = useState(initialSession.query);
+    const [onlyStarred, setOnlyStarred] = useState(initialSession.onlyStarred);
+    const [onlyKeyVehicle, setOnlyKeyVehicle] = useState(initialSession.onlyKeyVehicle);
+    const [includeSuperseded, setIncludeSuperseded] = useState(initialSession.includeSuperseded);
+    const [familyFilter, setFamilyFilter] = useState<string>(initialSession.familyFilter);
+    const [mfrFilter, setMfrFilter] = useState<string>(initialSession.mfrFilter);
+    const [batteryFilter, setBatteryFilter] = useState<string>(initialSession.batteryFilter);
+    const [levelFilter, setLevelFilter] = useState<string>(initialSession.levelFilter);
     const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-    const [sortBy, setSortBy] = useState<SortMode>('updated');
+    const [sortBy, setSortBy] = useState<SortMode>(initialSession.sortBy);
     const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+
+    useEffect(() => {
+        patchAssetListSession({
+            query,
+            onlyStarred,
+            onlyKeyVehicle,
+            includeSuperseded,
+            familyFilter,
+            mfrFilter,
+            batteryFilter,
+            levelFilter,
+            sortBy,
+        });
+    }, [
+        query,
+        onlyStarred,
+        onlyKeyVehicle,
+        includeSuperseded,
+        familyFilter,
+        mfrFilter,
+        batteryFilter,
+        levelFilter,
+        sortBy,
+    ]);
+
+    const scrollRef = useScrollRestore<HTMLElement>('mobile:assets-list', {
+        ready: resolvedAssets.length > 0,
+    });
     const [recentTerms, setRecentTerms] = useState<string[]>(() => loadRecentSearches('assets'));
     const [presets, setPresets] = useState<MobileAssetFilterPreset[]>(() => loadFilterPresets());
     const [savingPreset, setSavingPreset] = useState(false);
@@ -348,9 +378,9 @@ const AssetListView: React.FC<AssetListViewProps> = ({
         () =>
             recentAssets
                 .map((entry) => resolvedByFile.get(entry.fileName))
-                .filter((r): r is ResolvedMobileAsset => Boolean(r))
+                .filter((r): r is ResolvedMobileAsset => Boolean(r) && r?.asset.fileName !== selectedFileName)
                 .slice(0, 6),
-        [recentAssets, resolvedByFile],
+        [recentAssets, resolvedByFile, selectedFileName],
     );
 
     const rememberCurrentQuery = () => {
@@ -520,8 +550,9 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                     </div>
                 )}
 
-                {/* 单行高频筛选条：收藏 · 关键车型 · 车型族群 · 更多筛选 */}
-                <div className="m-chips-wrap">
+                {/* 收藏、筛选靠前，避免被大量族群挤出首屏 */}
+                <div className="m-chips-wrap m-asset-facets">
+                    {!filterPanelOpen && !hasAnyFilter && <span className="m-asset-total">{liveAssets.length} 款车型</span>}
                     <div className="m-chips">
                         <button
                             type="button"
@@ -534,6 +565,19 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                             <IconStar size={13} filled={onlyStarred} />
                             <span>收藏{starred.size > 0 ? ` ${starred.size}` : ''}</span>
                         </button>
+                        {(allManufacturers.length > 0 || allBatteries.length > 0 || admissionLevels.length > 0 || presets.length > 0 || hasAnyFilter) && (
+                            <button
+                                type="button"
+                                className={`m-chip ${filterPanelOpen || extraFilterCount > 0 ? 'm-chip-active' : ''}`}
+                                aria-expanded={filterPanelOpen}
+                                onClick={() => setFilterPanelOpen((v) => !v)}
+                            >
+                                <span>
+                                    筛选{extraFilterCount > 0 ? ` · ${extraFilterCount}` : ''}
+                                    {presets.length > 0 ? ` (${presets.length}预设)` : ''}
+                                </span>
+                            </button>
+                        )}
                         {keyVehicleCount > 0 && (
                             <button
                                 type="button"
@@ -566,19 +610,6 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                 onClick={() => setShowAllFamilies((v) => !v)}
                             >
                                 <span>{showAllFamilies ? '收起族群' : `展开全部 (+${allFamilies.length - 10})`}</span>
-                            </button>
-                        )}
-                        {(allManufacturers.length > 0 || allBatteries.length > 0 || admissionLevels.length > 0 || presets.length > 0 || hasAnyFilter) && (
-                            <button
-                                type="button"
-                                className={`m-chip ${filterPanelOpen || extraFilterCount > 0 ? 'm-chip-active' : ''}`}
-                                aria-expanded={filterPanelOpen}
-                                onClick={() => setFilterPanelOpen((v) => !v)}
-                            >
-                                <span>
-                                    筛选{extraFilterCount > 0 ? ` · ${extraFilterCount}` : ''}
-                                    {presets.length > 0 ? ` (${presets.length}预设)` : ''}
-                                </span>
                             </button>
                         )}
                         {legacyCount > 0 && (
@@ -765,29 +796,31 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                         )}
                     </div>
                 )}
-                <div className="m-asset-results">
-                    <span>{filtered.length === liveAssets.length ? liveAssets.length : `${filtered.length} / ${liveAssets.length}`} 款车型</span>
-                    {filterPanelOpen ? (
-                        <button type="button" className="m-btn m-btn-sm m-btn-primary" onClick={() => setFilterPanelOpen(false)}>
-                            查看结果
-                        </button>
-                    ) : hasAnyFilter && filtered.length > 0 && unaddedFilteredCount > 0 && (
-                        <button
-                            type="button"
-                            className="m-btn m-btn-sm m-btn-soft"
-                            onClick={() => {
-                                rememberCurrentQuery();
-                                onBatchAddCompare(filtered.map((r) => r.asset.fileName));
-                            }}
-                        >
-                            <IconPlus size={12} />
-                            <span>批量对比 {unaddedFilteredCount}</span>
-                        </button>
-                    )}
-                </div>
+                {(filterPanelOpen || hasAnyFilter) && (
+                    <div className="m-asset-results">
+                        <span>{filtered.length === liveAssets.length ? liveAssets.length : `${filtered.length} / ${liveAssets.length}`} 款车型</span>
+                        {filterPanelOpen ? (
+                            <button type="button" className="m-btn m-btn-sm m-btn-primary" onClick={() => setFilterPanelOpen(false)}>
+                                查看结果
+                            </button>
+                        ) : hasAnyFilter && filtered.length > 0 && unaddedFilteredCount > 0 && (
+                            <button
+                                type="button"
+                                className="m-btn m-btn-sm m-btn-soft"
+                                onClick={() => {
+                                    rememberCurrentQuery();
+                                    onBatchAddCompare(filtered.map((r) => r.asset.fileName));
+                                }}
+                            >
+                                <IconPlus size={12} />
+                                <span>批量对比 {unaddedFilteredCount}</span>
+                            </button>
+                        )}
+                    </div>
+                )}
             </header>
 
-            <main className={embedded ? 'm-pane-scroll' : 'm-content'}>
+            <main ref={scrollRef} className={embedded ? 'm-pane-scroll' : 'm-content'}>
                 {workspaceFiles.length >= 2 && (
                     <div className="m-workspace-bar" role="region" aria-label="桌面端当前工作集">
                         <div style={{ minWidth: 0 }}>
@@ -816,7 +849,7 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                     className="m-recent-asset-chip"
                                     onClick={() => onOpenDetail(r.asset)}
                                 >
-                                    {compactMobileCompareLabel(r.displayName, r.isAliased)}
+                                    {r.capacityLabel && !r.isAliased ? r.capacityLabel + ' · ' : ''}{vehicleListTitle(r)}
                                 </button>
                             ))}
                         </div>
@@ -849,14 +882,17 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                 ? `ZR…${asset.admissionNos[0].slice(-4)}`
                                 : null;
                             const metaText = [
-                                r.capacityLabel,
-                                asset.announceNos[0],
-                                r.manufacturer,
+                                r.batteryBrand ? compactMobileCompareLabel(r.batteryBrand) : null,
+                                sortBy === 'completeness' ? `完整度 ${r.completenessPct}%` : asset.announceNos[0],
+                                r.modelYear,
+                                r.vehicleFamily,
+                                r.manufacturer ? compactMobileCompareLabel(r.manufacturer) : null,
                                 r.admissionLevel ? `${r.admissionLevel}级` : null,
                                 zrShort,
                                 `${r.completenessPct}%`,
                             ]
                                 .filter(Boolean)
+                                .slice(0, 2)
                                 .join(' · ');
 
                             return (
@@ -864,9 +900,8 @@ const AssetListView: React.FC<AssetListViewProps> = ({
                                     key={asset.fileName}
                                     asset={asset}
                                     fullDisplayName={r.displayName}
-                                    compactTitle={compactMobileCompareLabel(r.displayName, r.isAliased)}
-                                    vehicleFamily={r.vehicleFamily}
-                                    modelYear={r.modelYear}
+                                    compactTitle={vehicleListTitle(r)}
+                                    capacity={r.capacityLabel}
                                     metaText={metaText}
                                     rev={asset.revisionCount ?? 1}
                                     isKeyVehicle={r.isKeyVehicle}

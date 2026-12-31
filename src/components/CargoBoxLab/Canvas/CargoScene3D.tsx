@@ -3,6 +3,7 @@
 
 import { CargoOverview } from './CargoOverview';
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Spherical } from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import {
   CameraControls,
@@ -508,23 +509,27 @@ function CameraRig({ scene, reset }: { scene: CargoScene3DProps; reset: number }
   const initialized = useRef({ key: '', fit: 0, height: 0 });
   useLayoutEffect(() => {
     const rig = controls.current;
-    if (!rig || !scene.active || !size.height) return;
+    if (!rig || !scene.active || !size.width || !size.height) return;
     const key = [projection, reset, x, y, z, span, rise].join();
     const prev = initialized.current;
     const animate = Boolean(prev.key) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     initialized.current = { key, fit, height: size.height };
     if (prev.key === key) {
       if (prev.fit !== fit || prev.height !== size.height) {
-        if (projection === 'ortho')
-          void rig.zoomTo((rig.camera.zoom * size.height * prev.fit) / (prev.height * fit), animate);
-        else void rig.dollyTo((rig.distance * fit) / prev.fit, animate);
+        // 连续折叠、转屏会在过渡结束前再次改变尺寸。透视取目标距离，正交同步更新投影。
+        if (projection === 'ortho') {
+          void rig.zoomTo((rig.camera.zoom * size.height * prev.fit) / (prev.height * fit), false);
+        } else {
+          const target = rig.getSpherical(new Spherical(), true).radius;
+          void rig.dollyTo((target * fit) / prev.fit, animate && size.height === prev.height);
+        }
       }
       return;
     }
     const distance = fit / (2 * Math.tan(Math.PI / 10));
     void rig.setLookAt(x + distance * 0.57, y + distance * 0.39, z - distance * 0.73, x, y, z, animate);
     if (projection === 'ortho') void rig.zoomTo(size.height / fit, animate);
-  }, [fit, projection, reset, size.height, x, y, z, span, rise, scene.active]);
+  }, [fit, projection, reset, size.width, size.height, x, y, z, span, rise, scene.active]);
   return <CameraControls ref={controls} makeDefault smoothTime={0.24} minDistance={0.3} maxDistance={60} />;
 }
 
@@ -587,8 +592,8 @@ export function CargoScene3D(props: CargoScene3DProps) {
           回正视角
         </Button>
       </div>
-      <span className="absolute bottom-3 left-3 pointer-events-none text-caption" style={{ color: pal.textSecondary }}>
-        拖动旋转 · 滚轮缩放 · {props.isDemo ? '点门开关' : '点选编辑'}
+      <span className="cargo-gesture-hint absolute bottom-3 left-3 pointer-events-none text-caption" style={{ color: pal.textSecondary }}>
+        拖动旋转 · <span className="cargo-wheel-hint">滚轮缩放</span><span className="cargo-pinch-hint">双指缩放</span> · {props.isDemo ? '点门开关' : '点选编辑'}
       </span>
     </div>
   );

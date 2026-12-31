@@ -16,10 +16,12 @@ import type { ResolvedMobileAsset } from '../assetHelpers';
 import { IconAssets, IconClose, IconLayoutSplit, IconSearch } from '../components/Icons';
 import type { ViewportTier } from '../hooks/useMobileViewport';
 import { getLabMeta } from '../navigation';
+import { loadSessionSnapshot, patchLabsSession } from '../sessionContinuity';
 import type { MobileLabId, MobileSpace, MobileThemePref } from '../storage';
 import type { OfflineSnapshot } from '../types';
 import { dispatchMobileAssetToLab } from './mobileAssetBridge';
 import './labHost.css';
+import './touchLabs.css';
 
 const DockFitLab = React.lazy(() => import('../../components/DockFitLab/DockFitLab'));
 const DynamicsSelection = React.lazy(
@@ -100,6 +102,8 @@ export interface MobileLabHostProps {
     onDockFullscreenChange?: (next: boolean) => void;
     importOpen?: boolean;
     onImportOpenChange?: (open: boolean) => void;
+    layoutPref?: 'canvas' | 'params' | 'split' | 'result';
+    onChangeLayoutPref?: (next: 'canvas' | 'params' | 'split' | 'result') => void;
     resolvedAssets: ResolvedMobileAsset[];
     offlineSnapshots: Record<string, OfflineSnapshot>;
     onSelectLab: (labId: MobileLabId) => void;
@@ -114,16 +118,19 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     tier,
     themePref,
     switcherTrigger,
-    versionBadge,
+    versionBadge: _versionBadge,
     desktopMode = false,
     hasRightRail = false,
     dockFullscreen,
     onDockFullscreenChange,
     importOpen,
     onImportOpenChange,
+    layoutPref: controlledLayoutPref,
+    onChangeLayoutPref,
     resolvedAssets,
     offlineSnapshots,
     onSelectLab,
+    onSelectSpace,
     onAuthRevoked,
     onNotify,
 }) => {
@@ -138,6 +145,9 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     const fullscreen = activeLab === 'dock-fit' && dockExpanded;
     const effectiveTier: ViewportTier = desktopMode ? 'expanded' : tier;
     const railHosted = !desktopMode && hasRightRail;
+    const [focusCargo, setFocusCargo] = useState(false);
+    const compact = effectiveTier !== 'expanded';
+    const showCargoFocus = activeLab === 'cargo-box' && !railHosted && !desktopMode;
 
     // 同步主题到桌面实验室依赖的 themeStore 与 .dark class
     useEffect(() => {
@@ -222,9 +232,28 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
     }, [hostActive, pendingProcessGuideTransfer, activeLab, onSelectLab]);
 
     // 画布优先降维状态：expanded 默认双栏，compact/medium 默认专注画布并可切到参数视图
-    const [labLayoutPref, setLabLayoutPref] = useState<'canvas' | 'params' | 'split' | 'result'>(() =>
-        effectiveTier === 'expanded' ? 'split' : 'canvas',
-    );
+    const [internalLabLayoutPref, setInternalLabLayoutPref] = useState<'canvas' | 'params' | 'split' | 'result'>(() => {
+        const saved = loadSessionSnapshot().labs.layoutPref;
+        if (saved) return saved;
+        return effectiveTier === 'expanded' ? 'split' : 'canvas';
+    });
+    const labLayoutPref = controlledLayoutPref ?? internalLabLayoutPref;
+    const setLabLayoutPref = (
+        next:
+            | 'canvas'
+            | 'params'
+            | 'split'
+            | 'result'
+            | ((prev: 'canvas' | 'params' | 'split' | 'result') => 'canvas' | 'params' | 'split' | 'result'),
+    ) => {
+        const value = typeof next === 'function' ? next(labLayoutPref) : next;
+        setInternalLabLayoutPref(value);
+        if (onChangeLayoutPref) {
+            onChangeLayoutPref(value);
+        } else {
+            patchLabsSession({ layoutPref: value });
+        }
+    };
     const narrowLayout = labLayoutPref === 'result' && activeLab === 'designer' && effectiveTier === 'medium'
         ? 'result'
         : labLayoutPref === 'params' ? 'params' : 'canvas';
@@ -292,7 +321,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
             setPickerQuery('');
             if (activeLab === 'adas-scenario') {
                 onNotify(`已将「${displayName}」同步至智驾场景主车列表`);
-            } else if (res) {
+            } else if (res && (!res.matchedCount || (!res.cargoBox && !res.dockFit))) {
                 onNotify(
                     res.matchedCount > 0
                         ? `已只读导入「${displayName}」（匹配 ${res.matchedCount} 项参数）`
@@ -334,6 +363,8 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
             <div
                 className="m-lab-host"
                 data-dock-fullscreen={fullscreen}
+                data-cargo-focus={showCargoFocus && focusCargo}
+                data-touch-lab={compact && (activeLab === 'cargo-box' || activeLab === 'dock-fit')}
                 data-desktop-host={desktopMode ? 'true' : undefined}
                 data-rail-hosted={railHosted ? 'true' : undefined}
             >
@@ -345,13 +376,15 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                                 <span className="d-lab-host-desc">{meta.description}</span>
                             </div>
                         ) : (
-                            <>
-                                {switcherTrigger}
-                                {effectiveTier !== 'compact' && versionBadge}
-                            </>
+                            <>{switcherTrigger}</>
                         )}
                     </div>
                     <div className="m-lab-host-right">
+                        {!desktopMode && !railHosted && !fullscreen && (activeLab === 'cargo-box' || activeLab === 'dock-fit') && (
+                            <button type="button" className="m-lab-host-ctrl-btn" onClick={() => onSelectSpace('lookup')}>
+                                查数
+                            </button>
+                        )}
                         {activeLab === 'dock-fit' && (
                             <button
                                 type="button"
@@ -362,7 +395,13 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                                 {fullscreen ? '退出全屏' : '全屏'}
                             </button>
                         )}
-                        {showImportBtn && !fullscreen && (
+                        {showCargoFocus && (
+                            <button type="button" className="m-lab-host-ctrl-btn"
+                                aria-pressed={focusCargo} onClick={() => setFocusCargo(value => !value)}>
+                                {focusCargo ? '显示工具' : '专注画布'}
+                            </button>
+                        )}
+                        {showImportBtn && !fullscreen && (!showCargoFocus || !focusCargo) && (
                             <button
                                 type="button"
                                 className="m-lab-host-ctrl-btn"
@@ -397,7 +436,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                     </div>
                 </header>
 
-                {!fullscreen && effectiveTier === 'compact' && meta.needsWideHint && (
+                {activeLab !== 'cargo-box' && activeLab !== 'dock-fit' && effectiveTier === 'compact' && meta.needsWideHint && (
                     <div className="m-status-strip m-status-strip-info" role="note">
                         <span>展开内屏可查看完整画布</span>
                     </div>
@@ -411,7 +450,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                                 style={{ display: activeLab === 'dock-fit' ? 'flex' : 'none' }}
                             >
                                 <Suspense fallback={fallbackNode}>
-                                    <DockFitLab active={hostActive && activeLab === 'dock-fit'} />
+                                    <DockFitLab compact={compact} active={hostActive && activeLab === 'dock-fit'} />
                                 </Suspense>
                             </div>
                         </ModuleActiveContext.Provider>
@@ -481,7 +520,7 @@ const MobileLabHost: React.FC<MobileLabHostProps> = ({
                                 style={{ display: activeLab === 'cargo-box' ? 'flex' : 'none' }}
                             >
                                 <Suspense fallback={fallbackNode}>
-                                    <CargoBoxLab active={hostActive && activeLab === 'cargo-box'} />
+                                    <CargoBoxLab compact={compact} active={hostActive && activeLab === 'cargo-box'} />
                                 </Suspense>
                             </div>
                         </ModuleActiveContext.Provider>

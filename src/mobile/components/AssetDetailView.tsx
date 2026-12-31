@@ -12,14 +12,18 @@ import {
     type ResolvedMobileAsset,
     type SnapshotDiffRow,
 } from '../assetHelpers';
+import { VehicleMetrics } from './VehicleMetrics';
+import { VehicleGroups } from './VehicleGroups';
 import { copyMobileText } from '../clipboard';
 import {
     formatParamValue,
     generateSingleVehicleCardHtml,
     shareOrDownloadHtmlReport,
 } from '../compareReport';
+import { useScrollRestore } from '../hooks/useScrollRestore';
+import { loadSessionSnapshot, patchAssetDetailSession } from '../sessionContinuity';
 import { formatSnapshotClock, type MobileLabId } from '../storage';
-import { BATCH1_LAB_OPTIONS } from '../navigation';
+import { AssetLabMenu } from './AssetLabMenu';
 import type {
     MobileAssetDetail,
     MobileAssetParam,
@@ -34,7 +38,6 @@ import {
     IconChevronLeft,
     IconClose,
     IconCopy,
-    IconFlask,
     IconPlus,
     IconSearch,
     IconStar,
@@ -59,21 +62,6 @@ interface AssetDetailViewProps {
     onNotify: (msg: string) => void;
 }
 
-function pickQuickMetric(params: MobileAssetParam[], keywords: string[]): string {
-    for (const kw of keywords) {
-        const hit = params.find((p) => (p.name || '').includes(kw) && formatParamValue(p.value));
-        if (hit) {
-            const val = formatParamValue(hit.value);
-            const unitMatch = (hit.name || '').match(/[（(]([^）)]{1,8})[）)]/);
-            if (unitMatch && !val.includes(unitMatch[1])) {
-                return `${val} ${unitMatch[1]}`;
-            }
-            return val;
-        }
-    }
-    return '—';
-}
-
 const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     fileName,
     resolved,
@@ -93,9 +81,9 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     onNotify,
 }) => {
     const summary = resolved?.asset;
-    const [detailTab, setDetailTab] = useState<'params' | 'history'>('params');
+    const [initialSession] = useState(() => loadSessionSnapshot().assetDetail);
+    const [detailTab, setDetailTab] = useState<'params' | 'history'>(initialSession.tab);
     const [detailTools, setDetailTools] = useState(false);
-    const [labMenuOpen, setLabMenuOpen] = useState(false);
     const [loadState, setLoadState] = useState<{
         file: string;
         detail: MobileAssetDetail | null;
@@ -121,11 +109,19 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
             error: null,
         };
     });
-    const [query, setQuery] = useState('');
+    const [query, setQuery] = useState(initialSession.query);
     const deferredQuery = useDeferredValue(query);
-    const [hideEmpty, setHideEmpty] = useState(true);
-    const [selectedGroupId, setSelectedGroupId] = useState<string>('');
-    const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+    const [hideEmpty, setHideEmpty] = useState(initialSession.hideEmpty);
+    const [selectedGroupId, setSelectedGroupId] = useState<string>(initialSession.selectedGroupId);
+
+    useEffect(() => {
+        patchAssetDetailSession({
+            tab: detailTab,
+            query,
+            hideEmpty,
+            selectedGroupId,
+        });
+    }, [detailTab, query, hideEmpty, selectedGroupId]);
 
     // 只读版本历史状态（ADR-0004：仅查时间线与差异，无任何写操作）
     const [historyState, setHistoryState] = useState<{
@@ -145,7 +141,6 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     useEffect(() => {
         setExpandedSnapId(null);
         setSnapDiffs({});
-        setLabMenuOpen(false);
     }, [fileName]);
 
     useEffect(() => {
@@ -243,6 +238,12 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     }, [detailTab, fileName, historyState.file, historyState.loaded, historyState.loading, onAuthRevoked]);
 
     const { detail, fromOffline, loading, error } = loadState;
+    const scrollRef = useScrollRestore<HTMLElement>(`mobile:asset-detail:${fileName}:${detailTab}`, {
+        ready:
+            detailTab === 'params'
+                ? Boolean(detail) && !loading
+                : historyState.loaded && !historyState.loading,
+    });
 
     const displayName =
         resolved?.displayName ||
@@ -254,16 +255,11 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     const revCount = detail?.revisionCount ?? summary?.revisionCount ?? 1;
     const primaryAnnounceNo = summary?.announceNos[0] || '';
 
-    const quickMetrics = useMemo(() => {
-        const params = detail?.parameters ?? [];
-        return [
-            { label: '车型族群 / 型号', value: [resolved?.vehicleFamily, summary?.vehicleModel].filter(Boolean).join(' · ') || pickQuickMetric(params, ['车辆型号']) },
-            { label: '电池电量', value: resolved?.capacityLabel || summary?.capacityRaw || pickQuickMetric(params, ['电池包电量', '电量']) },
-            { label: '工况续航 / 容积', value: pickQuickMetric(params, ['续航', '货厢容积']) },
-            { label: '主机厂', value: resolved?.manufacturer || summary?.manufacturerRaw || pickQuickMetric(params, ['整车生产企业', '生产企业']) },
-        ];
-    }, [detail, summary, resolved]);
-
+    const model = summary?.vehicleModel;
+    const title = model && !resolved?.isAliased
+        ? displayName.split(/\s+/).filter(word => word !== model).join(' ') || displayName
+        : displayName;
+    const manufacturer = resolved?.manufacturer || summary?.manufacturerRaw;
     const activeFieldGroup = useMemo(
         () => fieldGroups.find((g) => g.id === selectedGroupId) ?? null,
         [fieldGroups, selectedGroupId],
@@ -350,14 +346,10 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
     ].filter(Boolean) as string[];
 
     return (
-        <div className={embedded ? 'm-pane-inner' : undefined}>
+        <div className={embedded ? 'm-vehicle-detail m-pane-inner' : 'm-vehicle-detail'}>
             <header className={`m-detail-tools ${embedded ? 'm-pane-header' : 'm-header'}`} data-open={detailTools || detailTab === 'history'}>
-                <div className="m-header-row" style={{ marginBottom: 8 }}>
-                    {embedded ? (
-                        <div className="m-subtitle" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            参数详情
-                        </div>
-                    ) : (
+                <div className="m-header-row">
+                    {!embedded && (
                         <button type="button" className="m-btn m-btn-sm" onClick={onBack}>
                             <IconChevronLeft size={16} />
                             <span>返回</span>
@@ -365,37 +357,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                     )}
                     <div className="m-actions-row">
                         {onSendToLab && detail && (
-                            <div className="m-lab-send-wrap">
-                                <button
-                                    type="button"
-                                    className="m-btn m-btn-sm m-btn-soft"
-                                    aria-haspopup="menu"
-                                    aria-expanded={labMenuOpen}
-                                    onClick={() => setLabMenuOpen((v) => !v)}
-                                >
-                                    <IconFlask size={14} />
-                                    <span>用于仿真</span>
-                                    <IconChevronDown size={13} />
-                                </button>
-                                {labMenuOpen && (
-                                    <div className="m-lab-send-menu" role="menu">
-                                        {BATCH1_LAB_OPTIONS.map((opt) => (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                role="menuitem"
-                                                className="m-lab-send-item"
-                                                onClick={() => {
-                                                    setLabMenuOpen(false);
-                                                    onSendToLab(opt.id, fileName, displayName, detail);
-                                                }}
-                                            >
-                                                <span>{opt.label}</span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                            <AssetLabMenu key={fileName} onSend={id => onSendToLab(id, fileName, displayName, detail)} />
                         )}
                         <button
                             type="button"
@@ -416,9 +378,10 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                     </div>
                 </div>
 
-                <h1 className="m-title" style={{ whiteSpace: 'normal', fontSize: "var(--fs-section)", lineHeight: 1.38 }}>
-                    {displayName}
-                </h1>
+                <div className="m-vehicle-heading">
+                    <h1 title={displayName}>{title}</h1>
+                    <div>{[model, manufacturer].filter(Boolean).join(' · ')}</div>
+                </div>
                 {resolved?.isAliased && (
                     <div className="m-subtitle" style={{ marginTop: 2 }}>
                         原名：{resolved.asset.productName}
@@ -461,9 +424,13 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                             </span>
                             <input
                                 className="m-input m-search-input"
-                                placeholder="搜索参数名或参数值…"
+                                aria-label="搜索参数名或参数值"
+                                placeholder="搜参数名或数值"
                                 value={query}
-                                onChange={(e) => setQuery(e.target.value)}
+                                onChange={(e) => {
+                                    setQuery(e.target.value);
+                                    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+                                }}
                             />
                             {query && (
                                 <button
@@ -547,7 +514,7 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                 </div>
             )}
 
-            <main className="m-content">
+            <main ref={scrollRef} className="m-content m-vehicle-content">
                 {detailTab === 'history' ? (
                     historyState.loading ? (
                         <div className="m-empty">正在读取版本历史时间线…</div>
@@ -671,17 +638,8 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                     )
                 ) : (
                     <>
-                        {detail && !query && (
-                            <section className="m-kpi-grid" aria-label="核心指标速览">
-                                {quickMetrics.map((m) => (
-                                    <div key={m.label} className="m-kpi-item">
-                                        <div className="m-kpi-label">{m.label}</div>
-                                        <div className="m-kpi-val" title={m.value}>
-                                            {m.value}
-                                        </div>
-                                    </div>
-                                ))}
-                            </section>
+                        {detail && !query.trim() && !activeFieldGroup && (
+                            <VehicleMetrics params={detail.parameters} capacity={resolved?.capacityLabel || summary?.capacityRaw} onCopy={copyValue} />
                         )}
 
                         {loading && !detail ? (
@@ -693,56 +651,16 @@ const AssetDetailView: React.FC<AssetDetailViewProps> = ({
                                 </div>
                             </div>
                         ) : grouped.length === 0 ? (
-                            <div className="m-empty">没有匹配的参数项。</div>
+                            <div className="m-empty m-vehicle-empty">
+                                没有匹配的参数项
+                                {query && <button type="button" className="m-btn m-btn-soft" onClick={() => setQuery('')}>清空搜索</button>}
+                            </div>
                         ) : (
-                            grouped.map(([group, items]) => {
-                                const isCollapsed = Boolean(collapsed[group]);
-                                return (
-                                    <section key={group} className="m-group-box">
-                                        <button
-                                            type="button"
-                                            className="m-group-header"
-                                            onClick={() =>
-                                                setCollapsed((prev) => ({ ...prev, [group]: !prev[group] }))
-                                            }
-                                        >
-                                            <span>{group}</span>
-                                            <span className="m-actions-row">
-                                                <span className="m-subtitle">{items.length} 项</span>
-                                                <span
-                                                    className={`m-group-chevron ${isCollapsed ? 'm-group-chevron-closed' : ''}`}
-                                                >
-                                                    <IconChevronDown size={15} />
-                                                </span>
-                                            </span>
-                                        </button>
-                                        {!isCollapsed &&
-                                            items.map(({ param: p, val }, idx) => {
-                                                return (
-                                                    <button
-                                                        key={p.id || `${group}-${p.name}-${idx}`}
-                                                        type="button"
-                                                        className="m-param-row"
-                                                        disabled={!val}
-                                                        onClick={() => void copyValue(p.name, val)}
-                                                    >
-                                                        <span className="m-param-name">{p.name}</span>
-                                                        <span className="m-param-val-wrap">
-                                                            <span className={`m-param-val ${val ? '' : 'm-param-empty'}`}>
-                                                                {val || '—'}
-                                                            </span>
-                                                            {val && (
-                                                                <span className="m-param-copy-hint">
-                                                                    <IconCopy size={13} />
-                                                                </span>
-                                                            )}
-                                                        </span>
-                                                    </button>
-                                                );
-                                            })}
-                                    </section>
-                                );
-                            })
+                            <VehicleGroups
+                                key={JSON.stringify([fileName, deferredQuery, selectedGroupId, hideEmpty])}
+                                groups={grouped}
+                                onCopy={copyValue}
+                            />
                         )}
                     </>
                 )}

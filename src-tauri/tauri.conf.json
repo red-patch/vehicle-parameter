@@ -35,6 +35,9 @@
     "windows": {
       "wix": null
     },
+    "resources": {
+      "mobile-dist/": "mobile-dist/"
+    },
     "icon": [
       "icons/icon.ico",
       "icons/icon.icns",

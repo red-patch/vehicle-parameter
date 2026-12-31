@@ -33,6 +33,7 @@ import {
 import { sectionRange } from '../../utils/cargoBox/drawing';
 import { useCargoBoxState } from './useCargoBoxState';
 import { CargoViewSwitch } from './CargoViewSwitch';
+import { CargoViewTools } from './CargoViewTools';
 import { CargoTopBar } from './CargoTopBar';
 import { CargoObjectTree } from './CargoObjectTree';
 import { CargoInspector } from './CargoInspector';
@@ -46,10 +47,11 @@ import { CargoExportModal } from './modals/CargoExportModal';
 import './CargoBoxLab.css';
 
 export interface CargoBoxLabProps {
+  compact?: boolean;
   active: boolean;
 }
 
-export default function CargoBoxLab({ active }: CargoBoxLabProps) {
+export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProps) {
   const st = useCargoBoxState();
   const [panel, setPanel] = useState('画布');
   const [style, setStyle] = useState<CargoStyle>(() =>
@@ -77,7 +79,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
       const { scheme } = applyCargoTransfer(st.activeScheme, pendingCargoBoxTransfer, 'chassis_only');
       st.updateActiveScheme(() => scheme);
       st.setPreviewMode('vehicle');
-      message.success(`已从「${pendingCargoBoxTransfer.sourceLabel}」导入底盘与标准外廓`);
+      message.success(compact ? '已导入底盘与标准外廓' : `已从「${pendingCargoBoxTransfer.sourceLabel}」导入底盘与标准外廓`);
     } else {
       const base = instantiateSchemeFromTemplate(
         BUILTIN_CARGO_TEMPLATES[1],
@@ -87,10 +89,10 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
       const { scheme } = applyCargoTransfer(base, pendingCargoBoxTransfer, 'full');
       st.addScheme(scheme);
       st.setPreviewMode('vehicle');
-      message.success(`已从「${pendingCargoBoxTransfer.sourceLabel}」新建货箱方案`);
+      message.success(compact ? '已按车型新建货箱方案' : `已从「${pendingCargoBoxTransfer.sourceLabel}」新建货箱方案`);
     }
     setPendingCargoBoxTransfer(null);
-  }, [pendingCargoBoxTransfer, setPendingCargoBoxTransfer, st]);
+  }, [compact, pendingCargoBoxTransfer, setPendingCargoBoxTransfer, st]);
 
   // 快捷键（仅 active 时绑定）：Escape 取消拖动，Cmd/Ctrl+Z 撤销，Cmd/Ctrl+Shift+Z 重做
   useEffect(() => {
@@ -296,7 +298,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
   };
 
   return (
-    <div className="cargo-box-lab">
+    <div className="cargo-box-lab" data-compact={compact}>
       <CargoTopBar
         projects={st.projects}
         projectSchemes={st.projectSchemes}
@@ -375,6 +377,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
           <div data-pane={panel} className={`cargo-box-main ${isDemo || drawing ? 'is-demo' : ''}`}>
             {!isDemo && !drawing && (
               <CargoObjectTree
+                compact={compact}
                 scheme={scheme}
                 selected={st.selected}
                 onSelect={(item) => { st.setSelected(item); setPanel('参数'); }}
@@ -421,31 +424,34 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                     st.setViewMode(view);
                   }}
                 />
-                <Space size={6} wrap>
-                  {fromSheet && !summary && (
+                <CargoViewTools
+                  compact={compact}
+                  fromSheet={fromSheet && !summary && (
                     <Button size="small" onClick={() => st.setViewMode('summary')}>
                       返回汇总
                     </Button>
                   )}
-                  <Segmented
-                    size="small"
-                    aria-label="风格"
-                    value={style}
-                    options={[
-                      { label: '拟物', value: 'realistic' },
-                      { label: '图纸', value: 'drawing' },
-                    ]}
-                    onChange={(v) => {
-                      setStyle(v as CargoStyle);
-                      localStorage.setItem('vpw.cargo.style', String(v));
-                    }}
-                  />
-                  {summary && (
+                  styleSwitch={
+                    <Segmented
+                      size="small"
+                      aria-label="风格"
+                      value={style}
+                      options={[
+                        { label: '拟物', value: 'realistic' },
+                        { label: '图纸', value: 'drawing' },
+                      ]}
+                      onChange={(v) => {
+                        setStyle(v as CargoStyle);
+                        localStorage.setItem('vpw.cargo.style', String(v));
+                      }}
+                    />
+                  }
+                  useCamera={summary && (
                     <Checkbox checked={current} onChange={(e) => setCurrent(e.target.checked)}>
                       沿用当前 3D 视角
                     </Checkbox>
                   )}
-                  {st.viewMode === '3d' && (
+                  projection={st.viewMode === '3d' && (
                     <Segmented
                       size="small"
                       value={st.projection}
@@ -456,16 +462,17 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                       ]}
                     />
                   )}
-                  {summary && (
+                  copy={summary && (
                     <Button size="small" type="primary" icon={<CopyOutlined />} onClick={copyDrawing}>
                       一键复制图纸
                     </Button>
                   )}
-                  {axis && range && (
-                    <Space size={8}>
+                  position={axis && range && (
+                    <Space className="cargo-slice-control" size={8}>
                       {axis.toUpperCase()}
                       <Slider
-                        style={{ width: 120 }}
+                        aria-label="剖面位置"
+                        style={{ width: compact ? '100%' : 120 }}
                         min={range.min}
                         max={range.max}
                         value={range.position}
@@ -481,19 +488,21 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                       />
                     </Space>
                   )}
-                  <Segmented
-                    aria-label="标注"
-                    size="small"
-                    value={scheme.annotationPreset}
-                    onChange={(v) => st.updateActiveScheme((p) => ({ ...p, annotationPreset: v as AnnotationPreset }))}
-                    options={[
-                      { label: '纯净', value: 'clean' },
-                      { label: '基础', value: 'basic' },
-                      { label: '详细', value: 'detailed' },
-                      ...(scheme.annotationPreset === 'custom' ? [{ label: '自定义', value: 'custom' }] : []),
-                    ]}
-                  />
-                  {st.viewMode === '3d' && (
+                  annotations={
+                    <Segmented
+                      aria-label="标注"
+                      size="small"
+                      value={scheme.annotationPreset}
+                      onChange={(v) => st.updateActiveScheme((p) => ({ ...p, annotationPreset: v as AnnotationPreset }))}
+                      options={[
+                        { label: '纯净', value: 'clean' },
+                        { label: '基础', value: 'basic' },
+                        { label: '详细', value: 'detailed' },
+                        ...(scheme.annotationPreset === 'custom' ? [{ label: '自定义', value: 'custom' }] : []),
+                      ]}
+                    />
+                  }
+                  transparent={st.viewMode === '3d' && (
                     <Tooltip title="半透明查看箱内构件">
                       <Button
                         size="small"
@@ -512,7 +521,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                       </Button>
                     </Tooltip>
                   )}
-                  {st.viewMode === '3d' && st.previewMode === 'vehicle' && (
+                  chassis={st.viewMode === '3d' && st.previewMode === 'vehicle' && (
                     <Button
                       size="small"
                       onClick={() =>
@@ -528,7 +537,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                       {scheme.chassisPreview.visible ? '隐藏底盘' : '显示底盘'}
                     </Button>
                   )}
-                </Space>
+                />
               </div>
 
               <div className="cargo-box-canvas-body">
@@ -551,7 +560,10 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                     selected={st.selected}
                     slice={st.slice}
                     isDemo={isDemo}
-                    onSelect={st.setSelected}
+                    onSelect={(entity) => {
+                      st.setSelected(entity);
+                      if (compact && !isDemo && entity) setPanel('参数');
+                    }}
                     onToggleLeafOpen={(doorId, leafId) =>
                       st.updateActiveScheme((p) => ({
                         ...p,
@@ -571,6 +583,7 @@ export default function CargoBoxLab({ active }: CargoBoxLabProps) {
                 </div>
                 {st.viewMode !== '3d' && (
                   <CargoOrtho2D
+                    compact={compact}
                     key={st.viewMode}
                     style={style}
                     overview={overview}

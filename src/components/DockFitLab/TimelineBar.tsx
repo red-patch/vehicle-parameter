@@ -1,7 +1,7 @@
 // 底部动作时间轴与自由调试滑块栏（承接 动画/自由调试 与 A/B 停车顺序 切换）
 
 import React from 'react';
-import { Button, Dropdown, Segmented, Slider, Space, Tag, Tooltip } from 'antd';
+import { Button, Dropdown, Popover, Segmented, Slider, Space, Tag, Tooltip } from 'antd';
 import {
   BorderOutlined,
   PauseOutlined,
@@ -28,6 +28,7 @@ import type { DockWorkMode } from './DockTopBar';
 const P = LIGHT_DOCK_PALETTE;
 
 interface TimelineBarProps {
+  compact?: boolean;
   scenarioType: DockScenarioType;
   strategy: ParkingStrategy;
   gate: TailgateParams;
@@ -66,6 +67,7 @@ interface TimelineBarProps {
 
 const TimelineBar: React.FC<TimelineBarProps> = ({
   scenarioType,
+  compact,
   strategy,
   gate,
   rearDoorType,
@@ -91,7 +93,7 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
   if (workMode === 'free_debug') {
     return (
       <div
-        className="border-t border-default px-3 py-2 shrink-0 space-y-1.5"
+        className="dock-debug border-t border-default px-3 py-2 shrink-0 space-y-1.5"
         style={{ background: 'var(--surface-2)', fontSize: 'var(--fs-caption)' }}
       >
         <div className="dock-play-controls flex items-center justify-between gap-2">
@@ -192,78 +194,106 @@ const TimelineBar: React.FC<TimelineBarProps> = ({
   const curSeg = timeline.sampleAt(currentTimeSec).segment;
   const total = Math.max(0.1, timeline.totalDurationSec);
 
+  const speedMenu = (
+    <Dropdown
+      trigger={['click']}
+      menu={{
+        items: [0.25, 0.5, 1, 2].map((speed) => ({ key: String(speed), label: speed + '×' })),
+        selectedKeys: [String(playbackSpeed)],
+        onClick: ({ key }) => onChangeSpeed(Number(key)),
+      }}
+    >
+      <Button size="small" aria-label={`播放速度 ${playbackSpeed} 倍`}>{playbackSpeed}× <DownOutlined /></Button>
+    </Dropdown>
+  );
+  const strategyControl = scenarioType !== 'C_slot' && scenarioType !== 'E_direct_floor' && (
+    <Segmented
+      size="small"
+      value={strategy}
+      onChange={(v) => onChangeStrategy(v as ParkingStrategy)}
+      options={[
+        { label: '先停后展', value: 'park_then_deploy' },
+        { label: '先展后倒', value: 'deploy_then_reverse' },
+      ]}
+    />
+  );
+  const stage = <Tag color="processing" className="m-0">{curSeg.label}</Tag>;
+  const play = (
+    <Button
+      size="small"
+      type="primary"
+      icon={isPlaying ? <PauseOutlined /> : <PlayCircleOutlined />}
+      onClick={onTogglePlay}
+    >
+      {isPlaying ? '暂停' : '播放'}
+    </Button>
+  );
+  const replay = (
+    <Tooltip title="重播">
+      <Button size="small" aria-label="重播" icon={<ReloadOutlined />} onClick={onReplay} />
+    </Tooltip>
+  );
+  const stop = isRecording && onToggleRecord && (
+    <Button size="small" danger type="primary" icon={<BorderOutlined />} onClick={onToggleRecord}>
+      停止保存 ({Math.min(100, Math.round((currentTimeSec / total) * 100))}%)
+    </Button>
+  );
+  const step = (forward: boolean) => (
+    <Tooltip title={forward ? '前进 0.1s' : '后退 0.1s'}>
+      <Button size="small" aria-label={forward ? '前进 0.1 秒' : '后退 0.1 秒'}
+        icon={forward ? <StepForwardOutlined /> : <StepBackwardOutlined />}
+        onClick={() => onSeek(Math.min(total, Math.max(0, currentTimeSec + (forward ? 0.1 : -0.1))))} />
+    </Tooltip>
+  );
+  const modeSwitch = (
+    <Segmented
+      size="small"
+      value={workMode}
+      onChange={(v) => onChangeWorkMode(v as DockWorkMode)}
+      options={[
+        { label: '动画仿真', value: 'playback' },
+        { label: '自由调试', value: 'free_debug' },
+      ]}
+    />
+  );
+
   return (
     <div
       className="dock-playback border-t border-default px-3 py-1.5 shrink-0 flex flex-col gap-1"
       style={{ background: 'var(--surface-2)' }}
     >
-      <div className="dock-play-controls flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            size="small"
-            value={workMode}
-            onChange={(v) => onChangeWorkMode(v as DockWorkMode)}
-            options={[
-              { label: '动画仿真', value: 'playback' },
-              { label: '自由调试', value: 'free_debug' },
-            ]}
-          />
-
-          <Space size={4}>
-            <Tooltip title="后退 0.1s">
-              <Button size="small" icon={<StepBackwardOutlined />} onClick={() => onSeek(Math.max(0, currentTimeSec - 0.1))} />
-            </Tooltip>
-            <Button
-              size="small"
-              type="primary"
-              icon={isPlaying ? <PauseOutlined /> : <PlayCircleOutlined />}
-              onClick={onTogglePlay}
-            >
-              {isPlaying ? '暂停' : '播放'}
-            </Button>
-            <Tooltip title="前进 0.1s">
-              <Button size="small" icon={<StepForwardOutlined />} onClick={() => onSeek(Math.min(total, currentTimeSec + 0.1))} />
-            </Tooltip>
-            <Tooltip title="重播">
-              <Button size="small" icon={<ReloadOutlined />} onClick={onReplay} />
-            </Tooltip>
-            {isRecording && onToggleRecord && (
-              <Button size="small" danger type="primary" icon={<BorderOutlined />} onClick={onToggleRecord}>
-                停止保存 ({Math.min(100, Math.round((currentTimeSec / total) * 100))}%)
-              </Button>
-            )}
-          </Space>
-
-          <Tag color="processing" className="m-0">{curSeg.label}</Tag>
-          <span className="dock-clock font-mono tabular-nums text-2" style={{ fontSize: 'var(--fs-caption)' }}>
-            {currentTimeSec.toFixed(2)}s / {total.toFixed(2)}s
-          </span>
+      {compact ? (
+        <div className="dock-touch-play">
+          {stop || play}
+          {replay}
+          <div className="dock-stage">
+            <strong>{curSeg.label}</strong>
+            <span>{currentTimeSec.toFixed(1)} / {total.toFixed(1)} s</span>
+          </div>
+          {speedMenu}
+          <Popover trigger="click" placement="topRight" content={
+            <div className="dock-play-settings">
+              {modeSwitch}
+              {strategyControl}
+              <Space>{step(false)}步进 0.1 秒{step(true)}</Space>
+            </div>
+          }>
+            <Button size="small">调试</Button>
+          </Popover>
         </div>
-
-        <div className="flex items-center gap-2">
-          {scenarioType !== 'C_slot' && scenarioType !== 'E_direct_floor' && (
-            <Segmented
-              size="small"
-              value={strategy}
-              onChange={(v) => onChangeStrategy(v as ParkingStrategy)}
-              options={[
-                { label: '先停后展', value: 'park_then_deploy' },
-                { label: '先展后倒', value: 'deploy_then_reverse' },
-              ]}
-            />
-          )}
-          <Dropdown
-            trigger={['click']}
-            menu={{
-              items: [0.25, 0.5, 1, 2].map((speed) => ({ key: String(speed), label: speed + '×' })),
-              selectedKeys: [String(playbackSpeed)],
-              onClick: ({ key }) => onChangeSpeed(Number(key)),
-            }}
-          >
-            <Button size="small" aria-label={`播放速度 ${playbackSpeed} 倍`}>{playbackSpeed}× <DownOutlined /></Button>
-          </Dropdown>
+      ) : (
+        <div className="dock-play-controls flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {modeSwitch}
+            <Space size={4}>{step(false)}{play}{step(true)}{replay}{stop}</Space>
+            {stage}
+            <span className="dock-clock font-mono tabular-nums text-2" style={{ fontSize: 'var(--fs-caption)' }}>
+              {currentTimeSec.toFixed(2)}s / {total.toFixed(2)}s
+            </span>
+          </div>
+          <div className="flex items-center gap-2">{strategyControl}{speedMenu}</div>
         </div>
-      </div>
+      )}
 
       {/* 时间轴轨道 + 干涉红点 */}
       <div className="relative px-1">

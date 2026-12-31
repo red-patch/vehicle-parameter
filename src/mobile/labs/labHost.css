@@ -221,13 +221,21 @@
   background: var(--surface-elevated);
 }
 
-/* iPhone Duo 内屏横屏：顶部壳栏快捷操作已并入右侧垂直轨，实验室本体直接贴顶展开 */
+/* iPhone Duo 内屏横屏：顶部壳栏快捷操作已收进右侧一体轨「工具」弹层，实验室本体直接贴顶展开 */
 .m-lab-host[data-rail-hosted="true"]:not([data-dock-fullscreen="true"]) > .m-lab-host-topbar {
   display: none;
 }
 .m-lab-host[data-rail-hosted="true"] > .m-lab-host-body {
   height: 100%;
   padding-top: env(safe-area-inset-top, 0px);
+}
+.m-lab-host:not([data-desktop-host="true"]) .m-lab-host-topbar {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-default);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  min-height: 44px;
+  padding: calc(4px + env(safe-area-inset-top, 0px)) 10px 4px;
 }
 html[data-mobile-rail] .m-lab-host[data-dock-fullscreen="true"] .m-lab-host-topbar {
   right: 10px;
@@ -250,6 +258,12 @@ html[data-mobile-rail] .m-lab-host[data-dock-fullscreen="true"] .m-lab-host-topb
 .m-lab-host:not([data-desktop-host="true"]) .cargo-box-canvas-wrap {
   border-radius: 0;
   border-inline: 0;
+}
+/* 全屏退出按钮要为机位栏留出位置，横屏还需避开摄像头。 */
+@media (min-width: 631px) {
+  .m-lab-host[data-dock-fullscreen="true"] .dock-cameras {
+    right: calc(100px + var(--survey-corner-right));
+  }
 }
 @media (max-width: 630px) {
   .m-lab-host[data-dock-fullscreen="true"] :is(.dock-view-tools, .dock-readings, .dock-legend) {
@@ -351,4 +365,54 @@ html[data-mobile-rail] .m-lab-host[data-dock-fullscreen="true"] .m-lab-host-topb
   border-radius: var(--radius-md);
   font-size: var(--fs-aux);
   padding: 0 10px;
+}
+
+/* 触屏工具条扩大点按区，保留方案、视图和播放的首屏入口。 */
+.m-lab-host:not([data-desktop-host="true"]) :is(.cargo-box-topbar,.cargo-pane-tabs,.cargo-box-canvas-toolbar,
+  .cargo-box-bottom,.dock-topbar,.dock-tabs,.dock-playback,.dock-view-tools,.dock-cameras) :is(.ant-btn-sm,.ant-segmented-item-label) {
+  min-height: 32px;
+  line-height: 32px;
+}
+.m-lab-host:not([data-desktop-host="true"]) .dock-cameras { top: 8px; bottom: auto; }
+.m-lab-host .dock-readings { margin-top: 12px; }
+.m-lab-host .cargo-box-topbar .ant-btn-icon-only { min-width: 32px; }
+.m-lab-host .cargo-box-topbar .cargo-setup-toggle { min-height: 36px; }
+@container dockScene (max-width: 500px) {
+  .m-lab-host[data-dock-fullscreen="false"] .dock-cameras { top: auto; bottom: 8px; }
+}
+@container (max-width: 540px) {
+  .m-lab-host .cargo-setup-actions > .ant-space-item:has(.ant-btn[aria-label="撤销"]),
+  .m-lab-host .cargo-setup-actions > .ant-space-item:has(.ant-btn[aria-label="重做"]) {
+    min-width: 32px;
+  }
+  .m-lab-host .cargo-box-topbar .cargo-setup-actions { flex: 1 0 100%; justify-content: space-between; }
+  .m-lab-host .cargo-view-switch { width: 100%; justify-content: space-between; }
+  .m-lab-host .dock-3d .dock-view-tools { top: 4px; }
+  .m-lab-host .dock-readings { padding: 4px 6px; margin-top: 8px; }
+}
+/* 专注时保留视图切换和退出按钮，隐藏面板不卸载场景。 */
+.m-lab-host[data-cargo-focus="true"] :is(.cargo-box-topbar,.cargo-pane-tabs,.cargo-box-bottom,.cargo-touch-tools,.cargo-gesture-hint) {
+  display: none;
+}
+.m-lab-host[data-cargo-focus="true"] .cargo-box-main:not(.is-compare) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.m-lab-host[data-cargo-focus="true"] .cargo-box-main > .cargo-box-panel { display: none; }
+.m-lab-host[data-cargo-focus="true"] .cargo-box-main[data-pane] > .cargo-box-canvas-wrap {
+  visibility: visible;
+  pointer-events: auto;
+}
+@media (max-height: 520px) {
+  .m-lab-host .dock-legend, .m-lab-host .cargo-gesture-hint,
+  .m-lab-host .dock-3d .dock-joint { display: none; }
+  .m-lab-host .dock-readings { font-size: var(--fs-caption); }
+  .m-lab-host .dock-readings > div:not(:first-child) { display: none; }
+  .m-lab-host .dock-topbar .dock-bridge { width: auto; order: 0; max-width: 44%; }
+  .m-lab-host .dock-topbar .dock-title { display: none; }
+  .m-lab-host .dock-topbar > div:first-child { flex: 1; min-width: 0; }
+  .m-lab-host .dock-topbar > div:first-child .ant-btn { max-width: 100%; }
+  .m-lab-host .cargo-box-topbar .cargo-setup-toggle { display: inline-flex; min-width: 0; flex: 1; }
+  .m-lab-host .cargo-box-topbar[data-setup="false"] .cargo-setup-options { display: none; }
+  .m-lab-host .cargo-box-topbar { max-height: 32dvh; overflow-y: auto; flex: none; }
 }

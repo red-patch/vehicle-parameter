@@ -5,6 +5,7 @@ import type { AnnouncementInfo, AnnouncementRecord } from '../../../src/utils/an
 import type { BidMappingScheme } from '../../../src/utils/bidFieldMappingPure';
 import type { FieldGroupConfigItem } from '../../../src/utils/fieldLists';
 import type { RegulationSidecar } from '../../../src/utils/regulationTypes';
+import type { CargoProject, CargoScheme } from '../../../src/utils/cargoBox/types';
 
 export interface LibraryInfo {
     mode: 'local' | 'remote';
@@ -49,6 +50,37 @@ export interface VpwDataProvider {
     listAnnouncements(): Promise<AnnouncementInfo[]>;
     getAnnouncementRecord(jsonFile: string): Promise<AnnouncementRecord>;
     listRegulations(): Promise<RegulationListPayload>;
+}
+
+/**
+ * B 类独立设计与仿真方案读写契约（ADR-0007）。
+ * 与严格只读的 A 类主数据接口 `VpwDataProvider` 分离，
+ * 远程模式下受桌面端 `allow_lab_writes` 总开关、`X-VPW-Client: 1` 头与乐观锁保护。
+ */
+export interface CargoWorkspaceData {
+    projects: CargoProject[];
+    schemes: CargoScheme[];
+}
+
+export interface LabWriteMeta {
+    expectedUpdatedAt?: string;
+}
+
+export interface AdasScenarioEntry {
+    scene: Record<string, unknown>;
+    updatedAt: string | null;
+    assetFiles: string[];
+}
+
+export interface VpwLabProvider {
+    loadCargoWorkspace(): Promise<CargoWorkspaceData>;
+    saveCargoProject(project: CargoProject, meta?: LabWriteMeta): Promise<CargoProject>;
+    saveCargoScheme(scheme: CargoScheme, meta?: LabWriteMeta): Promise<CargoScheme>;
+    deleteCargoScheme(projectId: string, schemeId: string): Promise<{ ok: boolean; deleted: boolean }>;
+    listAdasScenariosRaw(): Promise<AdasScenarioEntry[]>;
+    getAdasScenarioRaw(id: string): Promise<{ scene: Record<string, unknown>; assetFiles: string[] } | null>;
+    saveAdasScenarioRaw(id: string, scene: Record<string, unknown>, meta?: LabWriteMeta): Promise<Record<string, unknown>>;
+    deleteAdasScenarioRaw(id: string): Promise<{ ok: boolean; deleted: boolean }>;
 }
 
 /**
@@ -109,4 +141,13 @@ export function isSafeAnnouncementJson(name: string): boolean {
         && !name.includes('..')
         && !name.includes('\0'),
     );
+}
+
+/** 与 Rust `mobile.rs::is_safe_lab_id` 同口径 */
+export function isSafeLabId(id: string): boolean {
+    return /^[a-zA-Z0-9_-]{1,64}$/.test(id) && !isPresetLabId(id);
+}
+
+export function isPresetLabId(id: string): boolean {
+    return id.startsWith('preset-');
 }

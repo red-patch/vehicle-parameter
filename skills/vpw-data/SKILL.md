@@ -70,3 +70,21 @@ description: Query, compare, smart-extract, audit, and safely govern vehicle par
    - 若发现不妥或用户要求撤销，立即调用 `vpw_governance_rollback(opId)` 无损还原，并提醒运行中的 VPW 桌面端点击刷新资产库。
 
 更多参数配方见 [references/tool-recipes.md](references/tool-recipes.md)。
+
+---
+
+## 五、货箱设计与仿真方案（B 类实验室工作流，ADR-0007）
+
+> 与严格只读/两段审批的 A 类主数据治理不同，货箱设计（`cargo-box`）与智驾场景（`adas-scenarios`）属于独立设计与仿真方案，支持高层语义直接写回（自带自动版本快照、`X-VPW-Expected-Updated-At` 乐观锁、`.trash/` 软删，以及桌面端 `allow_lab_writes` 总开关）。
+> 远程模式下默认只读；显式传 `--allow-lab-writes` 后开放写工具；异地免装仓库可使用 `--http` 启动 Streamable HTTP 服务。
+
+### 货箱设计闭环（先查/试算 → 写回 → 出图）
+1. **查看模板与已有方案**：`vpw_cargo_list_templates`（8 套内置模板）或 `vpw_cargo_list_projects` / `vpw_cargo_get_scheme`。
+2. **语义化新建或增量调参**（不要手写底层数百行 `CargoScheme` JSON）：
+   - `vpw_cargo_create_scheme`：传 `templateId` + 高层 `box`（内/外尺寸、壁厚、地板离地高）、`doors`（7 种门型简写，自动补齐门框/铰链/默认开启角）、`members`（管货槽/轮包/冷机等简写）与 `targetVolumeM3`。
+   - `vpw_cargo_patch_scheme`：增量调整尺寸、`upsertDoors` / `removeDoorIds`、`upsertMembers` / `removeMemberIds`；写入前自动把旧版存入 `versions`（最多保留 20 条）。
+   - 不确定参数时先传 `dryRun: true` 或调 `vpw_cargo_evaluate` 试算几何校验、6 口径容积、最大内接长方体与开门碰撞扫描。
+3. **直接出图交付**：
+   - `vpw_cargo_render_drawing`：输出与 VPW 桌面端同源的矢量 SVG（`summary` 总图含三剖面与门洞表，或 `right/left/rear/front/top/unfold/section_x|y|z`）；传 `outputPath` 直接原子落盘避免撑爆上下文。
+   - `vpw_cargo_export_report`：导出打印级 `single_html`、多方案对比 `compare_html` 或单文件离线可拖拽 3D `interactive_3d_html`。
+4. **智驾场景远程化**：`list_adas_scenarios` / `get_adas_scenario` / `get_adas_scene_schema` / `save_adas_scenario`（远程仅支持 `scene.json`）/ `delete_adas_scenario`（软删，拦截 `preset-*`）。

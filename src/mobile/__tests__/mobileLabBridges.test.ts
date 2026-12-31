@@ -213,3 +213,32 @@ describe('surveyDockBridge — 现场调研实测尺寸直通月台适配', () =
         expect(res.matchedCount).toBe(3);
     });
 });
+
+describe('查数进入货箱与月台', () => {
+    it('识别整组内尺寸，与外廓分开，厢宽不能当实测门洞', async () => {
+        const detail = { parameters: [
+            { name: '外廓尺寸长×宽×高（mm）', value: '4845×1730×1985' },
+            { name: '货厢内部尺寸（mm）', value: '2800×1600×1320' },
+        ] };
+        const box = await buildLabTransferFromMobileAsset('cargo-box', 'a.json', '示例', detail);
+        const dock = await buildLabTransferFromMobileAsset('dock-fit', 'a.json', '示例', detail);
+        expect(box?.cargoBox).toMatchObject({
+            cargoInnerLengthMm: 2800, cargoInnerWidthMm: 1600, cargoInnerHeightMm: 1320,
+            standardEnvelope: { lengthMm: 4845, widthMm: 1730, heightMm: 1985 },
+        });
+        expect(dock?.dockFit).toMatchObject({ cargoLengthMm: 2800, cargoHeightMm: 1320, overallWidthMm: 1730 });
+        expect(dock?.dockFit?.rearDoorClearWidthMm).toBeUndefined();
+    });
+
+    it('保留单独测量值，忽略多组、单位不符或顺序不明确的尺寸', async () => {
+        const detail = { parameters: [
+            { name: '货箱内尺寸（mm）', value: '2850x1600x1320 / 3100x1600x1400' },
+            { name: '货箱内尺寸（cm）', value: '2890x1600x1320' },
+            { name: '货箱内尺寸高宽长', value: '1320x1600x2800' },
+            { name: '货箱内尺寸（mm）', value: '2800 * 1600 * 1320' },
+            { name: '货厢内高', value: '1410' },
+        ] };
+        const box = await buildLabTransferFromMobileAsset('cargo-box', 'a.json', '示例', detail);
+        expect(box?.cargoBox).toMatchObject({ cargoInnerLengthMm: 2800, cargoInnerWidthMm: 1600, cargoInnerHeightMm: 1410 });
+    });
+});

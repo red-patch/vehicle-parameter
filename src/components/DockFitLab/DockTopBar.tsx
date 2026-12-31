@@ -29,6 +29,7 @@ export type DockViewMode = 'side' | 'top' | '3d';
 export type DockWorkMode = 'playback' | 'free_debug';
 
 interface DockTopBarProps {
+  compact?: boolean;
   scenario: DockFitScenario;
   savedScenarios: DockFitScenario[];
   hasDesignerSnapshot: boolean;
@@ -50,8 +51,17 @@ interface DockTopBarProps {
   onRecordVideo: () => void;
 }
 
+const bridges: { label: string; value: DockFitScenario['scenarioType'] }[] = [
+  { label: '板舌搭尾板', value: 'A_lip_on_tailgate' },
+  { label: '尾板搭主板', value: 'B_tailgate_on_deck' },
+  { label: '尾板入槽', value: 'C_slot' },
+  { label: '普货水泥台', value: 'D_plain_dock' },
+  { label: '无尾板直搭', value: 'E_direct_floor' },
+];
+
 const DockTopBar: React.FC<DockTopBarProps> = ({
   scenario,
+  compact,
   savedScenarios,
   hasDesignerSnapshot,
   leftCollapsed,
@@ -163,8 +173,15 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
 
         <Dropdown
           trigger={['click']}
+          classNames={compact ? { root: 'dock-scenario-menu' } : undefined}
           menu={{
-            items: scenarioMenuItems,
+            items: compact ? [
+              { type: 'group', label: '桥接方式', children: bridges.map(({ label, value }) => ({
+                key: value, label, onClick: () => onBridge(value),
+              })) },
+              ...scenarioMenuItems,
+            ] : scenarioMenuItems,
+            selectedKeys: compact ? [scenario.scenarioType, `saved:${scenario.id}`] : [],
             onClick: ({ key }) => {
               if (key.startsWith('preset:')) {
                 const hit = DOCK_FIT_PRESETS.find((p) => `preset:${p.id}` === key);
@@ -176,29 +193,25 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
             },
           }}
         >
-          <Button size="small" icon={<FolderOpenOutlined />}>
-            <span className="max-w-[165px] truncate">{scenario.name}</span>
+          <Button size="small" aria-label={compact ? '场景与桥接方式' : undefined} icon={!compact && <FolderOpenOutlined />}>
+            <span className="max-w-[165px] truncate">
+              {compact ? bridges.find(item => item.value === scenario.scenarioType)?.label : scenario.name}
+            </span>
             <DownOutlined />
           </Button>
         </Dropdown>
 
       </div>
 
-      <div className="dock-bridge shrink-0 overflow-x-auto">
+      {!compact && <div className="dock-bridge shrink-0 overflow-x-auto">
         <Segmented
           size="small"
           aria-label="桥接方式"
           value={scenario.scenarioType}
           onChange={(v) => onBridge(v as DockFitScenario['scenarioType'])}
-          options={[
-            { label: '板舌搭尾板', value: 'A_lip_on_tailgate' },
-            { label: '尾板搭主板', value: 'B_tailgate_on_deck' },
-            { label: '尾板入槽', value: 'C_slot' },
-            { label: '普货水泥台', value: 'D_plain_dock' },
-            { label: '无尾板直搭', value: 'E_direct_floor' },
-          ]}
+          options={bridges}
         />
-      </div>
+      </div>}
 
       <div className="dock-actions flex items-center gap-1.5 shrink-0">
         <Dropdown
@@ -213,7 +226,7 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
             },
           }}
         >
-          <Button size="small" icon={<ImportOutlined />}>
+          <Button size="small" icon={!compact && <ImportOutlined />}>
             数据 <DownOutlined />
           </Button>
         </Dropdown>
@@ -231,7 +244,7 @@ const DockTopBar: React.FC<DockTopBarProps> = ({
               </Tooltip>
             </Popconfirm>
           )}
-          <Button size="small" icon={<SaveOutlined />} onClick={onSaveScenario}>
+          <Button size="small" icon={!compact && <SaveOutlined />} onClick={onSaveScenario}>
             保存
           </Button>
           <ExportActionButton items={exportItems} label="导出" buttonType="default" size="small" />

@@ -59,6 +59,7 @@ import {
 const DockScene3D = lazy(() => import('./Canvas/DockScene3D'));
 
 interface DockFitLabProps {
+  compact?: boolean;
   active?: boolean;
 }
 
@@ -76,7 +77,7 @@ const PART_TO_GROUP: Partial<Record<ConvexPolyhedron['category'], string>> = {
   mechanism: 'mechanism',
 };
 
-const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
+const DockFitLab: React.FC<DockFitLabProps> = ({ active = true, compact = false }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const paneHeight = useViewportPaneHeight(rootRef);
 
@@ -233,13 +234,13 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       if (cancelled) return;
       userChangedScenarioRef.current = true;
       setScenario((prev) => applyDockFitTransfer(prev, payload));
-      message.success(`已从「${payload.sourceLabel}」单向导入车端参数`);
+      message.success(compact ? '已导入车端参数' : `已从「${payload.sourceLabel}」单向导入车端参数`);
       setPendingDockFitTransfer(null);
     });
     return () => {
       cancelled = true;
     };
-  }, [pendingDockFitTransfer, setPendingDockFitTransfer]);
+  }, [compact, pendingDockFitTransfer, setPendingDockFitTransfer]);
 
   const scenarioSignature = useMemo(
     () => JSON.stringify({ ...scenario, name: '', updatedAt: '' }),
@@ -698,10 +699,13 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
   return (
     <div
       ref={rootRef}
+      data-compact={compact}
+      data-pane={panel}
       className="dock-workspace h-full min-h-0 flex flex-col surface-container text-1 rounded-lg border border-default overflow-hidden"
       style={paneHeight ? { height: paneHeight } : undefined}
     >
       <DockTopBar
+        compact={compact}
         scenario={scenario}
         savedScenarios={savedScenarios}
         hasDesignerSnapshot={Boolean(latestDockFitSnapshot)}
@@ -750,7 +754,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       />
 
       <div className="dock-tabs">
-        <Segmented size="small" options={['参数', '画布', '判定']} value={panel} onChange={(next) => {
+        <Segmented size="small" aria-label="月台工作区" options={['参数', '画布', '判定']} value={panel} onChange={(next) => {
           if (next === '参数') setLeftCollapsed(false);
           if (next === '判定') setRightCollapsed(false);
           setPanel(next);
@@ -973,6 +977,7 @@ const DockFitLab: React.FC<DockFitLabProps> = ({ active = true }) => {
       </div>
 
       <TimelineBar
+        compact={compact}
         scenarioType={scenario.scenarioType}
         strategy={scenario.strategy}
         gate={scenario.tailgate}

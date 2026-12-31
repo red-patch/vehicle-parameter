@@ -25,7 +25,7 @@ import {
   normalizeAssetFileName,
 } from '../../../src/utils/adasScenario/schema';
 import { discoverLibraryPath, resolveVpwAppDataDir } from '../provider/discovery';
-import type { VpwDataProvider } from '../provider/types';
+import type { VpwDataProvider, VpwLabProvider } from '../provider/types';
 import { GOVERNED_WRITE_ANNOTATIONS, READ_ONLY_ANNOTATIONS, errResult, okResult } from './helpers';
 
 export const ADAS_SCENARIOS_SUBDIR = 'adas-scenarios';
@@ -462,15 +462,22 @@ export function handleSaveAdasScenario(scenariosDir: string, args: SaveAdasScena
 
 // ==================== MCP Tool Registration ====================
 
+export interface RegisterAdasScenarioToolsOptions {
+  allowLabWrites?: boolean;
+}
+
 export function registerAdasScenarioTools(
   server: McpServer,
-  provider: VpwDataProvider,
+  provider: VpwDataProvider & Partial<VpwLabProvider>,
+  options?: RegisterAdasScenarioToolsOptions,
 ): void {
+  const allowLabWrites = options?.allowLabWrites ?? provider.mode === 'local';
+
   server.registerTool(
     'list_adas_scenarios',
     {
       title: '列出智驾可视化场景',
-      description: '扫描本地 <SCENARIOS_ROOT>/adas-scenarios/ 目录中的自定义智驾场景，可选包含 6 个内置标杆预设摘要。',
+      description: '读取本地或远程 adas-scenarios 中的自定义智驾场景，可选包含 6 个内置标杆预设摘要。',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: {
         category: ScenarioCategorySchema.optional().describe('按场景分类筛选'),
@@ -480,6 +487,54 @@ export function registerAdasScenarioTools(
     },
     async (args) => {
       try {
+        if (provider.mode === 'remote' && typeof provider.listAdasScenariosRaw === 'function') {
+          const entries = await provider.listAdasScenariosRaw();
+          const scenarios: Array<{
+            id: string;
+            title: string;
+            category: string;
+            oddTags: string[];
+            isPreset: boolean;
+            updatedAt: string | null;
+            assetCount: number;
+          }> = [];
+          for (const entry of entries) {
+            const parsed = AdasSceneSchema.safeParse(entry.scene);
+            if (!parsed.success) continue;
+            scenarios.push({
+              id: parsed.data.id,
+              title: parsed.data.title,
+              category: parsed.data.category,
+              oddTags: parsed.data.oddTags,
+              isPreset: false,
+              updatedAt: entry.updatedAt,
+              assetCount: parsed.data.assets?.length ?? 0,
+            });
+          }
+          if (args.includePresets) {
+            for (const preset of BUILTIN_PRESET_SUMMARIES) {
+              scenarios.push({
+                id: preset.id,
+                title: preset.title,
+                category: preset.category,
+                oddTags: [...preset.oddTags],
+                isPreset: true,
+                updatedAt: null,
+                assetCount: 0,
+              });
+            }
+          }
+          const filtered = scenarios.filter((item) => {
+            if (args.category && item.category !== args.category) return false;
+            if (args.oddTag && !item.oddTags.includes(args.oddTag)) return false;
+            return true;
+          });
+          return okResult({
+            mode: 'remote',
+            count: filtered.length,
+            scenarios: filtered,
+          });
+        }
         const dir = await resolveMcpAdasScenariosDir(provider);
         return okResult(handleListAdasScenarios(dir, args));
       } catch (err) {
@@ -492,7 +547,7 @@ export function registerAdasScenarioTools(
     'get_adas_scenario',
     {
       title: '读取单个智驾场景 DSL',
-      description: '按 scenario-id 读取本地 adas-scenarios/<id>/scene.json 及其附件文件名列表。',
+      description: '按 scenario-id 读取本地或远程 adas-scenarios/<id>/scene.json 及其附件文件名列表。',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: {
         id: z.string().describe('场景唯一 ID（匹配 ^[a-z0-9][a-z0-9_-]{0,63}$）'),
@@ -500,6 +555,35 @@ export function registerAdasScenarioTools(
     },
     async ({ id }) => {
       try {
+        if (provider.mode === 'remote' && typeof provider.getAdasScenarioRaw === 'function') {
+          if (!isValidScenarioId(id)) {
+            return errResult(`非法场景 ID: "${id}"`, { code: 'INVALID_ID' });
+          }
+          if (isPresetScenarioId(id)) {
+            return errResult(`内置预设 "${id}" 由桌面端内置提供，远程自定义目录中无独立 scene.json`, {
+              code: 'NOT_FOUND',
+            });
+          }
+          const found = await provider.getAdasScenarioRaw(id);
+          if (!found) {
+            return errResult(`未找到场景 "${id}"`, { code: 'NOT_FOUND' });
+          }
+          const parsed = AdasSceneSchema.safeParse(found.scene);
+          if (!parsed.success) {
+            return errResult('远程 scene.json 校验失败', {
+              code: 'INVALID_SCHEMA',
+              issues: parsed.error.issues.map((i) => ({
+                path: i.path.join('.') || '$',
+                message: i.message,
+              })),
+            });
+          }
+          return okResult({
+            scene: parsed.data,
+            isPreset: false,
+            assetFiles: found.assetFiles,
+          });
+        }
         const dir = await resolveMcpAdasScenariosDir(provider);
         const res = handleGetAdasScenario(dir, id);
         if (!res.ok) {
@@ -527,11 +611,12 @@ export function registerAdasScenarioTools(
     'save_adas_scenario',
     {
       title: '保存智驾场景 DSL 与附件',
-      description: '校验并原子写入自定义智驾场景到 <SCENARIOS_ROOT>/adas-scenarios/<id>/，内置 preset-* ID 只读拦截。',
+      description: '校验并原子写入自定义智驾场景（本地支持附带图片；远程需启用 --allow-lab-writes 且仅支持 scene.json，遵循 ADR-0007），内置 preset-* ID 只读拦截。',
       annotations: GOVERNED_WRITE_ANNOTATIONS,
       inputSchema: {
         scene: z.unknown().describe('符合 Scene DSL v1 的完整场景对象'),
         overwrite: z.boolean().optional().describe('场景已存在时是否允许覆盖（默认 false）'),
+        expectedUpdatedAt: z.string().optional().describe('远程写入可选乐观锁时间戳'),
         attachments: z
           .array(
             z.object({
@@ -542,13 +627,74 @@ export function registerAdasScenarioTools(
             }),
           )
           .optional()
-          .describe('可选随场景落盘的 PNG/JPEG/WebP 附件（单文件 ≤10MB，总计 ≤20MB）'),
+          .describe('可选随场景落盘的 PNG/JPEG/WebP 附件（仅本地模式；单文件 ≤10MB，总计 ≤20MB）'),
       },
     },
     async (args) => {
       if (provider.mode === 'remote') {
-        return errResult('远程模式严格只读，禁止写入智驾场景（ADR-0004）', {
-          code: 'REMOTE_READONLY',
+        if (!allowLabWrites || typeof provider.saveAdasScenarioRaw !== 'function') {
+          return errResult('远程模式当前未启用实验室写入，请使用 --allow-lab-writes 启动（ADR-0007）', {
+            code: 'REMOTE_READONLY',
+          });
+        }
+        if (args.attachments && args.attachments.length > 0) {
+          return errResult('远程 ADR-0007 接口当前仅支持同步 scene.json，暂不支持上传图片附件', {
+            code: 'REMOTE_ATTACHMENTS_UNSUPPORTED',
+          });
+        }
+        if (!args.scene || typeof args.scene !== 'object' || Array.isArray(args.scene)) {
+          return errResult('scene 必须是合法的 JSON 对象', { code: 'INVALID_SCHEMA' });
+        }
+        const rawScene = { ...(args.scene as Record<string, unknown>) };
+        const rawId = typeof rawScene.id === 'string' ? rawScene.id : '';
+        if (!isValidScenarioId(rawId)) {
+          return errResult(`非法场景 ID: "${rawId}"`, { code: 'INVALID_ID' });
+        }
+        if (isPresetScenarioId(rawId)) {
+          return errResult(`内置预设 ID "${rawId}" 为只读，禁止通过 MCP 写入或覆盖`, {
+            code: 'PRESET_READONLY',
+          });
+        }
+        const parsed = AdasSceneSchema.safeParse(rawScene);
+        if (!parsed.success) {
+          return errResult('场景 DSL 未通过 Zod v4 Schema 校验', {
+            code: 'INVALID_SCHEMA',
+            issues: parsed.error.issues.map((i) => ({
+              path: i.path.join('.') || '$',
+              message: i.message,
+            })),
+          });
+        }
+        try {
+          const existing = typeof provider.getAdasScenarioRaw === 'function'
+            ? await provider.getAdasScenarioRaw(parsed.data.id)
+            : null;
+          if (existing && !args.overwrite) {
+            return errResult(`场景 "${parsed.data.id}" 已存在；如需覆盖请传入 overwrite: true`, {
+              code: 'ALREADY_EXISTS',
+            });
+          }
+          const expectedUpdatedAt = args.expectedUpdatedAt
+            ?? (typeof existing?.scene?.updatedAt === 'string' ? existing.scene.updatedAt : undefined);
+          const saved = await provider.saveAdasScenarioRaw(
+            parsed.data.id,
+            parsed.data as unknown as Record<string, unknown>,
+            { expectedUpdatedAt },
+          );
+          return okResult({
+            savedId: parsed.data.id,
+            mode: 'remote',
+            updatedAt: typeof saved.updatedAt === 'string' ? saved.updatedAt : null,
+            savedAssets: [],
+          });
+        } catch (err) {
+          return errResult(err instanceof Error ? err.message : String(err));
+        }
+      }
+
+      if (!allowLabWrites) {
+        return errResult('当前 MCP 实例已禁用实验室写能力（--no-lab-writes）', {
+          code: 'LAB_WRITES_DISABLED',
         });
       }
       try {
@@ -566,4 +712,40 @@ export function registerAdasScenarioTools(
       }
     },
   );
+
+  if (allowLabWrites) {
+    server.registerTool(
+      'delete_adas_scenario',
+      {
+        title: '软删除智驾场景',
+        description: '将指定自定义智驾场景移入 adas-scenarios/.trash/ 目录（软删除），拦截内置 preset-* ID。',
+        annotations: GOVERNED_WRITE_ANNOTATIONS,
+        inputSchema: {
+          id: z.string().describe('待删除的自定义场景 ID'),
+        },
+      },
+      async ({ id }) => {
+        if (isPresetScenarioId(id)) {
+          return errResult(`内置预设 ID "${id}" 为只读，禁止删除`, { code: 'PRESET_READONLY' });
+        }
+        if (!isValidScenarioId(id)) {
+          return errResult(`非法场景 ID: "${id}"`, { code: 'INVALID_ID' });
+        }
+        try {
+          if (typeof provider.deleteAdasScenarioRaw !== 'function') {
+            return errResult('当前 Provider 未实现 deleteAdasScenarioRaw');
+          }
+          const res = await provider.deleteAdasScenarioRaw(id);
+          return okResult({
+            ok: res.ok,
+            deleted: res.deleted,
+            id,
+            note: res.deleted ? '已移入 .trash/ 软删除目录' : '目标场景不存在或已被删除',
+          });
+        } catch (err) {
+          return errResult(err instanceof Error ? err.message : String(err));
+        }
+      },
+    );
+  }
 }

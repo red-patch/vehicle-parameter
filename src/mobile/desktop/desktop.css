@@ -41,6 +41,33 @@
   z-index: var(--z-topbar);
 }
 
+.d-shell[data-wco="true"] .d-topbar {
+  height: max(var(--topbar-height), var(--d-wco-height, env(titlebar-area-height, var(--topbar-height))));
+  padding-left: calc(12px + var(--d-wco-left, env(titlebar-area-x, 0px)));
+  padding-right: calc(12px + var(--d-wco-right, 0px));
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.d-shell[data-wco="true"] .d-topbar-left {
+  overflow: hidden;
+}
+
+.d-shell[data-wco="true"] .d-topbar button,
+.d-shell[data-wco="true"] .d-topbar input,
+.d-shell[data-wco="true"] .d-topbar select,
+.d-shell[data-wco="true"] .d-topbar a,
+.d-shell[data-wco="true"] .d-topbar [role="button"] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+@media (max-width: 1180px) {
+  .d-shell[data-wco="true"] .d-pill-search {
+    min-width: 150px;
+  }
+}
+
 .d-topbar-left {
   display: flex;
   align-items: center;

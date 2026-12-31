@@ -649,6 +649,7 @@ export default defineConfig(({ command }) => {
         emptyOutDir: true,
         target: 'es2020',
         sourcemap: false,
+        reportCompressedSize: false,
         cssCodeSplit: true,
         chunkSizeWarningLimit: 1200,
         rollupOptions: {

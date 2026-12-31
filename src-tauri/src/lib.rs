@@ -91,8 +91,7 @@ fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
   Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run(context: tauri::Context) {
   tauri::Builder::default()
     // 单实例必须作为第一个插件注册：重复拉起时直接唤回既有主窗口并退出新进程。
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -210,7 +209,7 @@ pub fn run() {
       setup_macos_menu(app.handle())?;
       Ok(())
     })
-    .build(tauri::generate_context!())
+    .build(context)
     .expect("error while building tauri application")
     .run(|app_handle, event| match event {
       tauri::RunEvent::ExitRequested { api, code, .. } => {

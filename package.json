@@ -1,7 +1,7 @@
 {
   "name": "shining-lagoon",
   "private": true,
-  "version": "4.18.0",
+  "version": "4.19.0",
   "type": "module",
   "scripts": {
     "stats": "node scripts/stats.js",
@@ -13,7 +13,7 @@
     "build:mobile": "vite build --config vite.mobile.config.ts",
     "sync:mobile": "npm run build:mobile && node scripts/sync-mobile-override.mjs",
     "build:mcp": "node scripts/build-mcp.mjs",
-    "build": "tsc -b && vite build && npm run build:mobile && npm run build:mcp",
+    "build": "node scripts/build-all.mjs",
     "typecheck:mcp": "tsc -p mcp/tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && npm run typecheck:mcp",
     "mcp:start": "node mcp/dist/vpw-mcp.mjs",
@@ -33,7 +33,7 @@
     "@ant-design/icons": "^6.1.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "@tauri-apps/api": "2.9.1",
+    "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-dialog": "^2.4.2",
     "@tauri-apps/plugin-fs": "^2.4.4",
     "@tauri-apps/plugin-opener": "^2.5.2",

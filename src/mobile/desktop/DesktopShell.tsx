@@ -22,6 +22,7 @@ import PairingView from '../components/PairingView';
 import PerfDiagnosticsView from '../components/PerfDiagnosticsView';
 import SettingsView from '../components/SettingsView';
 import type { LayoutOverride, ShellModePreference } from '../hooks/useMobileViewport';
+import { useWindowControlsOverlay } from '../hooks/useWindowControlsOverlay';
 import type { LabsCacheStatus, LabsPreloadProgress } from '../labs/labsCacheManager';
 import { getLabMeta } from '../navigation';
 import {
@@ -338,6 +339,7 @@ const DesktopShell: React.FC<DesktopShellProps> = ({
     onNotify,
 }) => {
     const [collapsed, setCollapsed] = useState<boolean>(() => loadDesktopSidebarCollapsed());
+    const wco = useWindowControlsOverlay();
     const hasOverlay = showPairing || showSettings || showPerfDiagnostics;
     const activeKey = getActiveNavKey(route);
 
@@ -447,8 +449,21 @@ const DesktopShell: React.FC<DesktopShellProps> = ({
         );
     };
 
+    const wcoStyle = wco.active
+        ? ({
+              '--d-wco-left': `${wco.leftInset}px`,
+              '--d-wco-right': `${wco.rightInset}px`,
+              '--d-wco-height': `${wco.height}px`,
+          } as React.CSSProperties)
+        : undefined;
+
     return (
-        <div className="d-shell" data-shell="desktop">
+        <div
+            className="d-shell"
+            data-shell="desktop"
+            data-wco={wco.active ? 'true' : undefined}
+            style={wcoStyle}
+        >
             <header className="d-topbar">
                 <div className="d-topbar-left">
                     <button
