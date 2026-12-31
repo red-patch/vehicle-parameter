@@ -14,6 +14,7 @@ import type {
   ParamCertaintyEntry,
   ResolvedBoxGeometry,
   WallFace,
+  WallThicknesses,
 } from './types';
 
 export interface UncertainParamSummary {
@@ -424,7 +425,27 @@ function analyzeLengthOrWidthChain(
     }
   }
 
-  if (targetOuter === null) return items;
+  if (targetOuter === null) {
+    // 设计联动模式无外廓红线时，若内/外均已定且存在待定板厚，主动展示板厚预算与自动吸收说明
+    if (!useMeasured && !innerUnc && !isParamUncertain(scheme, outerKey) && thickUncKeys.length > 0) {
+      const budget = Math.max(0, outerVal - innerVal);
+      const uncLabels = thickUncKeys
+        .map((k) => (k === s1Key ? s1Label : s2Label))
+        .join(' + ');
+      items.push({
+        id: `${axis}-linked-budget`,
+        chain: isX ? 'length' : 'width',
+        kind: 'budget',
+        severity: 'info',
+        targetKeys: thickUncKeys,
+        title: `${axisLabel}链：外 ${outerVal}（已定）− 内 ${innerVal}（已定）→ ${uncLabels}合计 ${budget} mm`,
+        formula: `${s1Label} ${s1Val} + ${s2Label} ${s2Val} = ${s1Val + s2Val} mm`,
+        detail: `修改内${axisLabel}或外${axisLabel}时，已定端将保持锁死并自动调节待定板厚。`,
+        canApply: false,
+      });
+    }
+    return items;
+  }
 
   const isExactEquality = maxOuterConstraint === null; // 实测闭合等式
 
@@ -893,4 +914,430 @@ export function applyInferredValues(
   }
 
   return next;
+}
+
+// ============================================================
+// 确定度驱动的双向联动编辑：已定端锁死，自动调节待定板厚吸收差值
+// ============================================================
+
+export type CertaintyAwareAxisEdit =
+  | { kind: 'inner'; axis: 'length' | 'width' | 'height'; value: number; linkDoors?: boolean }
+  | { kind: 'outer'; axis: 'length' | 'width' | 'height'; value: number; linkDoors?: boolean }
+  | {
+      kind: 'thickness';
+      side: keyof WallThicknesses;
+      value: number;
+      fallbackAnchor: 'inner' | 'outer';
+      linkDoors?: boolean;
+    };
+
+export interface CertaintyAwareEditResult {
+  scheme: CargoScheme;
+  autoAdjustedNote: string | null;
+  warning: string | null;
+}
+
+const AXIS_META: Record<
+  'length' | 'width' | 'height',
+  {
+    label: string;
+    sideA: keyof WallThicknesses;
+    sideB: keyof WallThicknesses;
+    labelA: string;
+    labelB: string;
+  }
+> = {
+  length: { label: '长', sideA: 'front', sideB: 'rear', labelA: '前', labelB: '后' },
+  width: { label: '宽', sideA: 'left', sideB: 'right', labelA: '左', labelB: '右' },
+  height: { label: '高', sideA: 'floor', sideB: 'roof', labelA: '底', labelB: '顶' },
+};
+
+const SIDE_TO_AXIS: Record<keyof WallThicknesses, 'length' | 'width' | 'height'> = {
+  front: 'length',
+  rear: 'length',
+  left: 'width',
+  right: 'width',
+  floor: 'height',
+  roof: 'height',
+};
+
+function distributeThicknessBudget(
+  budget: number,
+  oldA: number,
+  oldB: number,
+  uncA: boolean,
+  uncB: boolean,
+): [number, number] | null {
+  if (!Number.isFinite(budget) || budget < 0) return null;
+  if (uncA && !uncB) {
+    const nextA = budget - oldB;
+    return nextA < 0 ? null : [nextA, oldB];
+  }
+  if (!uncA && uncB) {
+    const nextB = budget - oldA;
+    return nextB < 0 ? null : [oldA, nextB];
+  }
+  if (uncA && uncB) {
+    const oldSum = oldA + oldB;
+    if (oldSum <= 0 || oldA === oldB) {
+      const nextA = Math.floor(budget / 2);
+      return [nextA, budget - nextA];
+    }
+    const nextA = Math.round((budget * oldA) / oldSum);
+    return [nextA, budget - nextA];
+  }
+  return null;
+}
+
+function syncVolumeBreakdownForThickness(
+  scheme: CargoScheme,
+  nextThickness: WallThicknesses,
+): CargoScheme['volumeBreakdown'] {
+  const prev = scheme.volumeBreakdown;
+  if (!prev) return undefined;
+  const next = { ...prev };
+  next.floorSheetMm = Math.max(0, roundMm(nextThickness.floor));
+  const roofSum = next.roofBeamMm + next.roofCorrugationMm;
+  const targetRoof = Math.max(0, roundMm(nextThickness.roof));
+  if (roofSum !== targetRoof) {
+    const beamUnc = rawStatus(scheme, 'volume.roofBeamMm') === 'uncertain';
+    const corrUnc = rawStatus(scheme, 'volume.roofCorrugationMm') === 'uncertain';
+    if (beamUnc && !corrUnc) {
+      const beam = targetRoof - next.roofCorrugationMm;
+      if (beam >= 0) next.roofBeamMm = beam;
+      else {
+        next.roofBeamMm = 0;
+        next.roofCorrugationMm = targetRoof;
+      }
+    } else if (!beamUnc && corrUnc) {
+      const corr = targetRoof - next.roofBeamMm;
+      if (corr >= 0) next.roofCorrugationMm = corr;
+      else {
+        next.roofCorrugationMm = 0;
+        next.roofBeamMm = targetRoof;
+      }
+    } else {
+      const delta = targetRoof - roofSum;
+      const nextCorr = next.roofCorrugationMm + delta;
+      if (nextCorr >= 0) next.roofCorrugationMm = nextCorr;
+      else {
+        next.roofCorrugationMm = 0;
+        next.roofBeamMm = targetRoof;
+      }
+    }
+  }
+  return next;
+}
+
+function finalizeBoxEdit(
+  prev: CargoScheme,
+  nextBox: CargoScheme['box'],
+  linkDoors: boolean,
+  syncHeightBreakdown: boolean,
+): CargoScheme {
+  const oldGeo = resolveBoxGeometry(prev.box);
+  const newGeo = resolveBoxGeometry(nextBox);
+  const doors =
+    linkDoors && newGeo.physicalErrors.length === 0
+      ? adaptDoorsToBoxResize(prev.doors, oldGeo, newGeo)
+      : prev.doors;
+  return {
+    ...prev,
+    box: nextBox,
+    doors,
+    ...(syncHeightBreakdown && prev.volumeBreakdown
+      ? { volumeBreakdown: syncVolumeBreakdownForThickness(prev, nextBox.thickness) }
+      : {}),
+  };
+}
+
+/** 确定度感知的轴向尺寸/板厚编辑：当对端已定且存在待定板厚时，自动调节待定板厚吸收差值 */
+export function applyCertaintyAwareAxisEdit(
+  scheme: CargoScheme,
+  edit: CertaintyAwareAxisEdit,
+): CertaintyAwareEditResult {
+  const oldGeo = resolveBoxGeometry(scheme.box);
+  const linkDoors = edit.linkDoors !== false;
+  const isMeasured = scheme.box.driveMode === 'measured';
+
+  if (edit.kind === 'inner') {
+    const { axis } = edit;
+    const meta = AXIS_META[axis];
+    const value = Math.max(200, roundMm(edit.value));
+    const outerLocked = !isMeasured && !isParamUncertain(scheme, `box.outer.${axis}`);
+    const uncA = isParamUncertain(scheme, `box.thickness.${meta.sideA}`);
+    const uncB = isParamUncertain(scheme, `box.thickness.${meta.sideB}`);
+
+    if (outerLocked && (uncA || uncB)) {
+      const lockedOuter = roundMm(oldGeo.outer[axis]);
+      const budget = lockedOuter - value;
+      const oldA = roundMm(oldGeo.thickness[meta.sideA]);
+      const oldB = roundMm(oldGeo.thickness[meta.sideB]);
+      const distributed = distributeThicknessBudget(budget, oldA, oldB, uncA, uncB);
+      if (distributed) {
+        const [nextA, nextB] = distributed;
+        const nextThickness = {
+          ...scheme.box.thickness,
+          [meta.sideA]: nextA,
+          [meta.sideB]: nextB,
+        };
+        const nextInner = { ...oldGeo.inner, [axis]: value };
+        const nextOuter = { ...oldGeo.outer, [axis]: lockedOuter };
+        const note =
+          uncA && uncB
+            ? `外${meta.label} ${lockedOuter} 已定 → 已自动将待定${meta.labelA}/${meta.labelB}板厚调为 ${nextA} / ${nextB} mm`
+            : uncA
+              ? `外${meta.label} ${lockedOuter} 已定 → 已自动将待定${meta.labelA}板厚调为 ${nextA} mm`
+              : `外${meta.label} ${lockedOuter} 已定 → 已自动将待定${meta.labelB}板厚调为 ${nextB} mm`;
+        return {
+          scheme: finalizeBoxEdit(
+            scheme,
+            {
+              ...scheme.box,
+              driveMode: 'outer',
+              thickness: nextThickness,
+              innerInput: nextInner,
+              outerInput: nextOuter,
+            },
+            linkDoors,
+            axis === 'height',
+          ),
+          autoAdjustedNote: note,
+          warning: null,
+        };
+      }
+
+      // 不可吸收（内尺寸 + 已定板厚 > 原外尺寸）：回退普通顺延并给警告
+      const nextInner = { ...oldGeo.inner, [axis]: value };
+      const nextOuter = {
+        length: nextInner.length + oldGeo.thickness.front + oldGeo.thickness.rear,
+        width: nextInner.width + oldGeo.thickness.left + oldGeo.thickness.right,
+        height: nextInner.height + oldGeo.thickness.floor + oldGeo.thickness.roof,
+      };
+      return {
+        scheme: finalizeBoxEdit(
+          scheme,
+          { ...scheme.box, driveMode: 'inner', innerInput: nextInner, outerInput: nextOuter },
+          linkDoors,
+          false,
+        ),
+        autoAdjustedNote: null,
+        warning: `内${meta.label} ${value} 加上已定板厚超出原外${meta.label} ${lockedOuter} mm，外${meta.label}已顺延为 ${nextOuter[axis]} mm`,
+      };
+    }
+
+    // 普通内尺寸驱动
+    const nextInner = { ...oldGeo.inner, [axis]: value };
+    const nextOuter = {
+      length: nextInner.length + oldGeo.thickness.front + oldGeo.thickness.rear,
+      width: nextInner.width + oldGeo.thickness.left + oldGeo.thickness.right,
+      height: nextInner.height + oldGeo.thickness.floor + oldGeo.thickness.roof,
+    };
+    return {
+      scheme: finalizeBoxEdit(
+        scheme,
+        { ...scheme.box, driveMode: 'inner', innerInput: nextInner, outerInput: nextOuter },
+        linkDoors,
+        false,
+      ),
+      autoAdjustedNote: null,
+      warning: null,
+    };
+  }
+
+  if (edit.kind === 'outer') {
+    const { axis } = edit;
+    const meta = AXIS_META[axis];
+    const value = roundMm(edit.value);
+    const innerLocked = !isMeasured && !isParamUncertain(scheme, `box.inner.${axis}`);
+    const uncA = isParamUncertain(scheme, `box.thickness.${meta.sideA}`);
+    const uncB = isParamUncertain(scheme, `box.thickness.${meta.sideB}`);
+
+    if (innerLocked && (uncA || uncB)) {
+      const lockedInner = roundMm(oldGeo.inner[axis]);
+      const budget = value - lockedInner;
+      const oldA = roundMm(oldGeo.thickness[meta.sideA]);
+      const oldB = roundMm(oldGeo.thickness[meta.sideB]);
+      const distributed = distributeThicknessBudget(budget, oldA, oldB, uncA, uncB);
+      if (distributed) {
+        const [nextA, nextB] = distributed;
+        const nextThickness = {
+          ...scheme.box.thickness,
+          [meta.sideA]: nextA,
+          [meta.sideB]: nextB,
+        };
+        const nextInner = { ...oldGeo.inner, [axis]: lockedInner };
+        const nextOuter = { ...oldGeo.outer, [axis]: value };
+        const note =
+          uncA && uncB
+            ? `内${meta.label} ${lockedInner} 已定 → 已自动将待定${meta.labelA}/${meta.labelB}板厚调为 ${nextA} / ${nextB} mm`
+            : uncA
+              ? `内${meta.label} ${lockedInner} 已定 → 已自动将待定${meta.labelA}板厚调为 ${nextA} mm`
+              : `内${meta.label} ${lockedInner} 已定 → 已自动将待定${meta.labelB}板厚调为 ${nextB} mm`;
+        return {
+          scheme: finalizeBoxEdit(
+            scheme,
+            {
+              ...scheme.box,
+              driveMode: 'outer',
+              thickness: nextThickness,
+              innerInput: nextInner,
+              outerInput: nextOuter,
+            },
+            linkDoors,
+            axis === 'height',
+          ),
+          autoAdjustedNote: note,
+          warning: null,
+        };
+      }
+
+      // 不可吸收：回退外尺寸驱动内尺寸收缩
+      const axisThick = oldA + oldB;
+      if (value <= axisThick) {
+        return { scheme, autoAdjustedNote: null, warning: null };
+      }
+      const nextOuter = { ...oldGeo.outer, [axis]: value };
+      const nextInner = { ...oldGeo.inner, [axis]: value - axisThick };
+      return {
+        scheme: finalizeBoxEdit(
+          scheme,
+          { ...scheme.box, driveMode: 'outer', outerInput: nextOuter, innerInput: nextInner },
+          linkDoors,
+          false,
+        ),
+        autoAdjustedNote: null,
+        warning: `外${meta.label} ${value} 小于已定内${meta.label}与板厚之和，内${meta.label}已调为 ${nextInner[axis]} mm`,
+      };
+    }
+
+    // 普通外尺寸驱动
+    const axisThick = oldGeo.thickness[meta.sideA] + oldGeo.thickness[meta.sideB];
+    if (value <= axisThick) return { scheme, autoAdjustedNote: null, warning: null };
+    const nextOuter = { ...oldGeo.outer, [axis]: value };
+    const nextInner = { ...oldGeo.inner, [axis]: value - axisThick };
+    return {
+      scheme: finalizeBoxEdit(
+        scheme,
+        { ...scheme.box, driveMode: 'outer', outerInput: nextOuter, innerInput: nextInner },
+        linkDoors,
+        false,
+      ),
+      autoAdjustedNote: null,
+      warning: null,
+    };
+  }
+
+  // kind === 'thickness'
+  const side = edit.side;
+  const value = Math.max(0, roundMm(edit.value));
+  const axis = SIDE_TO_AXIS[side];
+  const meta = AXIS_META[axis];
+  const otherSide = side === meta.sideA ? meta.sideB : meta.sideA;
+  const otherLabel = side === meta.sideA ? meta.labelB : meta.labelA;
+
+  if (isMeasured) {
+    return {
+      scheme: finalizeBoxEdit(
+        scheme,
+        { ...scheme.box, thickness: { ...scheme.box.thickness, [side]: value } },
+        linkDoors,
+        axis === 'height',
+      ),
+      autoAdjustedNote: null,
+      warning: null,
+    };
+  }
+
+  const innerLocked = !isParamUncertain(scheme, `box.inner.${axis}`);
+  const outerLocked = !isParamUncertain(scheme, `box.outer.${axis}`);
+  const otherUnc = isParamUncertain(scheme, `box.thickness.${otherSide}`);
+
+  if (innerLocked && outerLocked && otherUnc) {
+    const lockedInner = roundMm(oldGeo.inner[axis]);
+    const lockedOuter = roundMm(oldGeo.outer[axis]);
+    const nextOther = lockedOuter - lockedInner - value;
+    if (nextOther >= 0) {
+      const nextThickness = {
+        ...scheme.box.thickness,
+        [side]: value,
+        [otherSide]: nextOther,
+      };
+      return {
+        scheme: finalizeBoxEdit(
+          scheme,
+          {
+            ...scheme.box,
+            thickness: nextThickness,
+            innerInput: { ...oldGeo.inner },
+            outerInput: { ...oldGeo.outer },
+          },
+          linkDoors,
+          axis === 'height',
+        ),
+        autoAdjustedNote: `内${meta.label}/外${meta.label}均已定 → 已自动将待定${otherLabel}板厚调为 ${nextOther} mm`,
+        warning: null,
+      };
+    }
+  }
+
+  const useOuterAnchor =
+    outerLocked && !innerLocked
+      ? true
+      : innerLocked && !outerLocked
+        ? false
+        : edit.fallbackAnchor === 'outer';
+
+  const nextThickness = { ...scheme.box.thickness, [side]: value };
+  const tx = nextThickness.front + nextThickness.rear;
+  const ty = nextThickness.left + nextThickness.right;
+  const tz = nextThickness.floor + nextThickness.roof;
+
+  if (useOuterAnchor) {
+    const nextOuter = { ...oldGeo.outer };
+    const nextInner = {
+      length: nextOuter.length - tx,
+      width: nextOuter.width - ty,
+      height: nextOuter.height - tz,
+    };
+    if (nextInner.length <= 0 || nextInner.width <= 0 || nextInner.height <= 0) {
+      return {
+        scheme: finalizeBoxEdit(scheme, { ...scheme.box, thickness: nextThickness }, linkDoors, axis === 'height'),
+        autoAdjustedNote: null,
+        warning: null,
+      };
+    }
+    return {
+      scheme: finalizeBoxEdit(
+        scheme,
+        { ...scheme.box, driveMode: 'outer', thickness: nextThickness, outerInput: nextOuter, innerInput: nextInner },
+        linkDoors,
+        axis === 'height',
+      ),
+      autoAdjustedNote: null,
+      warning: null,
+    };
+  }
+
+  const nextInner = { ...oldGeo.inner };
+  return {
+    scheme: finalizeBoxEdit(
+      scheme,
+      {
+        ...scheme.box,
+        driveMode: 'inner',
+        thickness: nextThickness,
+        innerInput: nextInner,
+        outerInput: {
+          length: nextInner.length + tx,
+          width: nextInner.width + ty,
+          height: nextInner.height + tz,
+        },
+      },
+      linkDoors,
+      axis === 'height',
+    ),
+    autoAdjustedNote: null,
+    warning: null,
+  };
 }

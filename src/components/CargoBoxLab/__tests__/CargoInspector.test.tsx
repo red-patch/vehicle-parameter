@@ -303,4 +303,56 @@ describe('CargoInspector 箱体联动与 XYZ 轴标注', () => {
     expect(nextScheme.box.driveMode).toBe('measured');
     expect(resolveBoxGeometry(nextScheme.box).inner.length).toBe(3550);
   });
+
+  it('外宽已定且左右板厚标为待定时，修改内宽锁死外宽并自动调板厚且展示提示', () => {
+    const base = instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'proj-1', '测试样车');
+    let nextScheme: CargoScheme = {
+      ...base,
+      box: {
+        ...base.box,
+        driveMode: 'outer',
+        outerInput: { ...base.box.outerInput, width: 1800 },
+        innerInput: { ...base.box.innerInput, width: 1700 },
+        thickness: { ...base.box.thickness, left: 50, right: 50 },
+      },
+      paramCertainty: {
+        'box.thickness.left': { status: 'uncertain' },
+        'box.thickness.right': { status: 'uncertain' },
+      },
+    };
+
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      nextScheme = fn(nextScheme);
+    });
+
+    const makeProps = (s: CargoScheme) => {
+      const geo = resolveBoxGeometry(s.box);
+      return {
+        scheme: s,
+        boxGeo: geo,
+        openings: s.doors.map((d) => evaluateOpeningMetrics(d, geo)),
+        chassisResult: null,
+        issues: [],
+        selected: { kind: 'box' as const },
+        onUpdate,
+        onSelect: vi.fn(),
+        onMirrorDoor: vi.fn(),
+        onDuplicateDoor: vi.fn(),
+        onDistributeFace: vi.fn(),
+      };
+    };
+
+    const { rerender } = render(<CargoInspector {...makeProps(nextScheme)} />);
+    const innerWidthInput = screen.getByLabelText('主体内宽 (Y)');
+    fireEvent.change(innerWidthInput, { target: { value: '1730' } });
+
+    const geo = resolveBoxGeometry(nextScheme.box);
+    expect(geo.outer.width).toBe(1800);
+    expect(geo.inner.width).toBe(1730);
+    expect(geo.thickness.left).toBe(35);
+    expect(geo.thickness.right).toBe(35);
+
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    expect(screen.getByText(/外宽 1800 已定 → 已自动将待定左\/右板厚调为 35 \/ 35 mm/)).toBeTruthy();
+  });
 });

@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import StatusDot from '../common/StatusDot';
 import {
+  applyCertaintyAwareAxisEdit,
   applyVolumeBreakdownToScheme,
   evaluateVolumeEstimate,
   getQuickThicknessAndFrameKeys,
@@ -513,7 +514,16 @@ export function CargoVolumeEstimator({
               min={200}
               uncertain={isParamUncertain(scheme, 'box.inner.length')}
               onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.inner.length'))}
-              onChange={(v) => v !== null && commitBreakdown(b, { innerLengthMm: v })}
+              onChange={(v) => {
+                if (v === null) return;
+                const res = applyCertaintyAwareAxisEdit(scheme, { kind: 'inner', axis: 'length', value: v });
+                if (res.autoAdjustedNote) {
+                  onUpdateScheme(() => res.scheme);
+                  message.info(res.autoAdjustedNote);
+                } else {
+                  commitBreakdown(b, { innerLengthMm: v });
+                }
+              }}
             />
             <FieldRow
               label="货厢内宽 (Y)"
@@ -522,7 +532,16 @@ export function CargoVolumeEstimator({
               min={200}
               uncertain={isParamUncertain(scheme, 'box.inner.width')}
               onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.inner.width'))}
-              onChange={(v) => v !== null && commitBreakdown(b, { innerWidthMm: v })}
+              onChange={(v) => {
+                if (v === null) return;
+                const res = applyCertaintyAwareAxisEdit(scheme, { kind: 'inner', axis: 'width', value: v });
+                if (res.autoAdjustedNote) {
+                  onUpdateScheme(() => res.scheme);
+                  message.info(res.autoAdjustedNote);
+                } else {
+                  commitBreakdown(b, { innerWidthMm: v });
+                }
+              }}
             />
             <div className="grid grid-cols-2 gap-2 pt-1">
               {(['front', 'rear', 'left', 'right'] as const).map((side) => {

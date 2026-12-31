@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyCertaintyAwareAxisEdit,
   applyInferredValues,
   applyVolumeBreakdownToScheme,
   buildAlignmentTable,
@@ -148,5 +149,90 @@ describe('参数确定度（已定 / 待定）与自动推算引擎', () => {
     expect(md).toContain('~');
     const tsv = formatAlignmentTsv(table);
     expect(tsv).toContain('[待定]');
+  });
+
+  it('确定度感知联动：外宽 1800 已定且板厚待定时，内宽改到 1730 锁死外宽并自动调板厚为 35/35', () => {
+    let s = makeBaseScheme();
+    s = {
+      ...s,
+      box: {
+        ...s.box,
+        driveMode: 'outer',
+        outerInput: { ...s.box.outerInput, width: 1800 },
+        innerInput: { ...s.box.innerInput, width: 1700 },
+        thickness: { ...s.box.thickness, left: 50, right: 50 },
+      },
+    };
+    s = setParamCertaintyBatch(s, ['box.thickness.left', 'box.thickness.right'], 'uncertain');
+
+    // 正向：改内宽 1700 → 1730，外宽锁死 1800，左/右板厚自动均分 35 / 35
+    const r1 = applyCertaintyAwareAxisEdit(s, { kind: 'inner', axis: 'width', value: 1730 });
+    const g1 = resolveBoxGeometry(r1.scheme.box);
+    expect(g1.outer.width).toBe(1800);
+    expect(g1.inner.width).toBe(1730);
+    expect(g1.thickness.left).toBe(35);
+    expect(g1.thickness.right).toBe(35);
+    expect(r1.autoAdjustedNote).toContain('外宽 1800 已定');
+    expect(r1.autoAdjustedNote).toContain('35 / 35');
+
+    // 反向：内宽 1730 已定、板厚待定时，外宽从 1800 改到 1810，内宽锁死 1730，左/右板厚自动 40 / 40
+    const r2 = applyCertaintyAwareAxisEdit(r1.scheme, { kind: 'outer', axis: 'width', value: 1810 });
+    const g2 = resolveBoxGeometry(r2.scheme.box);
+    expect(g2.inner.width).toBe(1730);
+    expect(g2.outer.width).toBe(1810);
+    expect(g2.thickness.left).toBe(40);
+    expect(g2.thickness.right).toBe(40);
+    expect(r2.autoAdjustedNote).toContain('内宽 1730 已定');
+
+    // 单侧待定：左板厚 40 已定、右板厚 50 待定、外宽 1800 已定 → 内宽 1730 时左仍 40、右自动变 30
+    let single = setParamCertainty(s, 'box.thickness.left', 'confirmed');
+    single = {
+      ...single,
+      box: { ...single.box, thickness: { ...single.box.thickness, left: 40, right: 50 } },
+    };
+    const r3 = applyCertaintyAwareAxisEdit(single, { kind: 'inner', axis: 'width', value: 1730 });
+    const g3 = resolveBoxGeometry(r3.scheme.box);
+    expect(g3.outer.width).toBe(1800);
+    expect(g3.thickness.left).toBe(40);
+    expect(g3.thickness.right).toBe(30);
+
+    // 改单侧板厚由对侧待定板厚吸收，内/外双双不变
+    const r4 = applyCertaintyAwareAxisEdit(r1.scheme, {
+      kind: 'thickness',
+      side: 'left',
+      value: 40,
+      fallbackAnchor: 'inner',
+    });
+    const g4 = resolveBoxGeometry(r4.scheme.box);
+    expect(g4.inner.width).toBe(1730);
+    expect(g4.outer.width).toBe(1800);
+    expect(g4.thickness.left).toBe(40);
+    expect(g4.thickness.right).toBe(30);
+
+    // 外长自身待定时，改内长不乱动板厚，直接顺延外长
+    const uncOuter = setParamCertaintyBatch(
+      s,
+      ['box.outer.length', 'box.thickness.front', 'box.thickness.rear'],
+      'uncertain',
+    );
+    const r5 = applyCertaintyAwareAxisEdit(uncOuter, { kind: 'inner', axis: 'length', value: 4100 });
+    const g5 = resolveBoxGeometry(r5.scheme.box);
+    expect(g5.inner.length).toBe(4100);
+    expect(g5.outer.length).toBe(4200);
+    expect(g5.thickness.front).toBe(50);
+    expect(g5.thickness.rear).toBe(50);
+    expect(r5.autoAdjustedNote).toBeNull();
+  });
+
+  it('设计联动无外廓红线时，内/外均已定且板厚待定也主动给出预算提示', () => {
+    let s = makeBaseScheme();
+    s = applyVolumeBreakdownToScheme(s, {
+      ...s.volumeBreakdown!,
+      constraints: { ...s.volumeBreakdown!.constraints, maxOuterWidthMm: null },
+    });
+    s = setParamCertaintyBatch(s, ['box.thickness.left', 'box.thickness.right'], 'uncertain');
+    const item = inferUncertainParams(s).items.find((i) => i.id === 'y-linked-budget');
+    expect(item).toBeTruthy();
+    expect(item?.title).toContain('左板厚 + 右板厚合计 100 mm');
   });
 });

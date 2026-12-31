@@ -4,6 +4,7 @@ import StatusDot from '../common/StatusDot';
 import {
   adaptDoorForType,
   adaptDoorsToBoxResize,
+  applyCertaintyAwareAxisEdit,
   clampDoorToFace,
   convertDoorAnchor,
   getFaceDimensions,
@@ -230,6 +231,7 @@ export function CargoInspector({
   const [lastLinkedMode, setLastLinkedMode] = useState<'inner' | 'outer'>(() =>
     scheme.box.driveMode === 'outer' ? 'outer' : 'inner',
   );
+  const [autoAdjustHint, setAutoAdjustHint] = useState<{ text: string; isWarn: boolean } | null>(null);
 
   const selDoor =
     selected?.kind === 'door' ? scheme.doors.find((d) => d.id === selected.id) : undefined;
@@ -272,97 +274,51 @@ export function CargoInspector({
   };
 
   const handleLinkedInnerChange = (axis: 'length' | 'width' | 'height', value: number) => {
-    setLastLinkedMode('inner');
     setPendingMode(null);
-    updateBox((b) => {
-      const geo = resolveBoxGeometry(b);
-      const tx = b.thickness.front + b.thickness.rear;
-      const ty = b.thickness.left + b.thickness.right;
-      const tz = b.thickness.floor + b.thickness.roof;
-      const nextInner = { ...geo.inner, [axis]: value };
-      return {
-        ...b,
-        driveMode: 'inner',
-        innerInput: nextInner,
-        outerInput: {
-          length: nextInner.length + tx,
-          width: nextInner.width + ty,
-          height: nextInner.height + tz,
-        },
-      };
+    const res = applyCertaintyAwareAxisEdit(scheme, {
+      kind: 'inner',
+      axis,
+      value,
+      linkDoors: linkDoorsOnBoxResize,
     });
+    setLastLinkedMode(res.scheme.box.driveMode === 'outer' ? 'outer' : 'inner');
+    if (res.autoAdjustedNote) setAutoAdjustHint({ text: res.autoAdjustedNote, isWarn: false });
+    else if (res.warning) setAutoAdjustHint({ text: res.warning, isWarn: true });
+    else setAutoAdjustHint(null);
+    onUpdate(() => res.scheme);
   };
 
   const handleLinkedOuterChange = (axis: 'length' | 'width' | 'height', value: number) => {
-    const axisThick = thicknessSums[axis];
-    if (value <= axisThick) return;
-    setLastLinkedMode('outer');
     setPendingMode(null);
-    updateBox((b) => {
-      const geo = resolveBoxGeometry(b);
-      const tx = b.thickness.front + b.thickness.rear;
-      const ty = b.thickness.left + b.thickness.right;
-      const tz = b.thickness.floor + b.thickness.roof;
-      const nextOuter = { ...geo.outer, [axis]: value };
-      const nextInner = {
-        length: nextOuter.length - tx,
-        width: nextOuter.width - ty,
-        height: nextOuter.height - tz,
-      };
-      if (nextInner.length <= 0 || nextInner.width <= 0 || nextInner.height <= 0) {
-        return b;
-      }
-      return {
-        ...b,
-        driveMode: 'outer',
-        outerInput: nextOuter,
-        innerInput: nextInner,
-      };
+    const res = applyCertaintyAwareAxisEdit(scheme, {
+      kind: 'outer',
+      axis,
+      value,
+      linkDoors: linkDoorsOnBoxResize,
     });
+    if (res.scheme === scheme) return;
+    setLastLinkedMode(res.scheme.box.driveMode === 'outer' ? 'outer' : 'inner');
+    if (res.autoAdjustedNote) setAutoAdjustHint({ text: res.autoAdjustedNote, isWarn: false });
+    else if (res.warning) setAutoAdjustHint({ text: res.warning, isWarn: true });
+    else setAutoAdjustHint(null);
+    onUpdate(() => res.scheme);
   };
 
   const handleThicknessChange = (
     side: keyof CargoScheme['box']['thickness'],
     value: number,
   ) => {
-    updateBox((b) => {
-      const geo = resolveBoxGeometry(b);
-      const nextThickness = { ...b.thickness, [side]: value };
-      if (b.driveMode === 'measured') {
-        return { ...b, thickness: nextThickness };
-      }
-      const tx = nextThickness.front + nextThickness.rear;
-      const ty = nextThickness.left + nextThickness.right;
-      const tz = nextThickness.floor + nextThickness.roof;
-      if (b.driveMode === 'outer') {
-        const nextOuter = { ...geo.outer };
-        const nextInner = {
-          length: nextOuter.length - tx,
-          width: nextOuter.width - ty,
-          height: nextOuter.height - tz,
-        };
-        if (nextInner.length <= 0 || nextInner.width <= 0 || nextInner.height <= 0) {
-          return { ...b, thickness: nextThickness };
-        }
-        return {
-          ...b,
-          thickness: nextThickness,
-          outerInput: nextOuter,
-          innerInput: nextInner,
-        };
-      }
-      const nextInner = { ...geo.inner };
-      return {
-        ...b,
-        thickness: nextThickness,
-        innerInput: nextInner,
-        outerInput: {
-          length: nextInner.length + tx,
-          width: nextInner.width + ty,
-          height: nextInner.height + tz,
-        },
-      };
+    const res = applyCertaintyAwareAxisEdit(scheme, {
+      kind: 'thickness',
+      side,
+      value,
+      fallbackAnchor: scheme.box.driveMode === 'outer' ? 'outer' : 'inner',
+      linkDoors: linkDoorsOnBoxResize,
     });
+    if (res.autoAdjustedNote) setAutoAdjustHint({ text: res.autoAdjustedNote, isWarn: false });
+    else if (res.warning) setAutoAdjustHint({ text: res.warning, isWarn: true });
+    else setAutoAdjustHint(null);
+    onUpdate(() => res.scheme);
   };
 
   const applyDriveModeSwitch = (target: DriveMode) => {
@@ -505,6 +461,21 @@ export function CargoInspector({
                 </div>
                 {LINKED_AXES.map((ax) => {
                   const axisThick = thicknessSums[ax.key];
+                  const sidePair =
+                    ax.key === 'length'
+                      ? (['front', 'rear'] as const)
+                      : ax.key === 'width'
+                        ? (['left', 'right'] as const)
+                        : (['floor', 'roof'] as const);
+                  const sideAUnc = isParamUncertain(scheme, `box.thickness.${sidePair[0]}`);
+                  const sideBUnc = isParamUncertain(scheme, `box.thickness.${sidePair[1]}`);
+                  const hasUncThick = sideAUnc || sideBUnc;
+                  const fixedThick =
+                    (sideAUnc ? 0 : scheme.box.thickness[sidePair[0]]) +
+                    (sideBUnc ? 0 : scheme.box.thickness[sidePair[1]]);
+                  const minOuter = hasUncThick
+                    ? Math.max(200, fixedThick + 200)
+                    : Math.max(300, axisThick + 200);
                   const innerKey = `box.inner.${ax.key}`;
                   const outerKey = `box.outer.${ax.key}`;
                   const innerUnc = isParamUncertain(scheme, innerKey);
@@ -546,7 +517,7 @@ export function CargoInspector({
                           className="w-full"
                           aria-label={ax.outerAria}
                           value={Math.round(boxGeo.outer[ax.key])}
-                          min={Math.max(300, axisThick + 200)}
+                          min={minOuter}
                           step={10}
                           onChange={(v) => {
                             if (typeof v === 'number' && Number.isFinite(v)) {
@@ -558,8 +529,20 @@ export function CargoInspector({
                     </div>
                   );
                 })}
+                {autoAdjustHint && (
+                  <div
+                    role="status"
+                    className={`text-caption px-2 py-1 rounded border ${
+                      autoAdjustHint.isWarn
+                        ? 'border-danger text-danger bg-surface-3'
+                        : 'border-warning text-warning-text bg-warning-weak'
+                    }`}
+                  >
+                    {autoAdjustHint.text}
+                  </div>
+                )}
                 <div className="text-caption text-3 tabular-nums">
-                  内外双向联动（差值 = 两侧板厚：X {thicknessSums.length} / Y {thicknessSums.width} / Z {thicknessSums.height} mm）
+                  差值 = 两侧板厚（X {thicknessSums.length} / Y {thicknessSums.width} / Z {thicknessSums.height} mm）；外尺寸已定且板厚待定时，改内尺寸自动调板厚
                 </div>
               </div>
             )}
