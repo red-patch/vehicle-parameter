@@ -226,8 +226,8 @@ export function buildDrawingSvg(
       if (hasLocked) legendParts.push(`蓝实线 [锁] = 锁死（${lockedCount} 项）`);
       if (hasUnc) legendParts.push(`橙色虚线 = 待定尺寸（${uncCount} 项）`);
       text(
-        summary ? 1220 : 1222,
-        summary ? 80 : 108,
+        detail && !summary ? 934 : 1220,
+        106,
         legendParts.join('  ·  '),
         14,
         hasUnc ? pal.warnStroke : pal.doorSelected,

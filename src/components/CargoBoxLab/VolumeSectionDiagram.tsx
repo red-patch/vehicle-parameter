@@ -48,8 +48,8 @@ export function VolumeSectionDiagram({ estimate, schemeName, scheme }: VolumeSec
   const tagOf = (unc: boolean, locked: boolean) => (unc ? '?' : locked ? ' [锁]' : '');
 
   const width = 760;
-  const height = 452;
-  const padTop = 58;
+  const height = 476;
+  const padTop = 76;
   const padBottom = 56;
   const plotH = height - padTop - padBottom;
   const groundY = padTop + plotH;
@@ -206,42 +206,74 @@ export function VolumeSectionDiagram({ estimate, schemeName, scheme }: VolumeSec
           aria-label="货箱内部与门框结构剖面对比图"
           style={{ background: pal.canvasBg }}
         >
-          {/* 标题与列头 */}
-          <text x={leftColX + colW / 2} y={24} textAnchor="middle" fill={pal.textPrimary} fontSize="13" fontWeight="600">
-            货箱内部截面
-          </text>
-          <text x={leftColX + colW / 2} y={40} textAnchor="middle" fill={pal.textSecondary} fontSize="10">
-            内高 {estimate.innerHeightMm}{tagOf(uInnerH, lInnerH)} · 空载车高 {vehicleAffected ? '~' : ''}{estimate.unloadedVehicleHeightMm} mm
-          </text>
-
-          <text x={rightColX + colW / 2} y={24} textAnchor="middle" fill={pal.textPrimary} fontSize="13" fontWeight="600">
-            门框 / 门洞截面
-          </text>
-          <text x={rightColX + colW / 2} y={40} textAnchor="middle" fill={pal.textSecondary} fontSize="10">
-            净高 {doorAffected ? '~' : ''}{estimate.doorClearHeightMm}
-            {estimate.linkedDoorCode ? `（${estimate.linkedDoorCode}）` : ''} mm
-          </text>
-
+          {/* 独立图例行（置于最顶部，与两列标题彻底分行，绝不重叠） */}
           {(anyUnc || anyLocked) && (
             <g>
               {anyLocked && (
                 <>
-                  <rect x={width - (anyUnc ? 290 : 148)} y={14} width={14} height={10} rx="2" fill={pal.doorSelectedFill} stroke={pal.doorSelected} strokeWidth="1.6" />
-                  <text x={width - (anyUnc ? 270 : 128)} y={23} fill={pal.doorSelected} fontSize="10" fontWeight="600">
+                  <rect
+                    x={width - (anyUnc ? 286 : 122)}
+                    y={10}
+                    width={14}
+                    height={10}
+                    rx="2"
+                    fill={pal.doorSelectedFill}
+                    stroke={pal.doorSelected}
+                    strokeWidth="1.6"
+                  />
+                  <text
+                    x={width - (anyUnc ? 267 : 103)}
+                    y={19}
+                    fill={pal.doorSelected}
+                    fontSize="10"
+                    fontWeight="600"
+                  >
                     蓝实线 = 锁死
                   </text>
                 </>
               )}
               {anyUnc && (
                 <>
-                  <rect x={width - 178} y={14} width={14} height={10} rx="2" fill={pal.obstacleFill} stroke={pal.warnStroke} strokeWidth="1.2" strokeDasharray="3 2" />
-                  <text x={width - 158} y={23} fill={pal.warnStroke} fontSize="10" fontWeight="600">
+                  <rect
+                    x={width - 172}
+                    y={10}
+                    width={14}
+                    height={10}
+                    rx="2"
+                    fill={pal.obstacleFill}
+                    stroke={pal.warnStroke}
+                    strokeWidth="1.2"
+                    strokeDasharray="3 2"
+                  />
+                  <text
+                    x={width - 153}
+                    y={19}
+                    fill={pal.warnStroke}
+                    fontSize="10"
+                    fontWeight="600"
+                  >
                     橙色虚线 = 待确认尺寸
                   </text>
                 </>
               )}
             </g>
           )}
+
+          {/* 标题与列头（位于独立图例行下方） */}
+          <text x={leftColX + colW / 2} y={40} textAnchor="middle" fill={pal.textPrimary} fontSize="13" fontWeight="600">
+            货箱内部截面
+          </text>
+          <text x={leftColX + colW / 2} y={56} textAnchor="middle" fill={pal.textSecondary} fontSize="10">
+            内高 {estimate.innerHeightMm}{tagOf(uInnerH, lInnerH)} · 空载车高 {vehicleAffected ? '~' : ''}{estimate.unloadedVehicleHeightMm} mm
+          </text>
+
+          <text x={rightColX + colW / 2} y={40} textAnchor="middle" fill={pal.textPrimary} fontSize="13" fontWeight="600">
+            门框 / 门洞截面
+          </text>
+          <text x={rightColX + colW / 2} y={56} textAnchor="middle" fill={pal.textSecondary} fontSize="10">
+            净高 {doorAffected ? '~' : ''}{estimate.doorClearHeightMm}
+            {estimate.linkedDoorCode ? `（${estimate.linkedDoorCode}）` : ''} mm
+          </text>
 
           {/* 水平参考基准线 */}
           <line x1={30} y1={yGround} x2={width - 28} y2={yGround} stroke={pal.ground} strokeWidth="2" />
@@ -259,9 +291,17 @@ export function VolumeSectionDiagram({ estimate, schemeName, scheme }: VolumeSec
             strokeWidth={lPlatform ? '2' : '1.5'}
             strokeDasharray={lPlatform ? undefined : '5 3'}
           />
+          <rect
+            x={midBridgeX - 50}
+            y={yPlatformDraw - 22}
+            width={100}
+            height={16}
+            rx="3"
+            fill={pal.dimLabelBg}
+          />
           <text
             x={midBridgeX}
-            y={yPlatformDraw - 5}
+            y={yPlatformDraw - 10}
             textAnchor="middle"
             fill={uPlatform ? pal.warnStroke : lPlatform ? pal.doorSelected : pal.textPrimary}
             fontSize="10"
@@ -326,17 +366,15 @@ export function VolumeSectionDiagram({ estimate, schemeName, scheme }: VolumeSec
                 strokeWidth={uFloorSheet || lFloorSheet ? '1.6' : '1'}
                 strokeDasharray={uFloorSheet ? '5 3' : undefined}
               />
-              <line
-                x1={leftColX + colW}
-                y1={(yPlatformDraw + ySubframeDraw) / 2}
-                x2={leftColX + colW + 18}
-                y2={(yPlatformDraw + ySubframeDraw) / 2}
+              <path
+                d={`M${leftColX + colW} ${(yPlatformDraw + ySubframeDraw) / 2} L${leftColX + colW + 10} ${Math.min(yGround - 14, ySubframeDraw + 14)} H${leftColX + colW + 20}`}
+                fill="none"
                 stroke={uFloorSheet ? pal.warnStroke : lFloorSheet ? pal.doorSelected : pal.dimLine}
                 strokeWidth="1"
               />
               <text
-                x={leftColX + colW + 22}
-                y={(yPlatformDraw + ySubframeDraw) / 2 + 4}
+                x={leftColX + colW + 24}
+                y={Math.min(yGround - 10, ySubframeDraw + 18)}
                 fill={uFloorSheet ? pal.warnStroke : lFloorSheet ? pal.doorSelected : pal.textSecondary}
                 fontSize="10"
                 fontWeight={uFloorSheet || lFloorSheet ? '600' : undefined}

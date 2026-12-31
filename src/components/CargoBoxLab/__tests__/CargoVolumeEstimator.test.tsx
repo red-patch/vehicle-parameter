@@ -202,4 +202,41 @@ describe('CargoVolumeEstimator 容积测算工作台', () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(updated.volumeBreakdown?.roofBeamMm).toBe(20);
   });
+
+  it('同时存在锁死与待定标注时，图例行与「门框 / 门洞截面」标题垂直错开不重叠', () => {
+    const base = makeFixture();
+    const annotated = {
+      ...base,
+      paramCertainty: {
+        'box.floorHeightMm': { status: 'locked' as const },
+        'volume.doorFrameHeaderMm': { status: 'uncertain' as const },
+      },
+    };
+    render(
+      <CargoVolumeEstimator
+        scheme={annotated}
+        allSchemes={[annotated]}
+        compareSchemeIds={[annotated.id]}
+        boxGeo={resolveBoxGeometry(annotated.box)}
+        report={null}
+        cuboid={null}
+        onUpdateScheme={vi.fn()}
+        onSaveAsCompareScheme={vi.fn()}
+        onCompareSchemeIdsChange={vi.fn()}
+        onSendToDockFit={vi.fn()}
+      />,
+    );
+
+    const svg = screen.getByRole('img', { name: '货箱内部与门框结构剖面对比图' });
+    const texts = Array.from(svg.querySelectorAll('text'));
+    const legendLock = texts.find((t) => t.textContent?.includes('蓝实线 = 锁死'))!;
+    const legendUnc = texts.find((t) => t.textContent?.includes('橙色虚线 = 待确认尺寸'))!;
+    const colTitle = texts.find((t) => t.textContent?.includes('门框 / 门洞截面'))!;
+
+    expect(legendLock).toBeTruthy();
+    expect(legendUnc).toBeTruthy();
+    expect(colTitle).toBeTruthy();
+    expect(Number(colTitle.getAttribute('y')) - Number(legendLock.getAttribute('y'))).toBeGreaterThanOrEqual(15);
+    expect(Number(colTitle.getAttribute('y')) - Number(legendUnc.getAttribute('y'))).toBeGreaterThanOrEqual(15);
+  });
 });
