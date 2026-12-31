@@ -9,3 +9,4 @@ export * from './storage';
 export * from './bridge';
 export * from './exports';
 export * from './volumeEstimate';
+export * from './paramCertainty';

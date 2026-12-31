@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, Switch } from 'antd';
+import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, Switch, message } from 'antd';
 import StatusDot from '../common/StatusDot';
 import {
   adaptDoorForType,
@@ -7,9 +7,14 @@ import {
   clampDoorToFace,
   convertDoorAnchor,
   getFaceDimensions,
+  getQuickThicknessAndFrameKeys,
+  isParamUncertain,
+  listUncertainParams,
   previewDriveModeSwitch,
   resolveBoxGeometry,
   resolveOpeningUvBounds,
+  setParamCertaintyBatch,
+  toggleParamCertainty,
   type AxisKey,
   type CargoScheme,
   type ChassisPreviewResult,
@@ -28,6 +33,8 @@ import {
   type VerticalAnchor,
   type WallFace,
 } from '../../utils/cargoBox';
+import { ParamCertaintyToggle } from './ParamCertaintyToggle';
+import { ParamInferenceBanner } from './ParamInferenceBanner';
 import type { SelectedEntity } from './useCargoBoxState';
 
 interface CargoInspectorProps {
@@ -78,6 +85,8 @@ function NumRow({
   max,
   step = 10,
   unit = 'mm',
+  uncertain = false,
+  onToggleUncertain,
 }: {
   label: string;
   value: number | null;
@@ -86,13 +95,22 @@ function NumRow({
   max?: number;
   step?: number;
   unit?: string;
+  uncertain?: boolean;
+  onToggleUncertain?: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-caption">
-      <span className="text-2 truncate">{label}</span>
+    <div
+      className={`flex items-center justify-between gap-1.5 text-caption${uncertain ? ' cargo-param-uncertain-row' : ''}`}
+    >
+      <div className="flex items-center gap-1 min-w-0">
+        {onToggleUncertain && (
+          <ParamCertaintyToggle uncertain={uncertain} label={label} onToggle={onToggleUncertain} />
+        )}
+        <span className={`truncate ${uncertain ? 'text-warning-text font-medium' : 'text-2'}`}>{label}</span>
+      </div>
       <InputNumber
         size="small"
-        className="w-[126px]"
+        className="w-[122px] shrink-0"
         value={value}
         min={min}
         max={max}
@@ -427,6 +445,22 @@ export function CargoInspector({
         {/* 货箱本体参数 */}
         {(!selected || selected.kind === 'box') && (
           <div className="space-y-2">
+            <ParamInferenceBanner scheme={scheme} boxGeo={boxGeo} onUpdateScheme={onUpdate} compact />
+            <div className="flex items-center justify-between gap-1 text-caption">
+              <span className="text-3">
+                工程待定标注{listUncertainParams(scheme, boxGeo).length > 0 ? `（${listUncertainParams(scheme, boxGeo).length}）` : ''}
+              </span>
+              <Button
+                size="small"
+                onClick={() => {
+                  const keys = getQuickThicknessAndFrameKeys(scheme);
+                  onUpdate((p) => setParamCertaintyBatch(p, keys, 'uncertain'));
+                  message.success(`已将板厚与门框（${keys.length} 项）标为待定`);
+                }}
+              >
+                标板厚/门框待定
+              </Button>
+            </div>
             <Segmented
               size="small"
               block
@@ -471,38 +505,56 @@ export function CargoInspector({
                 </div>
                 {LINKED_AXES.map((ax) => {
                   const axisThick = thicknessSums[ax.key];
+                  const innerKey = `box.inner.${ax.key}`;
+                  const outerKey = `box.outer.${ax.key}`;
+                  const innerUnc = isParamUncertain(scheme, innerKey);
+                  const outerUnc = isParamUncertain(scheme, outerKey);
                   return (
                     <div
                       key={ax.key}
-                      className="grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-caption"
+                      className={`grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-caption${innerUnc || outerUnc ? ' cargo-param-uncertain-row py-0.5' : ''}`}
                     >
                       <span className="text-2 font-medium">{ax.shortLabel}</span>
-                      <InputNumber
-                        size="small"
-                        className="w-full"
-                        aria-label={ax.innerAria}
-                        value={Math.round(boxGeo.inner[ax.key])}
-                        min={200}
-                        step={10}
-                        onChange={(v) => {
-                          if (typeof v === 'number' && Number.isFinite(v)) {
-                            handleLinkedInnerChange(ax.key, v);
-                          }
-                        }}
-                      />
-                      <InputNumber
-                        size="small"
-                        className="w-full"
-                        aria-label={ax.outerAria}
-                        value={Math.round(boxGeo.outer[ax.key])}
-                        min={Math.max(300, axisThick + 200)}
-                        step={10}
-                        onChange={(v) => {
-                          if (typeof v === 'number' && Number.isFinite(v)) {
-                            handleLinkedOuterChange(ax.key, v);
-                          }
-                        }}
-                      />
+                      <div className="flex items-center gap-0.5 min-w-0">
+                        <ParamCertaintyToggle
+                          uncertain={innerUnc}
+                          label={ax.innerAria}
+                          onToggle={() => onUpdate((p) => toggleParamCertainty(p, innerKey))}
+                        />
+                        <InputNumber
+                          size="small"
+                          className="w-full"
+                          aria-label={ax.innerAria}
+                          value={Math.round(boxGeo.inner[ax.key])}
+                          min={200}
+                          step={10}
+                          onChange={(v) => {
+                            if (typeof v === 'number' && Number.isFinite(v)) {
+                              handleLinkedInnerChange(ax.key, v);
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center gap-0.5 min-w-0">
+                        <ParamCertaintyToggle
+                          uncertain={outerUnc}
+                          label={ax.outerAria}
+                          onToggle={() => onUpdate((p) => toggleParamCertainty(p, outerKey))}
+                        />
+                        <InputNumber
+                          size="small"
+                          className="w-full"
+                          aria-label={ax.outerAria}
+                          value={Math.round(boxGeo.outer[ax.key])}
+                          min={Math.max(300, axisThick + 200)}
+                          step={10}
+                          onChange={(v) => {
+                            if (typeof v === 'number' && Number.isFinite(v)) {
+                              handleLinkedOuterChange(ax.key, v);
+                            }
+                          }}
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -551,7 +603,14 @@ export function CargoInspector({
               </div>
             )}
 
-            <NumRow label="地板离地高" value={scheme.box.floorHeightMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, floorHeightMm: v } }))} />
+            <NumRow
+              label="地板离地高"
+              value={scheme.box.floorHeightMm}
+              min={0}
+              uncertain={isParamUncertain(scheme, 'box.floorHeightMm')}
+              onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.floorHeightMm'))}
+              onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, floorHeightMm: v } }))}
+            />
             <div className="flex items-center justify-between text-caption">
               <span className="text-2">改箱体联动门洞</span>
               <Switch
@@ -583,12 +642,12 @@ export function CargoInspector({
                     />
                   )}
                 </div>
-                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => handleThicknessChange('front', v)} />
-                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => handleThicknessChange('rear', v)} />
-                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => handleThicknessChange('left', v)} />
-                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => handleThicknessChange('right', v)} />
-                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => handleThicknessChange('floor', v)} />
-                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => handleThicknessChange('roof', v)} />
+                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.front')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.front'))} onChange={(v) => handleThicknessChange('front', v)} />
+                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.rear')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.rear'))} onChange={(v) => handleThicknessChange('rear', v)} />
+                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.left')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.left'))} onChange={(v) => handleThicknessChange('left', v)} />
+                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.right')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.right'))} onChange={(v) => handleThicknessChange('right', v)} />
+                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.floor')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.floor'))} onChange={(v) => handleThicknessChange('floor', v)} />
+                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.roof')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.roof'))} onChange={(v) => handleThicknessChange('roof', v)} />
               </>
             )}
           </div>
@@ -835,11 +894,11 @@ export function CargoInspector({
                 <>
                   <Divider className="my-2" />
                   <div className="text-caption text-3">门框与门槛（重叠只扣一次）</div>
-                  <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
-                  <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
-                  <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
-                  <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
-                  <NumRow label="门沿/门槛高" value={selDoor.frame.sillHeightMm} min={-200} max={200} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                  <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.leftMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.leftMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
+                  <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.rightMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.rightMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
+                  <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.topMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.topMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
+                  <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.bottomMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.bottomMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
+                  <NumRow label="门沿/门槛高" value={selDoor.frame.sillHeightMm} min={-200} max={200} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.sillHeightMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.sillHeightMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
                   <div className="text-caption text-3">
                     {selDoor.frame.sillHeightMm < 0
                       ? `门沿下沉 ${Math.abs(selDoor.frame.sillHeightMm)} mm（低于货台，不扣净高）`

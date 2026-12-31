@@ -1,7 +1,8 @@
 import { compactLabels, labelPositions } from './sectionLabels';
+import { isDoorFrameUncertain, isFaceUncertain, isParamUncertain } from './paramCertainty';
 import type { ExpandedSolid } from './measurements';
 import type { evaluateOpeningMetrics, getStaticClearUv } from './doorKinematics';
-import type { DoorOpening, ResolvedBoxGeometry, SectionResult } from './types';
+import type { CargoScheme, DoorOpening, ResolvedBoxGeometry, SectionResult, WallFace } from './types';
 import type { buildPanels } from './panels';
 import { type Draft, mm, pair, shorten } from './dimensionLines';
 
@@ -17,6 +18,7 @@ export function drawSection(
   mode: 'clean' | 'basic' | 'detail',
   real: boolean,
   wide: boolean,
+  scheme?: CargoScheme,
 ) {
   const { rect, path, text, dimension, pal, parts, paper } = draft;
   const { axis, widthMm: w, heightMm: h, positionMm, centerClearance: c, channelU: u, channelV: v } = sec;
@@ -71,10 +73,36 @@ export function drawSection(
     rect(x, top, w * scale, h * scale, 'url(#shadeY)');
   }
   // 只绘制切面实际相交的板、门框和门槛。分仓的虚拟边界不加板厚。
-  const cut = (a: number, b: number, l: number, r: number, low: number, high: number, frame: boolean) => {
+  const cut = (
+    a: number,
+    b: number,
+    l: number,
+    r: number,
+    low: number,
+    high: number,
+    frame: boolean,
+    face: WallFace,
+  ) => {
     if (positionMm < a || positionMm > b) return;
     const start = sec.uOrigin > 0 ? Math.max(l, sec.uOrigin) : l;
     const end = axis !== 'x' && sec.uOrigin + w < geo.inner.length ? Math.min(r, sec.uOrigin + w) : r;
+    const uncertain = frame
+      ? Boolean(scheme?.doors.some((d) => d.face === face && isDoorFrameUncertain(scheme, d.id)))
+      : isFaceUncertain(scheme, face);
+    if (uncertain) {
+      parts.push('<g stroke-dasharray="5 3">');
+      rect(
+        X(start - sec.uOrigin),
+        Y(high - sec.vOrigin),
+        (end - start) * scale,
+        (high - low) * scale,
+        'url(#uncertain)',
+        pal.warnStroke,
+        1.6,
+      );
+      parts.push('</g>');
+      return;
+    }
     rect(
       X(start - sec.uOrigin),
       Y(high - sec.vOrigin),
@@ -107,12 +135,29 @@ export function drawSection(
         });
 
   if (axis !== 'z') {
-    rect(X(-before), y, (w + before + after) * scale, t.floor * scale, steel, pal.panelEdge, 1.4);
+    const floorUnc = isFaceUncertain(scheme, 'floor');
+    if (floorUnc) parts.push('<g stroke-dasharray="5 3">');
+    rect(
+      X(-before),
+      y,
+      (w + before + after) * scale,
+      t.floor * scale,
+      floorUnc ? 'url(#uncertain)' : steel,
+      floorUnc ? pal.warnStroke : pal.panelEdge,
+      floorUnc ? 1.6 : 1.4,
+    );
+    if (floorUnc) parts.push('</g>');
     // 凸显货台面（花纹地板上表面 Z = 0）
-    path(`M${x} ${y}H${right}`, pal.panelEdge, '', 2.4);
+    path(
+      `M${x} ${y}H${right}`,
+      isParamUncertain(scheme, 'box.floorHeightMm') ? pal.warnStroke : pal.panelEdge,
+      isParamUncertain(scheme, 'box.floorHeightMm') ? '6 3' : '',
+      2.4,
+    );
     // 在剖切门洞所在侧绘制门檐下沉台阶或上凸门槛高亮轮廓
     for (const d of cutDoorsOnSide) {
       const sillMm = sillOffsetOf(d);
+      const sillUnc = isDoorFrameUncertain(scheme, d.id, 'sill');
       const atRight = d.face === 'right' || d.face === 'rear';
       const edgeThick = Math.max((atRight ? after : before) * scale, 10);
       const edgeX = atRight ? right : x - edgeThick;
@@ -122,21 +167,41 @@ export function drawSection(
         const slabBottom = y + t.floor * scale;
         // 门檐下沉槽口与包边台阶（先挖出货台面以下至门檐面的台阶缺口，再画下沉门檐实心边梁）
         rect(edgeX, y - 0.5, edgeThick, Math.min(dropPx + 0.5, Math.max(0, slabBottom - y + 0.5)), paper, 'none', 0);
-        rect(edgeX, lipY, edgeThick, Math.max(slabBottom - lipY, 6), pal.sill, pal.frame, 1.5);
+        if (sillUnc) parts.push('<g stroke-dasharray="4 2">');
+        rect(
+          edgeX,
+          lipY,
+          edgeThick,
+          Math.max(slabBottom - lipY, 6),
+          sillUnc ? 'url(#uncertain)' : pal.sill,
+          sillUnc ? pal.warnStroke : pal.frame,
+          1.5,
+        );
+        if (sillUnc) parts.push('</g>');
         // 清晰折线：货台面 → 垂直落差 → 下沉门檐面
         const stepX = atRight ? right : x;
         const lipOutX = atRight ? right + edgeThick : x - edgeThick;
-        path(`M${stepX} ${y}V${lipY}H${lipOutX}`, pal.frame, '', 2.2);
+        path(`M${stepX} ${y}V${lipY}H${lipOutX}`, sillUnc ? pal.warnStroke : pal.frame, sillUnc ? '4 2' : '', 2.2);
       } else if (sillMm > 0) {
         const risePx = Math.max(sillMm * scale, 8);
-        rect(edgeX, y - risePx, edgeThick, risePx, pal.sill, pal.frame, 1.4);
+        if (sillUnc) parts.push('<g stroke-dasharray="4 2">');
+        rect(
+          edgeX,
+          y - risePx,
+          edgeThick,
+          risePx,
+          sillUnc ? 'url(#uncertain)' : pal.sill,
+          sillUnc ? pal.warnStroke : pal.frame,
+          1.4,
+        );
+        if (sillUnc) parts.push('</g>');
       }
     }
   }
   for (const p of panels) {
-    if (axis === 'x') cut(p.minX, p.maxX, p.minY, p.maxY, p.minZ, p.maxZ, p.frame);
-    if (axis === 'y') cut(p.minY, p.maxY, p.minX, p.maxX, p.minZ, p.maxZ, p.frame);
-    if (axis === 'z') cut(p.minZ, p.maxZ, p.minX, p.maxX, p.minY, p.maxY, p.frame);
+    if (axis === 'x') cut(p.minX, p.maxX, p.minY, p.maxY, p.minZ, p.maxZ, p.frame, p.face);
+    if (axis === 'y') cut(p.minY, p.maxY, p.minX, p.maxX, p.minZ, p.maxZ, p.frame, p.face);
+    if (axis === 'z') cut(p.minZ, p.maxZ, p.minX, p.maxX, p.minY, p.maxY, p.frame, p.face);
   }
   parts.push(
     `<rect x="${x}" y="${top}" width="${w * scale}" height="${h * scale}" stroke="${pal.dimMuted}" stroke-dasharray="7 3" fill="none"/>`,
@@ -241,20 +306,30 @@ export function drawSection(
 
   // 内尺寸在上、左。蓝色净距从真正限制通道的两个端点引出。
   const inset = 34;
-  dimension(x, top, w * scale, false, format(w), -inset, pal.dimLine, size);
-  dimension(x, y, h * scale, true, format(h), -inset, pal.dimLine, size);
+  const wUnc = isParamUncertain(scheme, axis === 'x' ? 'box.inner.width' : 'box.inner.length');
+  const hUnc = isParamUncertain(scheme, axis === 'z' ? 'box.inner.width' : 'box.inner.height');
+  dimension(x, top, w * scale, false, format(w) + (wUnc ? '?' : ''), -inset, wUnc ? pal.warnStroke : pal.dimLine, size);
+  dimension(x, y, h * scale, true, format(h) + (hUnc ? '?' : ''), -inset, hUnc ? pal.warnStroke : pal.dimLine, size);
   if (detail) {
     const outerWidth = w + before + after;
     const outerHeight = h + below + above;
+    const owUnc =
+      wUnc ||
+      isFaceUncertain(scheme, axis === 'x' ? 'left' : 'front') ||
+      isFaceUncertain(scheme, axis === 'x' ? 'right' : 'rear');
+    const ohUnc =
+      hUnc ||
+      isFaceUncertain(scheme, axis === 'z' ? 'left' : 'floor') ||
+      isFaceUncertain(scheme, axis === 'z' ? 'right' : 'roof');
     if (before && after)
       dimension(
         X(-before),
         Y(h + above),
         outerWidth * scale,
         false,
-        format(outerWidth),
+        format(outerWidth) + (owUnc ? '?' : ''),
         -70 + above * scale,
-        pal.dimLine,
+        owUnc ? pal.warnStroke : pal.dimLine,
         17,
       );
     dimension(
@@ -262,9 +337,9 @@ export function drawSection(
       Y(-below),
       outerHeight * scale,
       true,
-      format(outerHeight),
+      format(outerHeight) + (ohUnc ? '?' : ''),
       -70 + before * scale,
-      pal.dimLine,
+      ohUnc ? pal.warnStroke : pal.dimLine,
       17,
     );
     // 短尺寸从构件边界引出，竖向链沿实际安装侧排布。
@@ -362,6 +437,9 @@ export function drawSection(
       const lipElevMm = Math.max(0, mm(geo.floorHeightMm + sillMm));
       const isDrop = sillMm < 0;
       const isRaise = sillMm > 0;
+      const platUnc = isParamUncertain(scheme, 'box.floorHeightMm');
+      const sillUnc = isDoorFrameUncertain(scheme, d.id, 'sill');
+      const diffColor = sillUnc || platUnc ? pal.warnStroke : pal.measureHighlight;
       const edgeThick = Math.max((atRight ? after : before) * scale, 10);
       const lipY = isDrop
         ? y + Math.max(Math.abs(sillMm) * scale, 14)
@@ -376,46 +454,47 @@ export function drawSection(
       const anchor = atRight ? 'start' : 'end';
 
       // 货台面与门檐面两条水平延伸虚线 + 竖向差值双端标尺
-      path(`M${atRight ? right : x} ${y}H${markerX + (atRight ? 4 : -4)}`, pal.dimLine, '4 3', 1);
+      path(`M${atRight ? right : x} ${y}H${markerX + (atRight ? 4 : -4)}`, platUnc ? pal.warnStroke : pal.dimLine, '4 3', 1);
       if (isDrop || isRaise) {
-        path(`M${extFromX} ${lipY}H${markerX + (atRight ? 4 : -4)}`, pal.measureHighlight, '4 3', 1);
+        path(`M${extFromX} ${lipY}H${markerX + (atRight ? 4 : -4)}`, diffColor, '4 3', 1);
         path(
           `M${markerX} ${y}V${lipY} M${markerX - 4} ${y}h8 M${markerX - 4} ${lipY}h8`,
-          pal.measureHighlight,
+          diffColor,
           '',
           1.6,
         );
         const topLabelY = Math.min(y, lipY);
-        text(textX, topLabelY + 4, `货台 ${platMm}`, 13.5, pal.dimLine, anchor, 600);
+        text(textX, topLabelY + 4, `货台 ${platMm}${platUnc ? '?' : ''}`, 13.5, platUnc ? pal.warnStroke : pal.dimLine, anchor, 600);
         text(
           textX,
           topLabelY + 21,
-          isDrop ? `门檐 ${lipElevMm}` : `门檐 +${sillRounded}`,
+          (isDrop ? `门檐 ${lipElevMm}` : `门檐 +${sillRounded}`) + (sillUnc ? '?' : ''),
           13.5,
-          pal.textPrimary,
+          sillUnc ? pal.warnStroke : pal.textPrimary,
           anchor,
           600,
         );
         text(
           textX,
           topLabelY + 38,
-          isDrop ? `差值 -${Math.abs(sillRounded)}` : `差值 +${sillRounded}`,
+          (isDrop ? `差值 -${Math.abs(sillRounded)}` : `差值 +${sillRounded}`) + (sillUnc || platUnc ? '?' : ''),
           13.5,
-          pal.measureHighlight,
+          diffColor,
           anchor,
           700,
         );
       } else {
-        text(textX, y + 4, `货台 ${platMm}`, 13.5, pal.dimLine, anchor, 600);
-        text(textX, y + 21, '门檐齐平 (差 0)', 13, pal.textSecondary, anchor, 500);
+        text(textX, y + 4, `货台 ${platMm}${platUnc ? '?' : ''}`, 13.5, platUnc ? pal.warnStroke : pal.dimLine, anchor, 600);
+        text(textX, y + 21, `门檐齐平 (差 0${sillUnc ? '?' : ''})`, 13, sillUnc ? pal.warnStroke : pal.textSecondary, anchor, 500);
       }
     }
 
     // 未切到任何门洞时，在货台下方右侧/居中放简洁货台标高基准（避免与 detail 中心净空文本重合）
     if (labeledSides.size === 0 && axis === 'x') {
+      const platUnc = isParamUncertain(scheme, 'box.floorHeightMm');
       const datumX = x + Math.min(36, (w * scale) / 4);
-      path(`M${datumX} ${y}l-5 -9h10Z`, pal.dimLine, '', 1.1);
-      text(datumX + 10, y - 4, `货台 ${platMm}`, 13.5, pal.dimLine, 'start', 600);
+      path(`M${datumX} ${y}l-5 -9h10Z`, platUnc ? pal.warnStroke : pal.dimLine, '', 1.1);
+      text(datumX + 10, y - 4, `货台 ${platMm}${platUnc ? '?' : ''}`, 13.5, platUnc ? pal.warnStroke : pal.dimLine, 'start', 600);
     }
   }
 

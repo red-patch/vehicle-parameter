@@ -144,6 +144,8 @@ export interface AlignmentTableCell {
   deltaFromRef: number | null;
   formulaNote?: string;
   status?: 'pass' | 'fail' | 'unset';
+  isUncertain?: boolean;
+  isAffectedByUncertain?: boolean;
 }
 
 export interface AlignmentTableRow {
@@ -912,6 +914,21 @@ export function buildAlignmentTable(
     };
   };
 
+  const rowCertaintyMap: Partial<Record<BreakdownItemKey, { direct?: string[]; derived?: string[] }>> = {
+    doorClearHeight: { derived: ['box.inner.height', 'volume.roofBeamMm', 'volume.doorFrameHeaderMm', 'volume.doorSillMm'] },
+    platformHeight: { direct: ['box.floorHeightMm'] },
+    doorFrameHeader: { direct: ['volume.doorFrameHeaderMm'] },
+    innerHeight: { direct: ['box.inner.height'] },
+    roofCorrugation: { direct: ['volume.roofCorrugationMm', 'box.thickness.roof'] },
+    roofBeam: { direct: ['volume.roofBeamMm', 'box.thickness.roof'] },
+    floorSheet: { direct: ['box.thickness.floor'] },
+    innerLength: { direct: ['box.inner.length'] },
+    innerWidth: { direct: ['box.inner.width'] },
+    volume: { derived: ['box.inner.length', 'box.inner.width', 'box.inner.height'] },
+    vehicleHeight: { derived: ['box.floorHeightMm', 'box.inner.height', 'volume.roofBeamMm', 'volume.roofCorrugationMm', 'box.thickness.roof'] },
+  };
+  const isUnc = (s: CargoScheme, k: string) => s.paramCertainty?.[k]?.status === 'uncertain';
+
   const makeRow = (
     key: BreakdownItemKey,
     label: string,
@@ -929,6 +946,7 @@ export function buildAlignmentTable(
     const meta = pickMeta(key, fallbackPriority, fallbackNote);
     const refVal = getter(refEst);
     const digits = options?.digits ?? 0;
+    const cm = rowCertaintyMap[key];
     return {
       key,
       priority: meta.priority,
@@ -942,6 +960,8 @@ export function buildAlignmentTable(
         const ck = options?.checkKey
           ? est.checks.find((c) => c.key === options.checkKey && c.status !== 'unset')
           : undefined;
+        const isUncertain = cm?.direct?.some((k) => isUnc(scheme, k)) ?? false;
+        const isAffectedByUncertain = cm?.derived?.some((k) => isUnc(scheme, k)) ?? false;
         return {
           schemeId: scheme.id,
           numericValue: val,
@@ -949,6 +969,8 @@ export function buildAlignmentTable(
           valueText: `${val.toFixed(digits)}${delta !== null ? fmtSigned(delta, digits) : ''}`,
           formulaNote: options?.formula?.(est),
           status: ck?.status,
+          ...(isUncertain ? { isUncertain: true } : {}),
+          ...(isAffectedByUncertain ? { isAffectedByUncertain: true } : {}),
         };
       }),
     };
@@ -1034,9 +1056,12 @@ export function formatAlignmentMarkdown(table: AlignmentTableData): string {
   for (const row of table.rows) {
     const label = row.unit ? `${row.label} (${row.unit})` : row.label;
     const priority = row.priority === 'none' ? '/' : row.priority;
-    const cells = row.cells.map((cell) =>
-      cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText,
-    );
+    const cells = row.cells.map((cell) => {
+      const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
+      const suffix = cell.isUncertain ? ' [待定]' : '';
+      const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
+      return `${prefix}${base}${suffix}`;
+    });
     lines.push(
       `| ${[priority, row.priorityNote || '/', label, ...cells, row.remark || ''].map(escapeMd).join(' | ')} |`,
     );
@@ -1057,9 +1082,12 @@ export function formatAlignmentTsv(table: AlignmentTableData): string {
   for (const row of table.rows) {
     const label = row.unit ? `${row.label} (${row.unit})` : row.label;
     const priority = row.priority === 'none' ? '/' : row.priority;
-    const cells = row.cells.map((cell) =>
-      cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText,
-    );
+    const cells = row.cells.map((cell) => {
+      const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
+      const suffix = cell.isUncertain ? ' [待定]' : '';
+      const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
+      return `${prefix}${base}${suffix}`;
+    });
     lines.push([priority, row.priorityNote || '/', label, ...cells, row.remark || ''].join('\t'));
   }
   return lines.join('\n');

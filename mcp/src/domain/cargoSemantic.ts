@@ -601,6 +601,7 @@ export interface SchemePatchPayload {
     removeEnvObjectIds?: string[];
     chassisPreview?: Partial<ChassisPreviewConfig>;
     volumeBreakdown?: Partial<VolumeBreakdownConfig>;
+    paramCertainty?: CargoScheme['paramCertainty'];
 }
 
 export function applySchemePatch(base: CargoScheme, patch: SchemePatchPayload): CargoScheme {
@@ -718,6 +719,10 @@ export function applySchemePatch(base: CargoScheme, patch: SchemePatchPayload): 
         };
     }
 
+    if (patch.paramCertainty !== undefined) {
+        next.paramCertainty = patch.paramCertainty;
+    }
+
     next = clampSpecifiedLine(next, geo);
     return next;
 }
@@ -772,6 +777,7 @@ export function summarizeCargoScheme(scheme: CargoScheme) {
         })),
         envObjectCount: scheme.envObjects.length,
         chassisPreviewEnabled: scheme.chassisPreview.enabled,
+        uncertainCount: Object.values(scheme.paramCertainty ?? {}).filter(e => e?.status === 'uncertain').length,
     };
 }
 

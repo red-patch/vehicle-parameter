@@ -381,6 +381,8 @@ export interface LayerVisibility {
   showDoorDims: boolean;
   showClearanceDims: boolean;
   showChassisDims: boolean;
+  /** 是否在 3D 视口高亮待确认尺寸（缺省 true） */
+  highlightUncertain?: boolean;
 }
 
 export interface ValidationIssue {
@@ -489,7 +491,46 @@ export interface CargoScheme {
   defaultEdgeMarginMm: number;
   /** 容积测算结构拆解与法规红线配置（可选，老方案自动推导） */
   volumeBreakdown?: VolumeBreakdownConfig;
+  /** 参数确定度标注（缺省全为已确定 confirmed，仅记录待定/备注条目） */
+  paramCertainty?: Record<string, ParamCertaintyEntry>;
 }
+
+export type CargoParamCertainty = 'confirmed' | 'uncertain';
+
+export interface ParamCertaintyEntry {
+  status: CargoParamCertainty;
+  note?: string;
+}
+
+export type CargoBoxParamKey =
+  | 'box.inner.length'
+  | 'box.inner.width'
+  | 'box.inner.height'
+  | 'box.outer.length'
+  | 'box.outer.width'
+  | 'box.outer.height'
+  | 'box.thickness.front'
+  | 'box.thickness.rear'
+  | 'box.thickness.left'
+  | 'box.thickness.right'
+  | 'box.thickness.floor'
+  | 'box.thickness.roof'
+  | 'box.floorHeightMm'
+  | 'volume.roofBeamMm'
+  | 'volume.roofCorrugationMm'
+  | 'volume.doorFrameHeaderMm'
+  | 'volume.doorSillMm';
+
+export type CargoDoorParamKey =
+  | `door:${string}.frame.leftMm`
+  | `door:${string}.frame.rightMm`
+  | `door:${string}.frame.topMm`
+  | `door:${string}.frame.bottomMm`
+  | `door:${string}.frame.sillHeightMm`
+  | `door:${string}.structWidthMm`
+  | `door:${string}.structHeightMm`;
+
+export type CargoParamKey = CargoBoxParamKey | CargoDoorParamKey;
 
 export type DoorFrameOverlapMode = 'cover_roof_beam' | 'below_roof_beam';
 export type BreakdownPriority = 'P0-1' | 'P0' | 'P1' | 'P2' | 'none';

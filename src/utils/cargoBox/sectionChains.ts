@@ -1,5 +1,6 @@
 import { mm, type Draft } from './dimensionLines';
-import type { DoorOpening, ResolvedBoxGeometry, SectionResult } from './types';
+import { isFaceUncertain, isParamUncertain } from './paramCertainty';
+import type { CargoScheme, DoorOpening, ResolvedBoxGeometry, SectionResult } from './types';
 import type { getStaticClearUv } from './doorKinematics';
 
 type Opening = DoorOpening & ReturnType<typeof getStaticClearUv>;
@@ -61,17 +62,27 @@ export function drawChains(
   s: SectionResult,
   geo: ResolvedBoxGeometry,
   wide: boolean,
+  scheme?: CargoScheme,
 ) {
   const t = geo.thickness;
+  const mark = (face: 'front' | 'rear' | 'left' | 'right' | 'floor' | 'roof') =>
+    isFaceUncertain(scheme, face) ? '?' : '';
   const edges =
     s.axis === 'x'
-      ? `左 ${t.left}   右 ${t.right}`
-      : [s.uOrigin === 0 ? '前 ' + t.front : '', s.uOrigin + s.widthMm === geo.inner.length ? '后 ' + t.rear : ''].join(
-          '   ',
-        );
-  const levels = s.axis === 'z' ? `左 ${t.left}   右 ${t.right}` : `底 ${t.floor}   顶 ${t.roof}   货台 ${mm(geo.floorHeightMm)}`;
+      ? `左 ${t.left}${mark('left')}   右 ${t.right}${mark('right')}`
+      : [
+          s.uOrigin === 0 ? `前 ${t.front}${mark('front')}` : '',
+          s.uOrigin + s.widthMm === geo.inner.length ? `后 ${t.rear}${mark('rear')}` : '',
+        ].join('   ');
+  const floorMark = isParamUncertain(scheme, 'box.floorHeightMm') ? '?' : '';
+  const levels =
+    s.axis === 'z'
+      ? `左 ${t.left}${mark('left')}   右 ${t.right}${mark('right')}`
+      : `底 ${t.floor}${mark('floor')}   顶 ${t.roof}${mark('roof')}   货台 ${mm(geo.floorHeightMm)}${floorMark}`;
+  const headerText = '板厚    ' + edges + '   ' + levels;
+  const headerHasUnc = headerText.includes('?');
   d.path(`M42 ${y - 28}H${wide ? 1218 : 922}`, d.pal.gridMajor);
-  d.text(42, y, '板厚    ' + edges + '   ' + levels, 16, d.pal.dimLine);
+  d.text(42, y, headerText, 16, headerHasUnc ? d.pal.warnStroke : d.pal.dimLine);
   d.text(wide ? 1218 : 922, y, '截面   ' + mm(s.widthMm) + ' × ' + mm(s.heightMm), 16, d.pal.dimLine, 'end');
   let baseline = y + 10;
   for (const { label, length, spans } of rows) {

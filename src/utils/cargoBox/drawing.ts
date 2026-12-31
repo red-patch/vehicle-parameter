@@ -1,6 +1,7 @@
 import { compactLabels, memberSchedule } from './sectionLabels';
 import { drawChains, sectionChains } from './sectionChains';
 import { drawFace, finishes, type DrawingOptions } from './projection';
+import { hasAnyUncertainParam, listUncertainParams } from './paramCertainty';
 import { getCargoPalette } from '../../design-tokens';
 import { draftingTools, mm, pair, shorten } from './dimensionLines';
 import { drawSection } from './sectionDrawing';
@@ -76,7 +77,7 @@ export function buildDrawingSvg(
   const chains = detail
     ? sections.map((sec) => {
         const layer = draftingTools(pal, paper);
-        const chainEnd = drawChains(layer, sectionChains(sec, doors, geo), 668, sec, geo, summary);
+        const chainEnd = drawChains(layer, sectionChains(sec, doors, geo), 668, sec, geo, summary, scheme);
         const end = compactLabels(sec) ? memberSchedule(layer, sec, chainEnd + 24, summary) : chainEnd;
         return { end, svg: layer.parts.join('') };
       })
@@ -116,6 +117,14 @@ export function buildDrawingSvg(
     parts.push(`<pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">`);
     rect(0, 0, 6, 6, fill);
     path('M0 0V6', stroke, '', 1.5);
+    parts.push('</pattern>');
+  }
+  const hasUnc = hasAnyUncertainParam(scheme);
+  const uncCount = hasUnc ? listUncertainParams(scheme, geo).length : 0;
+  if (hasUnc) {
+    parts.push('<pattern id="uncertain" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">');
+    rect(0, 0, 8, 8, pal.obstacleFill);
+    path('M0 0V8', pal.warnStroke, '', 1.8);
     parts.push('</pattern>');
   }
   parts.push('</defs>');
@@ -203,7 +212,19 @@ export function buildDrawingSvg(
       !dims ? 'clean' : detail ? 'detail' : 'basic',
       real,
       summary,
+      scheme,
     );
+    if (dims && hasUnc) {
+      text(
+        summary ? 1220 : 1222,
+        summary ? 80 : 108,
+        `橙色虚线 = 待定尺寸（${uncCount} 项）`,
+        14,
+        pal.warnStroke,
+        'end',
+        600,
+      );
+    }
     if (dims) {
       const base = rowHeight;
       const a = sec.axis === 'x' ? '净宽' : '净长',
