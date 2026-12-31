@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Dropdown, Input, Modal, Segmented, Select, Space, Tooltip } from 'antd';
 import {
   BorderBottomOutlined,
+  BranchesOutlined,
   CameraOutlined,
   CopyOutlined,
   DeleteOutlined,
@@ -13,6 +14,7 @@ import {
   PauseCircleOutlined,
   PlusOutlined,
   RedoOutlined,
+  SyncOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
 import ExportActionButton, { type ExportActionItem } from '../common/ExportActionButton';
@@ -47,6 +49,9 @@ interface CargoTopBarProps {
   onSaveView: () => void;
   onTogglePlayViews: () => void;
   onSendToDockFit: () => void;
+  baseSchemeIds?: Set<string>;
+  onOpenDeriveVariant?: () => void;
+  onOpenBatchSync?: () => void;
   exportItems: ExportActionItem[];
 }
 
@@ -83,6 +88,9 @@ export function CargoTopBar({
   onSaveView,
   onTogglePlayViews,
   onSendToDockFit,
+  baseSchemeIds,
+  onOpenDeriveVariant,
+  onOpenBatchSync,
   exportItems,
 }: CargoTopBarProps) {
   const [showSetup, setShowSetup] = useState(false);
@@ -107,6 +115,12 @@ export function CargoTopBar({
 
   const schemeMenu = {
     items: [
+      ...(onOpenDeriveVariant
+        ? [{ key: 'derive', icon: <BranchesOutlined />, label: '派生对比变体…', disabled: !activeScheme }]
+        : []),
+      ...(onOpenBatchSync
+        ? [{ key: 'batch-sync', icon: <SyncOutlined />, label: '批量同步参数…', disabled: !activeScheme }]
+        : []),
       { key: 'rename', icon: <EditOutlined />, label: '重命名当前方案', disabled: !activeScheme },
       {
         key: 'delete',
@@ -117,7 +131,11 @@ export function CargoTopBar({
       },
     ],
     onClick: ({ key }: { key: string }) => {
-      if (key === 'rename' && activeScheme) {
+      if (key === 'derive') {
+        onOpenDeriveVariant?.();
+      } else if (key === 'batch-sync') {
+        onOpenBatchSync?.();
+      } else if (key === 'rename' && activeScheme) {
         setNameModal({ mode: 'rename-scheme', value: activeScheme.name });
       } else if (key === 'delete' && activeScheme) {
         setDeleteConfirmOpen(true);
@@ -128,6 +146,12 @@ export function CargoTopBar({
   const design = workspaceMode === 'design';
   const versions = activeScheme?.versions ?? [];
   const moreItems = [
+    ...(onOpenDeriveVariant
+      ? [{ key: 'derive', icon: <BranchesOutlined />, label: '派生对比变体…', onClick: onOpenDeriveVariant }]
+      : []),
+    ...(onOpenBatchSync
+      ? [{ key: 'batch-sync', icon: <SyncOutlined />, label: '批量同步参数…', onClick: onOpenBatchSync }]
+      : []),
     ...(design ? [
       { key: 'duplicate', icon: <CopyOutlined />, label: '复制当前方案', onClick: onDuplicate },
       { key: 'save', icon: <HistoryOutlined />, label: '保存版本快照', onClick: onSaveVersion },
@@ -203,7 +227,10 @@ export function CargoTopBar({
             className="w-[182px]"
             value={activeScheme?.id}
             onChange={onSelectScheme}
-            options={projectSchemes.map((s) => ({ label: s.name, value: s.id }))}
+            options={projectSchemes.map((s) => {
+              const prefix = s.inheritance ? '↳ ' : baseSchemeIds?.has(s.id) ? '📌 ' : '';
+              return { label: `${prefix}${s.name}`, value: s.id };
+            })}
             aria-label="选择方案"
           />
           <Dropdown menu={schemeMenu} trigger={['click']}>

@@ -10,10 +10,12 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, PerspectiveCamera, View } from '@react-three/drei';
 import { Button, Checkbox, Segmented, Slider, Space, Switch, Tooltip } from 'antd';
 import {
+  BranchesOutlined,
   CompressOutlined,
   ExpandOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getCargoPalette } from '../../../design-tokens';
@@ -533,8 +535,11 @@ interface CargoCompareViewProps {
   schemes: CargoScheme[];
   selectedIds: string[];
   syncOpenRatio: number;
+  baseSchemeIds?: Set<string>;
   onSelectedIdsChange: (ids: string[]) => void;
   onSyncOpenRatioChange: (ratio: number) => void;
+  onOpenDeriveVariant?: () => void;
+  onOpenBatchSync?: () => void;
 }
 
 export function CargoCompareView({
@@ -543,8 +548,11 @@ export function CargoCompareView({
   schemes,
   selectedIds,
   syncOpenRatio,
+  baseSchemeIds,
   onSelectedIdsChange,
   onSyncOpenRatioChange,
+  onOpenDeriveVariant,
+  onOpenBatchSync,
 }: CargoCompareViewProps) {
   const isDark = useThemeStore((s) => s.isDarkMode);
   const pal = getCargoPalette(isDark);
@@ -843,6 +851,16 @@ export function CargoCompareView({
             >
               {expanded ? '显示指标表' : '展开大图'}
             </Button>
+            {onOpenDeriveVariant && (
+              <Button size="small" icon={<BranchesOutlined />} onClick={onOpenDeriveVariant}>
+                派生变体
+              </Button>
+            )}
+            {onOpenBatchSync && (
+              <Button size="small" icon={<SyncOutlined />} onClick={onOpenBatchSync}>
+                批量同步
+              </Button>
+            )}
           </Space>
         </div>
 
@@ -1028,9 +1046,16 @@ export function CargoCompareView({
               return (
                 <div key={s.id} className="flex flex-col rounded-md border border-line/70 overflow-hidden">
                   <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-caption font-medium bg-surface-2 border-b border-line">
-                    <span className="truncate text-1">
-                      {s.name}
-                      {isRef ? '（基准）' : ''}
+                    <span className="truncate text-1 inline-flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">
+                        {s.name}
+                        {isRef ? '（基准）' : ''}
+                      </span>
+                      {s.inheritance ? (
+                        <span className="cargo-inheritance-badge is-variant">↳ 继承</span>
+                      ) : baseSchemeIds?.has(s.id) ? (
+                        <span className="cargo-inheritance-badge is-base">母本</span>
+                      ) : null}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="cargo-compare-align-badge">
@@ -1146,9 +1171,16 @@ export function CargoCompareView({
             return (
               <div key={s.id} className="flex flex-col rounded-md border border-line/70 overflow-hidden">
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1 text-caption font-medium bg-surface-2 border-b border-line">
-                  <span className="truncate text-1">
-                    {s.name}
-                    {isRef ? '（基准）' : ''}
+                  <span className="truncate text-1 inline-flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">
+                      {s.name}
+                      {isRef ? '（基准）' : ''}
+                    </span>
+                    {s.inheritance ? (
+                      <span className="cargo-inheritance-badge is-variant">↳ 继承</span>
+                    ) : baseSchemeIds?.has(s.id) ? (
+                      <span className="cargo-inheritance-badge is-base">母本</span>
+                    ) : null}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="cargo-compare-align-badge">{alignLabel}</span>

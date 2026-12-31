@@ -468,6 +468,13 @@ export interface SchemeVersion {
   snapshot: Omit<CargoScheme, 'versions'>;
 }
 
+export type CargoParamGroup = 'box' | 'chassis' | 'members' | 'doors' | 'env';
+
+export interface SchemeInheritanceLink {
+  baseSchemeId: string;
+  inheritedGroups: CargoParamGroup[];
+}
+
 export interface CargoScheme {
   schemaVersion: typeof CARGO_BOX_SCHEMA_VERSION;
   id: string;
@@ -493,6 +500,8 @@ export interface CargoScheme {
   volumeBreakdown?: VolumeBreakdownConfig;
   /** 参数确定度标注（缺省全为常规需求 confirmed；支持 locked 锁死与 uncertain 待定） */
   paramCertainty?: Record<string, ParamCertaintyEntry>;
+  /** 方案继承链接（同项目母本基线 + 模块级覆写；缺省为独立方案） */
+  inheritance?: SchemeInheritanceLink;
 }
 
 export type CargoParamCertainty = 'confirmed' | 'locked' | 'uncertain';

@@ -5,13 +5,20 @@ import { message } from 'antd';
 import { useVehicleStore } from '../../store/vehicleStore';
 import { loadCargoBoxResume, saveCargoBoxResume } from '../../utils/workspaceResume';
 import {
+  applyGroupSync,
   BUILTIN_CARGO_TEMPLATES,
   CARGO_BOX_SCHEMA_VERSION,
+  cleanupChildrenOnBaseDelete,
   computeChassisPreview,
   computeMeasurementReport,
+  deriveVariantScheme,
+  detachInheritance,
+  detectChangedGroups,
   evaluateOpeningMetrics,
   instantiateSchemeFromTemplate,
   loadCargoWorkspace,
+  previewBatchSync,
+  propagateFromBase,
   resolveBoxGeometry,
   saveCargoProject,
   saveCargoScheme,
@@ -20,6 +27,8 @@ import {
   scanDoorCollisions,
   solveMaxInscribedCuboid,
   validateScheme,
+  type BatchSyncSelection,
+  type CargoParamGroup,
   type CargoProject,
   type CargoScheme,
   type CargoTemplate,
@@ -31,6 +40,16 @@ import {
   type SliceState,
 } from '../../utils/cargoBox';
 import type { CargoWorkerResponse } from '../../workers/cargoBoxCuboid.worker';
+
+export interface PendingInheritedEdit {
+  variantId: string;
+  baseSchemeId: string;
+  baseSchemeName: string;
+  overlapGroups: CargoParamGroup[];
+  prevVariant: CargoScheme;
+  nextVariant: CargoScheme;
+  affectedVariantCount: number;
+}
 
 export type CargoWorkspaceMode = 'design' | 'estimate' | 'demo' | 'compare';
 export type CargoSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -114,8 +133,10 @@ export function useCargoBoxState() {
 
   // 保存状态与统一错误提示（避免磁盘权限或 IO 错误被静默吞掉）
   const [saveStatus, setSaveStatus] = useState<CargoSaveStatus>('saved');
+  const [pendingInheritedEdit, setPendingInheritedEdit] = useState<PendingInheritedEdit | null>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const pendingSchemeRef = useRef<CargoScheme | null>(null);
+  const pendingSchemesRef = useRef<Map<string, CargoScheme>>(new Map());
+  const schemesRef = useRef<CargoScheme[]>([]);
   const mountedRef = useRef(true);
   const saveStatusRef = useRef<CargoSaveStatus>('saved');
   const lastRefreshAtRef = useRef(0);
@@ -125,6 +146,10 @@ export function useCargoBoxState() {
   useEffect(() => {
     saveStatusRef.current = saveStatus;
   }, [saveStatus]);
+
+  useEffect(() => {
+    schemesRef.current = schemes;
+  }, [schemes]);
 
   useEffect(() => {
     activeIdsRef.current = { projectId: activeProjectId, schemeId: activeSchemeId };
@@ -201,7 +226,7 @@ export function useCargoBoxState() {
     const now = Date.now();
     if (now - lastRefreshAtRef.current < 1500) return;
     if (
-      pendingSchemeRef.current !== null
+      pendingSchemesRef.current.size > 0
       || dragSnapshotRef.current !== null
       || saveStatusRef.current === 'saving'
     ) {
@@ -212,7 +237,7 @@ export function useCargoBoxState() {
       .then((bundle) => {
         if (!mountedRef.current) return;
         if (
-          pendingSchemeRef.current !== null
+          pendingSchemesRef.current.size > 0
           || dragSnapshotRef.current !== null
           || saveStatusRef.current === 'saving'
         ) {
@@ -314,16 +339,16 @@ export function useCargoBoxState() {
     [activeScheme, boxGeo],
   );
 
-  // 防抖自动保存当前方案草稿 + 页面关闭/卸载前冲刷
+  // 防抖自动保存方案草稿（支持多方案同时传播落盘） + 页面关闭/卸载前冲刷
   const flushPendingSave = useCallback(() => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    const pending = pendingSchemeRef.current;
-    if (!pending) return;
-    pendingSchemeRef.current = null;
-    void saveCargoScheme(pending, { libraryPath: assetLibraryPath })
+    if (pendingSchemesRef.current.size === 0) return;
+    const list = Array.from(pendingSchemesRef.current.values());
+    pendingSchemesRef.current.clear();
+    void Promise.all(list.map((s) => saveCargoScheme(s, { libraryPath: assetLibraryPath })))
       .then(() => {
         if (mountedRef.current) setSaveStatus('saved');
       })
@@ -332,9 +357,12 @@ export function useCargoBoxState() {
       });
   }, [assetLibraryPath, reportSaveError]);
 
-  const persistScheme = useCallback(
-    (scheme: CargoScheme) => {
-      pendingSchemeRef.current = scheme;
+  const persistSchemes = useCallback(
+    (list: CargoScheme[]) => {
+      if (list.length === 0) return;
+      for (const s of list) {
+        pendingSchemesRef.current.set(s.id, s);
+      }
       setSaveStatus('saving');
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
@@ -343,6 +371,13 @@ export function useCargoBoxState() {
       }, 300);
     },
     [flushPendingSave],
+  );
+
+  const persistScheme = useCallback(
+    (scheme: CargoScheme) => {
+      persistSchemes([scheme]);
+    },
+    [persistSchemes],
   );
 
   useEffect(() => {
@@ -398,28 +433,154 @@ export function useCargoBoxState() {
     return () => window.clearTimeout(timer);
   }, [activeScheme, boxGeo]);
 
-  // 更新方案并推入 Undo 栈
+  const baseSchemeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of schemes) {
+      if (s.inheritance?.baseSchemeId) ids.add(s.inheritance.baseSchemeId);
+    }
+    return ids;
+  }, [schemes]);
+
+  const childVariantsByBaseId = useMemo(() => {
+    const map = new Map<string, CargoScheme[]>();
+    for (const s of schemes) {
+      const bid = s.inheritance?.baseSchemeId;
+      if (!bid) continue;
+      const list = map.get(bid) ?? [];
+      list.push(s);
+      map.set(bid, list);
+    }
+    return map;
+  }, [schemes]);
+
+  // 更新方案并处理：1）变体编辑继承模块拦截 2）母本修改自动传播给所有派生变体 3）Undo 栈
   const updateActiveScheme = useCallback(
-    (updater: (prev: CargoScheme) => CargoScheme, options?: { recordUndo?: boolean }) => {
-      setSchemes((prevList) => {
-        const idx = prevList.findIndex((s) => s.id === activeSchemeId);
-        if (idx === -1) return prevList;
-        const current = prevList[idx];
-        const next = { ...updater(current), updatedAt: new Date().toISOString() };
-        if (options?.recordUndo !== false) {
-          const stack = (undoStacksRef.current[current.id] ??= []);
-          stack.push(structuredClone(current));
-          if (stack.length > MAX_UNDO) stack.shift();
-          redoStacksRef.current[current.id] = [];
-          setHistoryTick((t) => t + 1);
+    (
+      updater: (prev: CargoScheme) => CargoScheme,
+      options?: { recordUndo?: boolean; bypassInheritancePrompt?: boolean },
+    ) => {
+      const prevList = schemesRef.current;
+      const idx = prevList.findIndex((s) => s.id === activeSchemeId);
+      if (idx === -1) return;
+      const current = prevList[idx];
+      const next = { ...updater(current), updatedAt: new Date().toISOString() };
+      const changedGroups = detectChangedGroups(current, next);
+
+      // Case A: 当前为派生变体，且修改了处于继承状态的模块 → 拦截并弹三选一确认
+      if (
+        !options?.bypassInheritancePrompt
+        && dragSnapshotRef.current === null
+        && current.inheritance
+        && changedGroups.length > 0
+      ) {
+        const base = prevList.find((s) => s.id === current.inheritance?.baseSchemeId);
+        const overlap = changedGroups.filter((g) => current.inheritance!.inheritedGroups.includes(g));
+        if (base && overlap.length > 0) {
+          const affectedVariantCount = prevList.filter(
+            (s) =>
+              s.inheritance?.baseSchemeId === base.id
+              && overlap.some((g) => s.inheritance!.inheritedGroups.includes(g)),
+          ).length;
+          setPendingInheritedEdit({
+            variantId: current.id,
+            baseSchemeId: base.id,
+            baseSchemeName: base.name,
+            overlapGroups: overlap,
+            prevVariant: current,
+            nextVariant: next,
+            affectedVariantCount,
+          });
+          return;
         }
-        persistScheme(next);
-        const out = [...prevList];
-        out[idx] = next;
-        return out;
-      });
+      }
+
+      if (options?.recordUndo !== false) {
+        const stack = (undoStacksRef.current[current.id] ??= []);
+        stack.push(structuredClone(current));
+        if (stack.length > MAX_UNDO) stack.shift();
+        redoStacksRef.current[current.id] = [];
+        setHistoryTick((t) => t + 1);
+      }
+
+      const out = [...prevList];
+      out[idx] = next;
+
+      // Case B: 当前为母本且存在关联变体 → 自动传播变更模块并同步落盘
+      if (changedGroups.length > 0) {
+        const prop = propagateFromBase(out, next, changedGroups);
+        if (prop.updatedSchemes.length > 0) {
+          schemesRef.current = prop.nextSchemes;
+          setSchemes(prop.nextSchemes);
+          persistSchemes([next, ...prop.updatedSchemes]);
+          return;
+        }
+      }
+
+      // Case C: 普通独立修改或修改非继承模块
+      schemesRef.current = out;
+      setSchemes(out);
+      persistScheme(next);
     },
-    [activeSchemeId, persistScheme],
+    [activeSchemeId, persistScheme, persistSchemes],
+  );
+
+  // 处理「变体编辑继承模块」确认弹窗：同步改母本 / 仅脱离本方案 / 取消
+  const resolveInheritedEdit = useCallback(
+    (action: 'sync_base' | 'detach_self' | 'cancel') => {
+      const pending = pendingInheritedEdit;
+      if (!pending) return;
+      setPendingInheritedEdit(null);
+      if (action === 'cancel') return;
+
+      const prevList = schemesRef.current;
+      if (action === 'detach_self') {
+        const detached: CargoScheme = {
+          ...detachInheritance(pending.nextVariant, pending.overlapGroups),
+          updatedAt: new Date().toISOString(),
+        };
+        const stack = (undoStacksRef.current[pending.variantId] ??= []);
+        stack.push(structuredClone(pending.prevVariant));
+        if (stack.length > MAX_UNDO) stack.shift();
+        redoStacksRef.current[pending.variantId] = [];
+        setHistoryTick((t) => t + 1);
+
+        const nextList = prevList.map((s) => (s.id === detached.id ? detached : s));
+        schemesRef.current = nextList;
+        setSchemes(nextList);
+        persistScheme(detached);
+        message.info('已脱离该模块继承，本次修改仅作用于当前方案');
+        return;
+      }
+
+      // action === 'sync_base'
+      const base = prevList.find((s) => s.id === pending.baseSchemeId);
+      if (!base) return;
+      const baseSync = applyGroupSync(pending.nextVariant, base, pending.overlapGroups, {
+        respectLocked: false,
+        adaptDoorsOnBoxChange: true,
+        syncCertainty: true,
+      });
+      const nextBase: CargoScheme = {
+        ...baseSync.scheme,
+        updatedAt: new Date().toISOString(),
+      };
+      const baseStack = (undoStacksRef.current[base.id] ??= []);
+      baseStack.push(structuredClone(base));
+      if (baseStack.length > MAX_UNDO) baseStack.shift();
+      redoStacksRef.current[base.id] = [];
+      setHistoryTick((t) => t + 1);
+
+      const baseAppliedList = prevList.map((s) => (s.id === nextBase.id ? nextBase : s));
+      const prop = propagateFromBase(baseAppliedList, nextBase, pending.overlapGroups);
+      schemesRef.current = prop.nextSchemes;
+      setSchemes(prop.nextSchemes);
+      persistSchemes([nextBase, ...prop.updatedSchemes]);
+      const extraNote = prop.skippedLockCount > 0 ? `（跳过 ${prop.skippedLockCount} 项锁死参数）` : '';
+      message.success(
+        `已同步至母本「${nextBase.name}」并传播给 ${prop.updatedSchemes.length} 个变体${extraNote}`,
+      );
+    },
+    [pendingInheritedEdit, persistScheme, persistSchemes],
   );
 
   // 拖动事务：pointerdown 暂存快照 → pointerup 入栈单条 Undo → Escape 取消回滚
@@ -468,9 +629,13 @@ export function useCargoBoxState() {
     const rStack = (redoStacksRef.current[activeScheme.id] ??= []);
     rStack.push(structuredClone(activeScheme));
     setHistoryTick((t) => t + 1);
-    setSchemes((list) => list.map((s) => (s.id === activeScheme.id ? prev : s)));
-    persistScheme(prev);
-  }, [activeScheme, persistScheme]);
+    const out = schemesRef.current.map((s) => (s.id === activeScheme.id ? prev : s));
+    const changed = detectChangedGroups(activeScheme, prev);
+    const prop = propagateFromBase(out, prev, changed);
+    schemesRef.current = prop.nextSchemes;
+    setSchemes(prop.nextSchemes);
+    persistSchemes([prev, ...prop.updatedSchemes]);
+  }, [activeScheme, persistSchemes]);
 
   const redo = useCallback(() => {
     if (!activeScheme) return;
@@ -480,9 +645,13 @@ export function useCargoBoxState() {
     const uStack = (undoStacksRef.current[activeScheme.id] ??= []);
     uStack.push(structuredClone(activeScheme));
     setHistoryTick((t) => t + 1);
-    setSchemes((list) => list.map((s) => (s.id === activeScheme.id ? next : s)));
-    persistScheme(next);
-  }, [activeScheme, persistScheme]);
+    const out = schemesRef.current.map((s) => (s.id === activeScheme.id ? next : s));
+    const changed = detectChangedGroups(activeScheme, next);
+    const prop = propagateFromBase(out, next, changed);
+    schemesRef.current = prop.nextSchemes;
+    setSchemes(prop.nextSchemes);
+    persistSchemes([next, ...prop.updatedSchemes]);
+  }, [activeScheme, persistSchemes]);
 
   // 演示模式切换（退出演示恢复编辑现场）
   const switchWorkspaceMode = useCallback(
@@ -662,7 +831,9 @@ export function useCargoBoxState() {
 
   const addScheme = useCallback(
     (scheme: CargoScheme) => {
-      setSchemes((prev) => [scheme, ...prev]);
+      const nextSchemes = [scheme, ...schemesRef.current];
+      schemesRef.current = nextSchemes;
+      setSchemes(nextSchemes);
       setActiveSchemeId(scheme.id);
       setCompareSchemeIds((prev) => (prev.includes(scheme.id) ? prev : [...prev.slice(0, 2), scheme.id]));
       setSaveStatus('saving');
@@ -686,6 +857,130 @@ export function useCargoBoxState() {
         });
     },
     [assetLibraryPath, reportSaveError],
+  );
+
+  const deriveVariant = useCallback(
+    (
+      baseSchemeId: string,
+      name: string,
+      inheritedGroups: CargoParamGroup[],
+      addToCompare = true,
+    ) => {
+      const base = schemesRef.current.find((s) => s.id === baseSchemeId);
+      if (!base) return;
+      const variant = deriveVariantScheme(base, {
+        name,
+        inheritedGroups,
+      });
+      addScheme(variant);
+      if (addToCompare) {
+        const rootId = variant.inheritance?.baseSchemeId ?? base.id;
+        setCompareSchemeIds((prev) => {
+          const merged = [rootId, ...prev.filter((id) => id !== rootId && id !== variant.id), variant.id];
+          return merged.slice(0, 3);
+        });
+      }
+      message.success(`已派生变体「${variant.name}」`);
+    },
+    [addScheme],
+  );
+
+  const updateSchemeInheritance = useCallback(
+    (schemeId: string, nextGroups: CargoParamGroup[]) => {
+      const prevList = schemesRef.current;
+      const target = prevList.find((s) => s.id === schemeId);
+      if (!target || !target.inheritance) return;
+      const stack = (undoStacksRef.current[target.id] ??= []);
+      stack.push(structuredClone(target));
+      if (stack.length > MAX_UNDO) stack.shift();
+      redoStacksRef.current[target.id] = [];
+      setHistoryTick((t) => t + 1);
+
+      const now = new Date().toISOString();
+      if (nextGroups.length === 0) {
+        const detached: CargoScheme = { ...detachInheritance(target), updatedAt: now };
+        const nextList = prevList.map((s) => (s.id === detached.id ? detached : s));
+        schemesRef.current = nextList;
+        setSchemes(nextList);
+        persistScheme(detached);
+        message.info(`「${target.name}」已全部脱离继承，成为独立方案`);
+        return;
+      }
+
+      const dedup = [...new Set(nextGroups)];
+      const oldSet = new Set(target.inheritance.inheritedGroups);
+      const addedGroups = dedup.filter((g) => !oldSet.has(g));
+      const base = prevList.find((s) => s.id === target.inheritance!.baseSchemeId);
+      let nextTarget: CargoScheme = {
+        ...target,
+        inheritance: {
+          ...target.inheritance,
+          inheritedGroups: dedup,
+        },
+        updatedAt: now,
+      };
+      if (base && addedGroups.length > 0) {
+        const res = applyGroupSync(base, nextTarget, addedGroups, {
+          respectLocked: true,
+          adaptDoorsOnBoxChange: true,
+          syncCertainty: true,
+        });
+        nextTarget = { ...res.scheme, updatedAt: now };
+        const skipNote = res.skippedLockedFields.length > 0 ? `（跳过 ${res.skippedLockedFields.length} 项锁死）` : '';
+        message.success(`已恢复继承并从母本同步${skipNote}`);
+      }
+      const nextList = prevList.map((s) => (s.id === nextTarget.id ? nextTarget : s));
+      schemesRef.current = nextList;
+      setSchemes(nextList);
+      persistScheme(nextTarget);
+    },
+    [persistScheme],
+  );
+
+  const applyBatchSync = useCallback(
+    (
+      sourceSchemeId: string,
+      targetIds: string[],
+      selection: BatchSyncSelection,
+      respectLocked: boolean,
+    ) => {
+      const prevList = schemesRef.current;
+      const source = prevList.find((s) => s.id === sourceSchemeId);
+      if (!source) return;
+      const targets = prevList.filter((s) => targetIds.includes(s.id) && s.id !== source.id);
+      const projectsById = Object.fromEntries(projects.map((p) => [p.id, p.name]));
+      const rows = previewBatchSync(source, targets, projectsById, selection, { respectLocked });
+      const now = new Date().toISOString();
+      const updatedById = new Map<string, CargoScheme>();
+      let skippedTotal = 0;
+
+      for (const row of rows) {
+        skippedTotal += row.result.skippedLockedFields.length;
+        if (row.result.changedFields.length === 0) continue;
+        const orig = prevList.find((s) => s.id === row.targetSchemeId);
+        if (orig) {
+          const stack = (undoStacksRef.current[orig.id] ??= []);
+          stack.push(structuredClone(orig));
+          if (stack.length > MAX_UNDO) stack.shift();
+          redoStacksRef.current[orig.id] = [];
+        }
+        updatedById.set(row.targetSchemeId, { ...row.result.scheme, updatedAt: now });
+      }
+
+      if (updatedById.size === 0) {
+        message.info('所选目标方案没有需要更新的参数');
+        return;
+      }
+
+      setHistoryTick((t) => t + 1);
+      const nextList = prevList.map((s) => updatedById.get(s.id) ?? s);
+      schemesRef.current = nextList;
+      setSchemes(nextList);
+      persistSchemes(Array.from(updatedById.values()));
+      const skipNote = skippedTotal > 0 ? `（跳过 ${skippedTotal} 项锁死参数）` : '';
+      message.success(`已同步 ${updatedById.size} 个方案${skipNote}`);
+    },
+    [persistSchemes, projects],
   );
 
   const duplicateActiveScheme = useCallback(() => {
@@ -713,10 +1008,15 @@ export function useCargoBoxState() {
         message.warning('当前项目至少保留一个方案');
         return;
       }
-      const nextList = schemes.filter((s) => s.id !== schemeId);
-      setSchemes(nextList);
+      const remaining = schemesRef.current.filter((s) => s.id !== schemeId);
+      const { nextSchemes, detachedSchemes } = cleanupChildrenOnBaseDelete(remaining, schemeId);
+      schemesRef.current = nextSchemes;
+      setSchemes(nextSchemes);
+      if (detachedSchemes.length > 0) {
+        persistSchemes(detachedSchemes);
+      }
       if (activeSchemeId === schemeId) {
-        const fallback = sameProject.find((s) => s.id !== schemeId) ?? nextList[0];
+        const fallback = sameProject.find((s) => s.id !== schemeId) ?? nextSchemes[0];
         setActiveSchemeId(fallback.id);
       }
       setCompareSchemeIds((prev) => prev.filter((id) => id !== schemeId));
@@ -739,7 +1039,7 @@ export function useCargoBoxState() {
       );
       message.success(`已删除方案「${target.name}」`);
     },
-    [activeSchemeId, assetLibraryPath, reportSaveError, schemes],
+    [activeSchemeId, assetLibraryPath, persistSchemes, reportSaveError, schemes],
   );
 
   const createVersionSnapshot = useCallback(
@@ -863,6 +1163,13 @@ export function useCargoBoxState() {
     addScheme,
     duplicateActiveScheme,
     removeScheme,
+    baseSchemeIds,
+    childVariantsByBaseId,
+    pendingInheritedEdit,
+    resolveInheritedEdit,
+    deriveVariant,
+    updateSchemeInheritance,
+    applyBatchSync,
     createVersionSnapshot,
     restoreVersion,
     saveAsPersonalTemplate,

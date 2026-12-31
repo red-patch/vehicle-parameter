@@ -2,7 +2,7 @@
 // 支持设计/演示/多方案对比、货箱/整车预览（L 型底盘）、2D/3D/剖视/展开、Undo/Redo 与跨模块联动。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, Button, InputNumber, Slider, Segmented, Skeleton, Space, Tooltip, message } from 'antd';
+import { Checkbox, Button, InputNumber, Modal, Slider, Segmented, Skeleton, Space, Tooltip, message } from 'antd';
 import {
   CopyOutlined,
   FileExcelOutlined,
@@ -22,6 +22,7 @@ import {
   buildDockFitTransferFromCargoBox,
   distributeDoorsEvenly,
   getFaceDimensions,
+  getParamGroupLabel,
   hasAnyAnnotatedParam,
   instantiateSchemeFromTemplate,
   listLockedParams,
@@ -38,6 +39,7 @@ import { useCargoBoxState } from './useCargoBoxState';
 import { CargoViewSwitch } from './CargoViewSwitch';
 import { CargoViewTools } from './CargoViewTools';
 import { CargoTopBar } from './CargoTopBar';
+import { CargoInheritanceBar } from './CargoInheritanceBar';
 import { CargoObjectTree } from './CargoObjectTree';
 import { CargoInspector } from './CargoInspector';
 import { CargoBottomBar } from './CargoBottomBar';
@@ -47,6 +49,8 @@ import { CargoOrtho2D } from './Canvas/CargoOrtho2D';
 import { CargoCompareView } from './Canvas/CargoCompareView';
 import { CargoImportModal } from './modals/CargoImportModal';
 import { CargoExportModal } from './modals/CargoExportModal';
+import { CargoDeriveVariantModal } from './modals/CargoDeriveVariantModal';
+import { CargoBatchSyncModal } from './modals/CargoBatchSyncModal';
 import './CargoBoxLab.css';
 
 export interface CargoBoxLabProps {
@@ -69,6 +73,8 @@ export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProp
   const setPendingDockFitTransfer = useVehicleStore((s) => s.setPendingDockFitTransfer);
 
   const [importOpen, setImportOpen] = useState(false);
+  const [deriveOpen, setDeriveOpen] = useState(false);
+  const [batchSyncOpen, setBatchSyncOpen] = useState(false);
   const [exportState, setExportState] = useState<{ open: boolean; format: string }>({
     open: false,
     format: 'png',
@@ -342,8 +348,27 @@ export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProp
         onSaveView={() => st.saveCurrentView(`视角 ${scheme.savedViews.length + 1}`)}
         onTogglePlayViews={() => st.setPlayingViews((v) => !v)}
         onSendToDockFit={handleSendToDockFit}
+        baseSchemeIds={st.baseSchemeIds}
+        onOpenDeriveVariant={() => setDeriveOpen(true)}
+        onOpenBatchSync={() => setBatchSyncOpen(true)}
         exportItems={exportItems}
       />
+
+      {!isCompare && !isDemo && (
+        <CargoInheritanceBar
+          scheme={scheme}
+          baseScheme={
+            scheme.inheritance
+              ? st.schemes.find((s) => s.id === scheme.inheritance?.baseSchemeId) ?? null
+              : null
+          }
+          childVariants={st.childVariantsByBaseId.get(scheme.id) ?? []}
+          onSwitchToScheme={st.setActiveSchemeId}
+          onUpdateInheritance={st.updateSchemeInheritance}
+          onOpenDeriveVariant={() => setDeriveOpen(true)}
+          onOpenBatchSync={() => setBatchSyncOpen(true)}
+        />
+      )}
 
       {isCompare ? (
         <div className="cargo-box-main is-compare">
@@ -353,8 +378,11 @@ export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProp
             schemes={st.schemes}
             selectedIds={st.compareSchemeIds}
             syncOpenRatio={st.syncOpenRatio}
+            baseSchemeIds={st.baseSchemeIds}
             onSelectedIdsChange={st.setCompareSchemeIds}
             onSyncOpenRatioChange={st.setSyncOpenRatio}
+            onOpenDeriveVariant={() => setDeriveOpen(true)}
+            onOpenBatchSync={() => setBatchSyncOpen(true)}
           />
         </div>
       ) : isEstimate ? (
@@ -777,6 +805,64 @@ export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProp
         syncOpenRatio={st.syncOpenRatio}
         onClose={() => setExportState((prev) => ({ ...prev, open: false }))}
       />
+
+      <CargoDeriveVariantModal
+        key={`derive-${deriveOpen}-${scheme.id}`}
+        open={deriveOpen}
+        projectSchemes={st.projectSchemes}
+        defaultBaseSchemeId={scheme.inheritance?.baseSchemeId ?? scheme.id}
+        onClose={() => setDeriveOpen(false)}
+        onConfirm={({ baseSchemeId, name, inheritedGroups, addToCompare }) =>
+          st.deriveVariant(baseSchemeId, name, inheritedGroups, addToCompare)
+        }
+      />
+
+      <CargoBatchSyncModal
+        key={`sync-${batchSyncOpen}-${scheme.id}`}
+        open={batchSyncOpen}
+        projects={st.projects}
+        schemes={st.schemes}
+        activeProjectId={st.activeProjectId}
+        defaultSourceSchemeId={scheme.id}
+        onClose={() => setBatchSyncOpen(false)}
+        onConfirm={({ sourceSchemeId, targetIds, selection, respectLocked }) =>
+          st.applyBatchSync(sourceSchemeId, targetIds, selection, respectLocked)
+        }
+      />
+
+      <Modal
+        open={st.pendingInheritedEdit !== null}
+        title="正在修改继承自母本的模块"
+        onCancel={() => st.resolveInheritedEdit('cancel')}
+        footer={
+          <Space size={8}>
+            <Button onClick={() => st.resolveInheritedEdit('cancel')}>取消</Button>
+            <Button onClick={() => st.resolveInheritedEdit('detach_self')}>
+              仅脱离本方案
+            </Button>
+            <Button type="primary" onClick={() => st.resolveInheritedEdit('sync_base')}>
+              同步改母本（全组一起变）
+            </Button>
+          </Space>
+        }
+        destroyOnHidden
+      >
+        {st.pendingInheritedEdit && (
+          <div className="flex flex-col gap-2 text-body text-2">
+            <p className="m-0">
+              当前方案的{' '}
+              <strong className="text-1">
+                {st.pendingInheritedEdit.overlapGroups.map(getParamGroupLabel).join('、')}
+              </strong>{' '}
+              继承自基准母本「<strong className="text-1">{st.pendingInheritedEdit.baseSchemeName}</strong>」。
+            </p>
+            <p className="m-0 text-caption text-3">
+              选择「同步改母本」将同时更新母本及 {st.pendingInheritedEdit.affectedVariantCount}{' '}
+              个关联变体；选择「仅脱离本方案」则解除该模块继承，不影响母本与其他变体。
+            </p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

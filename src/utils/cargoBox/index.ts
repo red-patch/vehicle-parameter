@@ -10,3 +10,4 @@ export * from './bridge';
 export * from './exports';
 export * from './volumeEstimate';
 export * from './paramCertainty';
+export * from './paramInheritance';
