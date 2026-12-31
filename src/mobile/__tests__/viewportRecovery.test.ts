@@ -192,3 +192,98 @@ it('scrollTop 为 0 但 visualViewport.offsetTop 非零时调用 scrollTo 归位
         vi.unstubAllGlobals();
     }
 });
+
+it('Ant Design Select 内部 readOnly input 或复选框聚焦时不阻断 88px 视口偏移归位', () => {
+    const viewport = Object.assign(new EventTarget(), { height: 720, scale: 1, offsetTop: -88 });
+    const scrollToSpy = vi.fn();
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('scrollTo', scrollToSpy);
+    const app = document.createElement('div');
+    app.className = 'm-app';
+    app.dataset.space = 'labs';
+    const selectSearchInput = document.createElement('input');
+    selectSearchInput.type = 'search';
+    selectSearchInput.readOnly = true;
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    app.append(selectSearchInput, checkbox);
+    document.body.append(app);
+
+    selectSearchInput.focus();
+    const { unmount } = renderHook(() => useMobileViewport());
+    try {
+        expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+
+        scrollToSpy.mockClear();
+        checkbox.focus();
+        window.dispatchEvent(new Event('scroll'));
+        expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+    } finally {
+        unmount();
+        app.remove();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('折叠内屏软键盘收起但 input 未触发 blur 时，恢复全高后立即归位残留 88px 偏移', () => {
+    vi.stubGlobal('innerHeight', 720);
+    const viewport = Object.assign(new EventTarget(), { height: 380, scale: 1, offsetTop: -88 });
+    const scrollToSpy = vi.fn();
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('scrollTo', scrollToSpy);
+    const app = document.createElement('div');
+    app.className = 'm-app';
+    app.dataset.space = 'labs';
+    const numInput = document.createElement('input');
+    numInput.type = 'text';
+    app.append(numInput);
+    document.body.append(app);
+
+    numInput.focus();
+    const { unmount } = renderHook(() => useMobileViewport());
+    try {
+        // 软键盘展开期间（380 < 720 - 80）绝不抢滚
+        expect(scrollToSpy).not.toHaveBeenCalled();
+
+        // 用户点系统「收起键盘」键：visualViewport 恢复全高，但 activeElement 仍停在 input 上
+        viewport.height = 720;
+        viewport.dispatchEvent(new Event('resize'));
+        expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+    } finally {
+        unmount();
+        app.remove();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('iOS 独立 PWA 原生偏移（scrollY=0 且 offsetTop=0，或延迟至 1100ms 稳定）仍强制归位', () => {
+    vi.useFakeTimers();
+    const viewport = Object.assign(new EventTarget(), { height: 720, scale: 1, offsetTop: 0 });
+    const scrollToSpy = vi.fn();
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('scrollTo', scrollToSpy);
+    const app = document.createElement('div');
+    app.className = 'm-app';
+    app.dataset.space = 'labs';
+    app.getBoundingClientRect = () =>
+        ({ top: 88, left: 0, right: 926, bottom: 808, width: 926, height: 720, x: 0, y: 88, toJSON: () => ({}) }) as DOMRect;
+    document.body.append(app);
+
+    const { unmount } = renderHook(() => useMobileViewport());
+    try {
+        expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+
+        // 模拟折叠展开弹簧动画在 1000ms 后才产生偏移，1200ms 兜底定时器捕获归位
+        scrollToSpy.mockClear();
+        window.dispatchEvent(new Event('orientationchange'));
+        vi.advanceTimersByTime(800);
+        scrollToSpy.mockClear();
+        vi.advanceTimersByTime(450);
+        expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+    } finally {
+        unmount();
+        app.remove();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    }
+});

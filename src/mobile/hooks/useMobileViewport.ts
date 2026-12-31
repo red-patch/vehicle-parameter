@@ -209,6 +209,36 @@ function readViewportMetrics(railOverride: RailOverride = 'auto'): { width: numb
     return { width: window.innerWidth - rail, hasRail: rail > 0 };
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+    'button',
+    'checkbox',
+    'color',
+    'file',
+    'hidden',
+    'image',
+    'radio',
+    'range',
+    'reset',
+    'submit',
+]);
+
+/** 判断当前聚焦元素是否真的会唤起软键盘（排除 Antd Select 的 readOnly 搜索框、单选/复选/滑块等） */
+export function isKeyboardTextEntry(el: Element | null): boolean {
+    if (!el) return false;
+    if (el.tagName === 'INPUT') {
+        const input = el as HTMLInputElement;
+        if (input.readOnly || input.disabled) return false;
+        if (input.getAttribute('inputmode') === 'none') return false;
+        const type = (input.getAttribute('type') || 'text').toLowerCase();
+        return !NON_TEXT_INPUT_TYPES.has(type);
+    }
+    if (el.tagName === 'TEXTAREA') {
+        const ta = el as HTMLTextAreaElement;
+        return !ta.readOnly && !ta.disabled;
+    }
+    return el.matches('[contenteditable="true"]');
+}
+
 export function useMobileViewport(
     override: LayoutOverride = 'auto',
     enabled = true,
@@ -232,7 +262,10 @@ export function useMobileViewport(
         }
 
         const viewport = window.visualViewport;
-        const recover = () => {
+        let wasKeyboardShrunk = false;
+        let keyboardClosedWhileFocused = false;
+
+        const recover = (forceScrollReset = false) => {
             if (document.hidden) return;
             const isPinchZoomed = Boolean(viewport && viewport.scale > 1.05);
             // 无论缩放比例如何，始终更新右侧保留区与可用宽度，避免 scale < 1 时卡在 compact
@@ -246,13 +279,52 @@ export function useMobileViewport(
             const height = viewport?.height || window.innerHeight;
             if (height > 0) root.style.setProperty('--mobile-height', height + 'px');
 
-            // 只校正文档偏移（含 iOS overflow:hidden 下 visualViewport.offsetTop 残留），保留素材列表等内部滚动位置及键盘聚焦时的滚动。
+            const hasTextFocus = isKeyboardTextEntry(document.activeElement);
+            if (!hasTextFocus) {
+                wasKeyboardShrunk = false;
+                keyboardClosedWhileFocused = false;
+            } else if (viewport && window.innerHeight > 0) {
+                if (viewport.height < window.innerHeight - 80) {
+                    wasKeyboardShrunk = true;
+                    keyboardClosedWhileFocused = false;
+                } else if (wasKeyboardShrunk && viewport.height >= window.innerHeight - 40) {
+                    // 折叠内屏 / iPad 系统「收起键盘」键关闭软键盘但未 blur 输入框：放行归位
+                    wasKeyboardShrunk = false;
+                    keyboardClosedWhileFocused = true;
+                }
+            }
+
+            // 只校正文档偏移（含 iOS overflow:hidden 下 visualViewport.offsetTop / 原生 WKScrollView 偏移残留），保留内部滚动位置及软键盘输入期间的滚动。
+            const appEl = document.querySelector<HTMLElement>('.m-app[data-space]');
+            if (!appEl) return;
+            if (hasTextFocus && !keyboardClosedWhileFocused) return;
+
             const page = document.scrollingElement ?? root;
-            const hasViewportOffset = window.scrollY !== 0 || Boolean(viewport && viewport.offsetTop !== 0);
-            if ((!page.scrollTop && !hasViewportOffset) || !document.querySelector('.m-app[data-space]')) return;
-            if (document.activeElement?.matches('input, textarea, [contenteditable="true"]')) return;
+            const bodyScrollTop = document.body ? document.body.scrollTop : 0;
+            const vpOffsetTop =
+                viewport && typeof viewport.offsetTop === 'number' ? viewport.offsetTop : 0;
+            const vpPageTop =
+                viewport &&
+                'pageTop' in viewport &&
+                typeof (viewport as { pageTop?: unknown }).pageTop === 'number'
+                    ? (viewport as unknown as { pageTop: number }).pageTop
+                    : 0;
+            const appRectTop =
+                typeof appEl.getBoundingClientRect === 'function'
+                    ? appEl.getBoundingClientRect().top
+                    : 0;
+            const hasViewportOffset =
+                window.scrollY !== 0 ||
+                Math.abs(vpOffsetTop) > 0.5 ||
+                Math.abs(vpPageTop) > 0.5 ||
+                Math.abs(appRectTop) > 0.5;
+
+            if (!forceScrollReset && !page.scrollTop && !bodyScrollTop && !hasViewportOffset) {
+                return;
+            }
             if (page.scrollTop) page.scrollTop = 0;
-            if (hasViewportOffset) {
+            if (document.body && document.body.scrollTop) document.body.scrollTop = 0;
+            if (hasViewportOffset || forceScrollReset) {
                 try {
                     window.scrollTo(0, 0);
                 } catch {
@@ -260,43 +332,57 @@ export function useMobileViewport(
                 }
             }
         };
-        // 状态栏和键盘收起有时晚于第一帧，且不再触发 resize。
+        const onViewportChange = () => recover(false);
+        // 状态栏、折叠展开弹簧动画和键盘收起有时晚于第一帧（甚至 800~1100ms 才稳定），且不再触发 resize。
         let frame = 0;
+        let settledEarly = 0;
         let settled = 0;
         let settledLate = 0;
-        const resume = () => {
+        let settledFinal = 0;
+        const clearTimers = () => {
             cancelAnimationFrame(frame);
+            window.clearTimeout(settledEarly);
             window.clearTimeout(settled);
             window.clearTimeout(settledLate);
+            window.clearTimeout(settledFinal);
+        };
+        const resume = () => {
+            clearTimers();
             if (document.hidden) return;
-            recover();
-            frame = requestAnimationFrame(recover);
-            settled = window.setTimeout(recover, 350);
-            settledLate = window.setTimeout(recover, 700);
+            const forceRecover = () => recover(true);
+            forceRecover();
+            frame = requestAnimationFrame(forceRecover);
+            settledEarly = window.setTimeout(forceRecover, 120);
+            settled = window.setTimeout(forceRecover, 350);
+            settledLate = window.setTimeout(forceRecover, 700);
+            settledFinal = window.setTimeout(forceRecover, 1200);
+        };
+        const onFocusOut = () => {
+            wasKeyboardShrunk = false;
+            keyboardClosedWhileFocused = false;
+            resume();
         };
         resume();
         window.addEventListener('focus', resume);
-        document.addEventListener('focusout', resume);
-        window.addEventListener('scroll', recover, { passive: true });
-        viewport?.addEventListener('scroll', recover, { passive: true });
-        viewport?.addEventListener('resize', recover);
+        document.addEventListener('focusout', onFocusOut);
+        window.addEventListener('scroll', onViewportChange, { passive: true });
+        viewport?.addEventListener('scroll', onViewportChange, { passive: true });
+        viewport?.addEventListener('resize', onViewportChange);
         window.addEventListener('pageshow', resume);
         window.addEventListener('orientationchange', resume);
         document.addEventListener('visibilitychange', resume);
-        window.addEventListener('resize', recover);
+        window.addEventListener('resize', onViewportChange);
         return () => {
-            cancelAnimationFrame(frame);
-            window.clearTimeout(settled);
-            window.clearTimeout(settledLate);
+            clearTimers();
             window.removeEventListener('focus', resume);
-            document.removeEventListener('focusout', resume);
-            window.removeEventListener('scroll', recover);
-            viewport?.removeEventListener('scroll', recover);
-            viewport?.removeEventListener('resize', recover);
+            document.removeEventListener('focusout', onFocusOut);
+            window.removeEventListener('scroll', onViewportChange);
+            viewport?.removeEventListener('scroll', onViewportChange);
+            viewport?.removeEventListener('resize', onViewportChange);
             window.removeEventListener('pageshow', resume);
             window.removeEventListener('orientationchange', resume);
             document.removeEventListener('visibilitychange', resume);
-            window.removeEventListener('resize', recover);
+            window.removeEventListener('resize', onViewportChange);
             root.removeAttribute('data-mobile-rail');
             root.style.removeProperty('--mobile-rail');
             root.style.removeProperty('--mobile-height');

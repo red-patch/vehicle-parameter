@@ -367,6 +367,19 @@ html[data-mobile-rail] .m-lab-host[data-dock-fullscreen="true"] .m-lab-host-topb
   padding: 0 10px;
 }
 
+/* 触屏设备（含折叠内屏 expanded 档位）：所有文本/下拉搜索输入框字号不低于 16px，阻断 iOS WebKit 点击时自动推移 88px 视口 */
+@media (pointer: coarse) {
+  .m-lab-host:not([data-desktop-host="true"]) :is(
+    .ant-select-selection-search-input,
+    .ant-input,
+    .ant-input-number-input,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    textarea
+  ) {
+    font-size: 16px;
+  }
+}
+
 /* 触屏工具条扩大点按区，保留方案、视图和播放的首屏入口。 */
 .m-lab-host:not([data-desktop-host="true"]) :is(.cargo-box-topbar,.cargo-pane-tabs,.cargo-box-canvas-toolbar,
   .cargo-box-bottom,.dock-topbar,.dock-tabs,.dock-playback,.dock-view-tools,.dock-cameras) :is(.ant-btn-sm,.ant-segmented-item-label) {
