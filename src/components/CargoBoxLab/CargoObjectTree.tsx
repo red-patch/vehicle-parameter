@@ -74,7 +74,7 @@ export function CargoObjectTree({
             onClick={() => onSelect({ kind: 'box' })}
           >
             <span>货箱本体</span>
-            <span className="text-caption text-3">{scheme.box.driveMode === 'measured' ? '实测' : scheme.box.driveMode === 'outer' ? '外驱' : '内驱'}</span>
+            <span className="text-caption text-3">{scheme.box.driveMode === 'measured' ? '实测' : '联动'}</span>
           </div>
           <div
             className={`cargo-box-tree-item ${selected?.kind === 'chassis' ? 'is-selected' : ''}`}

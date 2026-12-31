@@ -19,6 +19,9 @@ import { getCargoPalette } from '../../../design-tokens';
 import { useThemeStore } from '../../../store/themeStore';
 import {
   expandInternalSolids,
+  hasAnyUncertainParam,
+  isDoorFrameUncertain,
+  isFaceUncertain,
   type CargoScheme,
   type CargoStyle,
   type AxisKey,
@@ -177,6 +180,8 @@ function CargoModel({
   const panels = useMemo(() => buildPanels(scheme, boxGeo), [scheme, boxGeo]);
   const panelOpacity = vis.frameOnly ? 0.06 : vis.semiTransparent ? 0.16 : 1;
   const finish = getCargoPalette(false);
+  const showUncertain3D = vis.highlightUncertain !== false && hasAnyUncertainParam(scheme);
+  const floorUncertain = showUncertain3D && isFaceUncertain(scheme, 'floor');
   const hideFace = (f: 'left' | 'right' | 'rear' | 'front' | 'roof') =>
     vis.hideFaces.includes(f) || (f === 'roof' && vis.hideRoof);
 
@@ -232,9 +237,9 @@ function CargoModel({
           maxY={W + t.right}
           minZ={-t.floor}
           maxZ={0}
-          color={finish.sill}
-          edgeColor={pal.panelEdge}
-          opacity={vis.semiTransparent ? 0.5 : 1}
+          color={floorUncertain ? pal.warnStroke : finish.sill}
+          edgeColor={floorUncertain ? pal.warnStroke : pal.panelEdge}
+          opacity={vis.semiTransparent ? 0.5 : floorUncertain ? 0.85 : 1}
           onClick={() => onSelect({ kind: 'box' })}
         />
         {/* 立柱包角与底梁收口，隐藏面和透视模式下不挡内部构件。 */}
@@ -258,18 +263,39 @@ function CargoModel({
               );
             }),
           )}
-        {panels.map(
-          ({ face, frame, ...bounds }, index) =>
-            !hideFace(face) && (
-              <AabbBoxMesh
-                key={index}
-                {...bounds}
-                color={frame ? finish.frame : face === 'roof' ? finish.floor : finish.panelCut}
-                edgeColor={panelOpacity < 1 ? pal.panelEdge : undefined}
-                opacity={frame && !vis.frameOnly ? 1 : panelOpacity}
-              />
-            ),
-        )}
+        {panels.map(({ face, frame, ...bounds }, index) => {
+          if (hideFace(face)) return null;
+          const isUncPanel =
+            showUncertain3D &&
+            (frame
+              ? scheme.doors.some((d) => d.face === face && isDoorFrameUncertain(scheme, d.id))
+              : isFaceUncertain(scheme, face));
+          return (
+            <AabbBoxMesh
+              key={index}
+              {...bounds}
+              color={
+                isUncPanel
+                  ? pal.warnStroke
+                  : frame
+                    ? finish.frame
+                    : face === 'roof'
+                      ? finish.floor
+                      : finish.panelCut
+              }
+              edgeColor={isUncPanel ? pal.warnStroke : panelOpacity < 1 ? pal.panelEdge : undefined}
+              opacity={
+                frame && !vis.frameOnly
+                  ? isUncPanel
+                    ? 0.85
+                    : 1
+                  : isUncPanel
+                    ? Math.min(panelOpacity, 0.72)
+                    : panelOpacity
+              }
+            />
+          );
+        })}
       </group>
 
       {/* 门洞门扇（与碰撞检测共用同一 convex polyhedra） */}

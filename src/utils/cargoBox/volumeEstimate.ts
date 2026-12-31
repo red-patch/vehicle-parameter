@@ -47,9 +47,11 @@ export interface VolumeEstimateResult {
   breakdown: VolumeBreakdownConfig;
   overlapMode: DoorFrameOverlapMode;
 
-  // 垂向精确标高（相对地面 0，mm）
+  // 垂向精确标高（相对地面 0，mm）—— 口径 A：货台高度 = 地面 → 花纹地板上表面（内地板标高）
   platformHeightMm: number;
   floorSheetMm: number;
+  /** 底盘/副车架承载面标高（底板底面 = max(0, platformHeightMm - floorSheetMm)） */
+  subframeElevationMm: number;
   innerFloorElevationMm: number;
   innerHeightMm: number;
   innerCeilingElevationMm: number;
@@ -60,7 +62,14 @@ export interface VolumeEstimateResult {
 
   // 门框 / 门洞截面标高（相对地面 0，mm）
   doorFrameHeaderMm: number;
+  /** 门沿/门槛相对货台偏移（mm）：< 0 下沉，0 齐平，> 0 上凸 */
   doorSillMm: number;
+  /** 有效门槛扣减量（mm）：仅上凸门槛扣减净高，下沉门沿不扣减 */
+  effectiveSillDeductMm: number;
+  /** 门沿/门槛顶面离地标高（max(0, platformHeightMm + doorSillMm)） */
+  sillElevationMm: number;
+  /** 门沿相对货台差值（= doorSillMm；负=下沉，正=上凸，0=齐平） */
+  sillDeltaFromPlatformMm: number;
   /** 门框上梁相对箱内顶面下探量（cover 模式为 header - roofBeam，below 模式为 header） */
   doorHeaderDropIntoCavityMm: number;
   doorClearHeightMm: number;
@@ -69,7 +78,7 @@ export interface VolumeEstimateResult {
   doorFrameTopElevationMm: number;
   /** 箱内高 - 门框净高（结构造成的高度落差） */
   doorVsInnerHeightDeltaMm: number;
-  /** 门框覆盖顶横梁恒等式校验：innerHeight + roofBeam === doorClearHeight + doorFrameHeader + doorSill */
+  /** 门框覆盖顶横梁恒等式校验：innerHeight + roofBeam === doorClearHeight + doorFrameHeader + effectiveSillDeduct */
   doorIdentityLeftMm: number;
   doorIdentityRightMm: number;
   linkedDoorId: string | null;
@@ -135,6 +144,8 @@ export interface AlignmentTableCell {
   deltaFromRef: number | null;
   formulaNote?: string;
   status?: 'pass' | 'fail' | 'unset';
+  isUncertain?: boolean;
+  isAffectedByUncertain?: boolean;
 }
 
 export interface AlignmentTableRow {
@@ -236,12 +247,14 @@ export function resolveVolumeBreakdown(
   const linkedDoorDefault = pickDefaultLinkedDoor(scheme);
 
   const floorSheetMm = Math.max(0, roundMm(geo.thickness.floor));
-  const platformHeightMm = Math.max(0, roundMm(geo.floorHeightMm - floorSheetMm));
+  const platformHeightMm = Math.max(0, roundMm(geo.floorHeightMm));
   const roofBeamMm = Math.min(20, Math.max(0, roundMm(geo.thickness.roof)));
   const roofCorrugationMm = Math.max(0, roundMm(geo.thickness.roof - roofBeamMm));
   const defaultHeaderMm = linkedDoorDefault ? Math.max(0, roundMm(linkedDoorDefault.frame.topMm + roofBeamMm)) : 70;
   const defaultSillMm = linkedDoorDefault
-    ? Math.max(0, roundMm(Math.max(linkedDoorDefault.frame.sillHeightMm, linkedDoorDefault.frame.bottomMm)))
+    ? linkedDoorDefault.frame.sillHeightMm < 0 && linkedDoorDefault.frame.bottomMm <= 0
+      ? Math.max(-200, roundMm(linkedDoorDefault.frame.sillHeightMm))
+      : Math.max(0, Math.min(200, roundMm(Math.max(linkedDoorDefault.frame.sillHeightMm, linkedDoorDefault.frame.bottomMm))))
     : 0;
 
   const fallbackConstraints: VolumeConstraints = {
@@ -282,7 +295,9 @@ export function resolveVolumeBreakdown(
     roofCorrugationNote: existing.roofCorrugationNote ?? '',
     linkedDoorId: resolvedDoorId,
     doorFrameHeaderMm: Number.isFinite(existing.doorFrameHeaderMm) ? Math.max(0, roundMm(existing.doorFrameHeaderMm)) : defaultHeaderMm,
-    doorSillMm: Number.isFinite(existing.doorSillMm) ? Math.max(0, roundMm(existing.doorSillMm)) : defaultSillMm,
+    doorSillMm: Number.isFinite(existing.doorSillMm)
+      ? Math.max(-200, Math.min(200, roundMm(existing.doorSillMm)))
+      : defaultSillMm,
     doorFrameOverlapMode: existing.doorFrameOverlapMode === 'below_roof_beam' ? 'below_roof_beam' : 'cover_roof_beam',
     constraints: normalizeConstraints(existing.constraints, fallbackConstraints),
     itemNotes: existing.itemNotes ? structuredClone(existing.itemNotes) : {},
@@ -312,15 +327,19 @@ export function evaluateVolumeEstimate(
   const wallThicknessSumXMm = roundMm(geo.thickness.front + geo.thickness.rear);
   const wallThicknessSumYMm = roundMm(geo.thickness.left + geo.thickness.right);
 
-  const innerFloorElevationMm = platformHeightMm + floorSheetMm;
+  const subframeElevationMm = Math.max(0, platformHeightMm - floorSheetMm);
+  const innerFloorElevationMm = platformHeightMm;
   const innerCeilingElevationMm = innerFloorElevationMm + innerHeightMm;
   const roofBeamTopElevationMm = innerCeilingElevationMm + roofBeamMm;
   const unloadedVehicleHeightMm = roofBeamTopElevationMm + roofCorrugationMm;
 
   const doorHeaderDropIntoCavityMm = computeDoorHeaderDropMm(breakdown);
   const doorSillMm = breakdown.doorSillMm;
-  const doorClearHeightMm = Math.max(0, roundMm(innerHeightMm - doorHeaderDropIntoCavityMm - doorSillMm));
-  const doorClearTopElevationMm = innerFloorElevationMm + doorSillMm + doorClearHeightMm;
+  const effectiveSillDeductMm = Math.max(0, doorSillMm);
+  const sillElevationMm = Math.max(0, platformHeightMm + doorSillMm);
+  const sillDeltaFromPlatformMm = doorSillMm;
+  const doorClearHeightMm = Math.max(0, roundMm(innerHeightMm - doorHeaderDropIntoCavityMm - effectiveSillDeductMm));
+  const doorClearTopElevationMm = innerFloorElevationMm + effectiveSillDeductMm + doorClearHeightMm;
   const doorFrameTopElevationMm = doorClearTopElevationMm + breakdown.doorFrameHeaderMm;
   const doorVsInnerHeightDeltaMm = innerHeightMm - doorClearHeightMm;
 
@@ -328,7 +347,7 @@ export function evaluateVolumeEstimate(
     breakdown.doorFrameOverlapMode === 'cover_roof_beam'
       ? innerHeightMm + roofBeamMm
       : innerHeightMm;
-  const doorIdentityRightMm = doorClearHeightMm + breakdown.doorFrameHeaderMm + doorSillMm;
+  const doorIdentityRightMm = doorClearHeightMm + breakdown.doorFrameHeaderMm + effectiveSillDeductMm;
 
   const linkedDoor = breakdown.linkedDoorId
     ? scheme.doors.find((d) => d.id === breakdown.linkedDoorId)
@@ -411,16 +430,16 @@ export function evaluateVolumeEstimate(
   }
 
   // ---- 三向可行区间 ----
-  const fixedStackHeightMm = platformHeightMm + floorSheetMm + roofBeamMm + roofCorrugationMm;
+  const fixedStackHeightMm = platformHeightMm + roofBeamMm + roofCorrugationMm;
   const heightFromDoorMin =
-    c.minDoorClearHeightMm !== null ? c.minDoorClearHeightMm + doorHeaderDropIntoCavityMm + doorSillMm : null;
+    c.minDoorClearHeightMm !== null ? c.minDoorClearHeightMm + doorHeaderDropIntoCavityMm + effectiveSillDeductMm : null;
   const innerHMinCandidates = [c.minInnerHeightMm, heightFromDoorMin].filter((v): v is number => v !== null);
   const innerHMin = innerHMinCandidates.length > 0 ? Math.max(...innerHMinCandidates) : null;
   const innerHMax = c.maxVehicleHeightMm !== null ? c.maxVehicleHeightMm - fixedStackHeightMm : null;
   const innerHConflict = innerHMin !== null && innerHMax !== null && innerHMin > innerHMax ? innerHMin - innerHMax : 0;
 
-  const doorHMin = innerHMin !== null ? Math.max(0, innerHMin - doorHeaderDropIntoCavityMm - doorSillMm) : null;
-  const doorHMax = innerHMax !== null ? Math.max(0, innerHMax - doorHeaderDropIntoCavityMm - doorSillMm) : null;
+  const doorHMin = innerHMin !== null ? Math.max(0, innerHMin - doorHeaderDropIntoCavityMm - effectiveSillDeductMm) : null;
+  const doorHMax = innerHMax !== null ? Math.max(0, innerHMax - doorHeaderDropIntoCavityMm - effectiveSillDeductMm) : null;
 
   const widthRegMax = c.maxOuterWidthMm !== null ? c.maxOuterWidthMm - wallThicknessSumYMm : null;
   const lwDenom = innerLengthMm * innerHeightMm;
@@ -465,6 +484,7 @@ export function evaluateVolumeEstimate(
     overlapMode: breakdown.doorFrameOverlapMode,
     platformHeightMm,
     floorSheetMm,
+    subframeElevationMm,
     innerFloorElevationMm,
     innerHeightMm,
     innerCeilingElevationMm,
@@ -474,6 +494,9 @@ export function evaluateVolumeEstimate(
     unloadedVehicleHeightMm,
     doorFrameHeaderMm: breakdown.doorFrameHeaderMm,
     doorSillMm,
+    effectiveSillDeductMm,
+    sillElevationMm,
+    sillDeltaFromPlatformMm,
     doorHeaderDropIntoCavityMm,
     doorClearHeightMm,
     doorClearTopElevationMm,
@@ -566,11 +589,12 @@ export function applyVolumeBreakdownToScheme(
     roofBeamMm: Math.max(0, roundMm(nextBreakdown.roofBeamMm)),
     roofCorrugationMm: Math.max(0, roundMm(nextBreakdown.roofCorrugationMm)),
     doorFrameHeaderMm: Math.max(0, roundMm(nextBreakdown.doorFrameHeaderMm)),
-    doorSillMm: Math.max(0, roundMm(nextBreakdown.doorSillMm)),
+    doorSillMm: Math.max(-200, Math.min(200, roundMm(nextBreakdown.doorSillMm))),
     constraints: normalizeConstraints(nextBreakdown.constraints),
   };
 
   const dropMm = computeDoorHeaderDropMm(cleanBreakdown);
+  const effectiveSillDeductMm = Math.max(0, cleanBreakdown.doorSillMm);
 
   const nextInnerLength = Math.max(
     200,
@@ -584,7 +608,7 @@ export function applyVolumeBreakdownToScheme(
   if (overrides?.doorClearHeightMm !== undefined) {
     nextInnerHeight = Math.max(
       200,
-      roundMm(overrides.doorClearHeightMm + dropMm + cleanBreakdown.doorSillMm),
+      roundMm(overrides.doorClearHeightMm + dropMm + effectiveSillDeductMm),
     );
   } else if (overrides?.innerHeightMm !== undefined) {
     nextInnerHeight = Math.max(200, roundMm(overrides.innerHeightMm));
@@ -609,7 +633,7 @@ export function applyVolumeBreakdownToScheme(
   const nextBox = {
     ...scheme.box,
     thickness: nextThickness,
-    floorHeightMm: cleanBreakdown.platformHeightMm + cleanBreakdown.floorSheetMm,
+    floorHeightMm: cleanBreakdown.platformHeightMm,
     innerInput: innerChanged ? { length: nextInnerLength, width: nextInnerWidth, height: nextInnerHeight } : scheme.box.innerInput,
     outerInput: innerChanged ? nextOuter : scheme.box.outerInput,
     measuredInner:
@@ -625,12 +649,12 @@ export function applyVolumeBreakdownToScheme(
   const newGeo = resolveBoxGeometry(nextBox);
   let nextDoors = innerChanged ? adaptDoorsToBoxResize(scheme.doors, oldGeo, newGeo) : scheme.doors;
 
-  // 同步关联主门洞的上框/门槛与净高
+  // 同步关联主门洞的上框/门沿（支持负值下沉）与净高
   if (cleanBreakdown.linkedDoorId) {
     nextDoors = nextDoors.map((d) => {
       if (d.id !== cleanBreakdown.linkedDoorId) return d;
       const topMm = Math.max(0, roundMm(dropMm));
-      const sillMm = Math.max(0, roundMm(cleanBreakdown.doorSillMm));
+      const sillMm = Math.max(-200, Math.min(200, roundMm(cleanBreakdown.doorSillMm)));
       return {
         ...d,
         vAnchor: 'floor',
@@ -640,7 +664,7 @@ export function applyVolumeBreakdownToScheme(
           ...d.frame,
           topMm,
           sillHeightMm: sillMm,
-          bottomMm: Math.min(d.frame.bottomMm, sillMm),
+          bottomMm: sillMm > 0 ? Math.min(d.frame.bottomMm, sillMm) : 0,
         },
       };
     });
@@ -654,7 +678,7 @@ export function applyVolumeBreakdownToScheme(
       ...scheme.chassisPreview,
       chassis: {
         ...scheme.chassisPreview.chassis,
-        platformHeightMm: cleanBreakdown.platformHeightMm,
+        platformHeightMm: Math.max(0, cleanBreakdown.platformHeightMm - cleanBreakdown.floorSheetMm),
       },
       standardEnvelope: {
         ...scheme.chassisPreview.standardEnvelope,
@@ -780,7 +804,7 @@ export const VOLUME_ESTIMATE_PRESETS: VolumeEstimatePreset[] = [
       return {
         innerLengthMm: 4200,
         innerWidthMm: 1730,
-        innerHeightMm: 1828,
+        innerHeightMm: 1830,
         breakdown: {
           platformHeightMm: 870,
           floorSheetMm: 2,
@@ -890,6 +914,21 @@ export function buildAlignmentTable(
     };
   };
 
+  const rowCertaintyMap: Partial<Record<BreakdownItemKey, { direct?: string[]; derived?: string[] }>> = {
+    doorClearHeight: { derived: ['box.inner.height', 'volume.roofBeamMm', 'volume.doorFrameHeaderMm', 'volume.doorSillMm'] },
+    platformHeight: { direct: ['box.floorHeightMm'] },
+    doorFrameHeader: { direct: ['volume.doorFrameHeaderMm'] },
+    innerHeight: { direct: ['box.inner.height'] },
+    roofCorrugation: { direct: ['volume.roofCorrugationMm', 'box.thickness.roof'] },
+    roofBeam: { direct: ['volume.roofBeamMm', 'box.thickness.roof'] },
+    floorSheet: { direct: ['box.thickness.floor'] },
+    innerLength: { direct: ['box.inner.length'] },
+    innerWidth: { direct: ['box.inner.width'] },
+    volume: { derived: ['box.inner.length', 'box.inner.width', 'box.inner.height'] },
+    vehicleHeight: { derived: ['box.floorHeightMm', 'box.inner.height', 'volume.roofBeamMm', 'volume.roofCorrugationMm', 'box.thickness.roof'] },
+  };
+  const isUnc = (s: CargoScheme, k: string) => s.paramCertainty?.[k]?.status === 'uncertain';
+
   const makeRow = (
     key: BreakdownItemKey,
     label: string,
@@ -907,6 +946,7 @@ export function buildAlignmentTable(
     const meta = pickMeta(key, fallbackPriority, fallbackNote);
     const refVal = getter(refEst);
     const digits = options?.digits ?? 0;
+    const cm = rowCertaintyMap[key];
     return {
       key,
       priority: meta.priority,
@@ -920,6 +960,8 @@ export function buildAlignmentTable(
         const ck = options?.checkKey
           ? est.checks.find((c) => c.key === options.checkKey && c.status !== 'unset')
           : undefined;
+        const isUncertain = cm?.direct?.some((k) => isUnc(scheme, k)) ?? false;
+        const isAffectedByUncertain = cm?.derived?.some((k) => isUnc(scheme, k)) ?? false;
         return {
           schemeId: scheme.id,
           numericValue: val,
@@ -927,6 +969,8 @@ export function buildAlignmentTable(
           valueText: `${val.toFixed(digits)}${delta !== null ? fmtSigned(delta, digits) : ''}`,
           formulaNote: options?.formula?.(est),
           status: ck?.status,
+          ...(isUncertain ? { isUncertain: true } : {}),
+          ...(isAffectedByUncertain ? { isAffectedByUncertain: true } : {}),
         };
       }),
     };
@@ -934,7 +978,10 @@ export function buildAlignmentTable(
 
   const rows: AlignmentTableRow[] = [
     makeRow('doorClearHeight', '货厢门框高度（门洞净高）', 'mm', (e) => e.doorClearHeightMm, 'P0-1', '限制托盘货物进入高度', { checkKey: 'doorClearHeight' }),
-    makeRow('platformHeight', '货台高度（空载）', 'mm', (e) => e.platformHeightMm, 'P0-1', '影响月台与尾板搭接', { checkKey: 'platformHeight' }),
+    makeRow('platformHeight', '货台高度（空载）', 'mm', (e) => e.platformHeightMm, 'P0-1', '影响月台与尾板搭接', {
+      remark: '地面 → 花纹地板面（内地板标高）',
+      checkKey: 'platformHeight',
+    }),
     makeRow('doorFrameHeader', '门框上梁厚度', 'mm', (e) => e.doorFrameHeaderMm, 'P0-1', '关联门框净高尺寸', {
       remark: refEst.overlapMode === 'cover_roof_beam' ? '覆盖顶横梁' : '位于顶横梁下',
     }),
@@ -946,7 +993,9 @@ export function buildAlignmentTable(
       remark: refEst.breakdown.roofCorrugationNote ?? '',
     }),
     makeRow('roofBeam', '顶部横梁高', 'mm', (e) => e.roofBeamMm, 'P2', '/'),
-    makeRow('floorSheet', '货箱地板料厚', 'mm', (e) => e.floorSheetMm, 'P2', '/'),
+    makeRow('floorSheet', '货箱地板料厚', 'mm', (e) => e.floorSheetMm, 'P2', '/', {
+      remark: `位于货台面下方，底盘承载面 ${refEst.subframeElevationMm} mm`,
+    }),
     makeRow('innerLength', '货厢内长', 'mm', (e) => e.innerLengthMm, 'P2', '/'),
     makeRow('innerWidth', '货厢内宽', 'mm', (e) => e.innerWidthMm, 'P2', '/'),
     makeRow('volume', '货厢容积（理论）', 'm³', (e) => e.nominalVolumeM3, 'P2', '/', {
@@ -1007,9 +1056,12 @@ export function formatAlignmentMarkdown(table: AlignmentTableData): string {
   for (const row of table.rows) {
     const label = row.unit ? `${row.label} (${row.unit})` : row.label;
     const priority = row.priority === 'none' ? '/' : row.priority;
-    const cells = row.cells.map((cell) =>
-      cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText,
-    );
+    const cells = row.cells.map((cell) => {
+      const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
+      const suffix = cell.isUncertain ? ' [待定]' : '';
+      const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
+      return `${prefix}${base}${suffix}`;
+    });
     lines.push(
       `| ${[priority, row.priorityNote || '/', label, ...cells, row.remark || ''].map(escapeMd).join(' | ')} |`,
     );
@@ -1030,9 +1082,12 @@ export function formatAlignmentTsv(table: AlignmentTableData): string {
   for (const row of table.rows) {
     const label = row.unit ? `${row.label} (${row.unit})` : row.label;
     const priority = row.priority === 'none' ? '/' : row.priority;
-    const cells = row.cells.map((cell) =>
-      cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText,
-    );
+    const cells = row.cells.map((cell) => {
+      const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
+      const suffix = cell.isUncertain ? ' [待定]' : '';
+      const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
+      return `${prefix}${base}${suffix}`;
+    });
     lines.push([priority, row.priorityNote || '/', label, ...cells, row.remark || ''].join('\t'));
   }
   return lines.join('\n');

@@ -5,22 +5,41 @@ import { Button, Space, message } from 'antd';
 import { DownloadOutlined, FileImageOutlined } from '@ant-design/icons';
 import { getCargoPalette } from '../../design-tokens';
 import { useThemeStore } from '../../store/themeStore';
-import { rasterizeSvgToPng, type VolumeEstimateResult } from '../../utils/cargoBox';
+import {
+  getDependentUncertainKeys,
+  hasAnyUncertainParam,
+  isParamUncertain,
+  rasterizeSvgToPng,
+  type CargoScheme,
+  type VolumeEstimateResult,
+} from '../../utils/cargoBox';
 
 interface VolumeSectionDiagramProps {
   estimate: VolumeEstimateResult;
   schemeName: string;
+  scheme?: CargoScheme;
 }
 
-export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiagramProps) {
+export function VolumeSectionDiagram({ estimate, schemeName, scheme }: VolumeSectionDiagramProps) {
   const isDark = useThemeStore((s) => s.isDarkMode);
   const pal = getCargoPalette(isDark);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
+  const anyUnc = hasAnyUncertainParam(scheme);
+  const uPlatform = isParamUncertain(scheme, 'box.floorHeightMm');
+  const uFloorSheet = isParamUncertain(scheme, 'box.thickness.floor');
+  const uInnerH = isParamUncertain(scheme, 'box.inner.height');
+  const uRoofBeam = isParamUncertain(scheme, 'volume.roofBeamMm');
+  const uRoofCorr = isParamUncertain(scheme, 'volume.roofCorrugationMm');
+  const uHeader = isParamUncertain(scheme, 'volume.doorFrameHeaderMm');
+  const uSill = isParamUncertain(scheme, 'volume.doorSillMm');
+  const vehicleAffected = getDependentUncertainKeys(scheme, 'vehicleHeight').length > 0;
+  const doorAffected = getDependentUncertainKeys(scheme, 'doorClearHeight').length > 0;
+
   const width = 760;
-  const height = 430;
+  const height = 452;
   const padTop = 58;
-  const padBottom = 46;
+  const padBottom = 56;
   const plotH = height - padTop - padBottom;
   const groundY = padTop + plotH;
 
@@ -33,7 +52,7 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
     2400,
   ) * 1.09;
 
-  // 为了让 2mm 地板料厚、20mm 顶横梁、30mm 瓦楞、70mm 门框上梁在图上都看得清，
+  // 为了让地板料厚、顶横梁、瓦楞、门框上梁与下沉门沿在图上都看得清，
   // 真实比例为主，极薄层在视觉绘制时保留最小像素高度，文字始终标真实 mm 数值。
   const mmToY = (mm: number) => groundY - (Math.max(0, mm) / topScaleMm) * plotH;
 
@@ -42,9 +61,13 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
   const rightColX = 472;
 
   const yGround = mmToY(0);
-  const yPlatform = mmToY(estimate.platformHeightMm);
-  const yInnerFloorReal = mmToY(estimate.innerFloorElevationMm);
-  const yInnerFloorDraw = Math.min(yInnerFloorReal, yPlatform - (estimate.floorSheetMm > 0 ? 4 : 0));
+  // 口径 A：货台高度 = 地面 → 花纹地板上表面（内地板标高）；底板料厚位于货台面下方
+  const yPlatformDraw = mmToY(estimate.platformHeightMm);
+  const yInnerFloorDraw = yPlatformDraw;
+  const ySubframeDraw =
+    estimate.floorSheetMm > 0
+      ? Math.min(yGround - 12, Math.max(mmToY(estimate.subframeElevationMm), yPlatformDraw + 7))
+      : yPlatformDraw;
   const yInnerCeiling = mmToY(estimate.innerCeilingElevationMm);
   const yRoofBeamTopDraw = Math.min(
     mmToY(estimate.roofBeamTopElevationMm),
@@ -55,10 +78,18 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
     yRoofBeamTopDraw - (estimate.roofCorrugationMm > 0 ? 13 : 0),
   );
 
-  // 右列（门框/门洞截面）与左列严格对齐地面/内地板/顶横梁顶面（或箱内顶面）
-  const ySillTopDraw =
-    estimate.doorSillMm > 0
-      ? Math.min(mmToY(estimate.innerFloorElevationMm + estimate.doorSillMm), yInnerFloorDraw - 8)
+  // 右列（门框/门洞截面）与左列严格对齐地面 / 货台（内地板）面 / 顶横梁顶面（或箱内顶面）
+  // 门沿下沉（< 0）：位于货台面下方，有效净高底边仍在货台面（不扣净高）
+  // 门槛上凸（> 0）：位于货台面上方，扣减门洞净高
+  const isRecessedSill = estimate.doorSillMm < 0;
+  const isRaisedSill = estimate.doorSillMm > 0;
+  const ySillTopDraw = isRaisedSill
+    ? Math.min(mmToY(estimate.innerFloorElevationMm + estimate.effectiveSillDeductMm), yInnerFloorDraw - 10)
+    : yInnerFloorDraw;
+  const yDoorLipDraw = isRecessedSill
+    ? Math.min(yGround - 14, Math.max(mmToY(estimate.sillElevationMm), yInnerFloorDraw + 16))
+    : isRaisedSill
+      ? ySillTopDraw
       : yInnerFloorDraw;
 
   const frameTopAnchorY =
@@ -80,11 +111,11 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
 
   const dropFormula =
     estimate.overlapMode === 'cover_roof_beam'
-      ? estimate.doorSillMm > 0
-        ? `上梁 ${estimate.doorFrameHeaderMm} − 顶横梁 ${estimate.roofBeamMm} + 门槛 ${estimate.doorSillMm}`
+      ? isRaisedSill
+        ? `上梁 ${estimate.doorFrameHeaderMm} − 顶横梁 ${estimate.roofBeamMm} + 门槛 ${estimate.effectiveSillDeductMm}`
         : `上梁 ${estimate.doorFrameHeaderMm} − 顶横梁 ${estimate.roofBeamMm}`
-      : estimate.doorSillMm > 0
-        ? `上梁 ${estimate.doorFrameHeaderMm} + 门槛 ${estimate.doorSillMm}`
+      : isRaisedSill
+        ? `上梁 ${estimate.doorFrameHeaderMm} + 门槛 ${estimate.effectiveSillDeductMm}`
         : `上梁 ${estimate.doorFrameHeaderMm}（挂顶梁下）`;
 
   const serializeSvg = (): string | null => {
@@ -138,6 +169,9 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
           <span className="px-1.5 py-0.5 rounded bg-surface-3 text-1 tabular-nums">
             高度落差 {estimate.doorVsInnerHeightDeltaMm} mm（{dropFormula}）
           </span>
+          {anyUnc && (
+            <span className="cargo-uncertain-tag">橙色虚线 = 待确认尺寸</span>
+          )}
         </div>
         <Space size={6}>
           <Button size="small" icon={<DownloadOutlined />} onClick={handleDownloadSvg}>
@@ -163,16 +197,25 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             货箱内部截面
           </text>
           <text x={leftColX + colW / 2} y={40} textAnchor="middle" fill={pal.textSecondary} fontSize="10">
-            内高 {estimate.innerHeightMm} · 空载车高 {estimate.unloadedVehicleHeightMm} mm
+            内高 {estimate.innerHeightMm}{uInnerH ? '?' : ''} · 空载车高 {vehicleAffected ? '~' : ''}{estimate.unloadedVehicleHeightMm} mm
           </text>
 
           <text x={rightColX + colW / 2} y={24} textAnchor="middle" fill={pal.textPrimary} fontSize="13" fontWeight="600">
             门框 / 门洞截面
           </text>
           <text x={rightColX + colW / 2} y={40} textAnchor="middle" fill={pal.textSecondary} fontSize="10">
-            净高 {estimate.doorClearHeightMm}
+            净高 {doorAffected ? '~' : ''}{estimate.doorClearHeightMm}
             {estimate.linkedDoorCode ? `（${estimate.linkedDoorCode}）` : ''} mm
           </text>
+
+          {anyUnc && (
+            <g>
+              <rect x={width - 178} y={14} width={14} height={10} rx="2" fill={pal.obstacleFill} stroke={pal.warnStroke} strokeWidth="1.2" strokeDasharray="3 2" />
+              <text x={width - 158} y={23} fill={pal.warnStroke} fontSize="10" fontWeight="600">
+                橙色虚线 = 待确认尺寸
+              </text>
+            </g>
+          )}
 
           {/* 水平参考基准线 */}
           <line x1={30} y1={yGround} x2={width - 28} y2={yGround} stroke={pal.ground} strokeWidth="2" />
@@ -180,16 +223,26 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             地面 0 mm
           </text>
 
-          {/* 内地板面虚线基准 */}
+          {/* 货台面（花纹地板上表面 / 内地板标高）基准线 */}
           <line
-            x1={leftColX}
-            y1={yInnerFloorDraw}
-            x2={rightColX + colW}
-            y2={yInnerFloorDraw}
-            stroke={pal.dimMuted}
-            strokeWidth="1"
-            strokeDasharray="4 4"
+            x1={leftColX - 8}
+            y1={yPlatformDraw}
+            x2={rightColX + colW + 8}
+            y2={yPlatformDraw}
+            stroke={uPlatform ? pal.warnStroke : pal.panelEdge}
+            strokeWidth="1.5"
+            strokeDasharray="5 3"
           />
+          <text
+            x={midBridgeX}
+            y={yPlatformDraw - 5}
+            textAnchor="middle"
+            fill={uPlatform ? pal.warnStroke : pal.textPrimary}
+            fontSize="10"
+            fontWeight="600"
+          >
+            货台面 {estimate.platformHeightMm}{uPlatform ? '?' : ''}
+          </text>
 
           {/* 顶横梁顶面 / 箱内顶面基准 */}
           <line
@@ -212,47 +265,60 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
           />
 
           {/* ---- 左列：货箱内部截面 ---- */}
-          {/* 货台（空载底盘承载面） */}
+          {/* 底盘 / 副车架承载面（位于地板料厚下方） */}
           <rect
             x={leftColX}
-            y={yPlatform}
+            y={ySubframeDraw}
             width={colW}
-            height={Math.max(0, yGround - yPlatform)}
+            height={Math.max(0, yGround - ySubframeDraw)}
             fill={pal.chassisFill}
             stroke={pal.chassisStroke}
             strokeWidth="1"
           />
           <text
             x={leftColX + colW / 2}
-            y={(yGround + yPlatform) / 2 + 4}
+            y={(yGround + ySubframeDraw) / 2 + 4}
             textAnchor="middle"
             fill={pal.textPrimary}
-            fontSize="11"
+            fontSize="10.5"
           >
-            货台 {estimate.platformHeightMm}
+            {estimate.floorSheetMm > 0
+              ? `底盘/副车架 ${estimate.subframeElevationMm}`
+              : `货台下空间 ${estimate.platformHeightMm}`}
           </text>
 
-          {/* 地板料厚 */}
-          <rect
-            x={leftColX}
-            y={yInnerFloorDraw}
-            width={colW}
-            height={Math.max(0, yPlatform - yInnerFloorDraw)}
-            fill={pal.floorTop}
-            stroke={pal.panelEdge}
-            strokeWidth="1"
-          />
-          <line
-            x1={leftColX + colW}
-            y1={(yPlatform + yInnerFloorDraw) / 2}
-            x2={leftColX + colW + 22}
-            y2={(yPlatform + yInnerFloorDraw) / 2}
-            stroke={pal.dimLine}
-            strokeWidth="1"
-          />
-          <text x={leftColX + colW + 25} y={(yPlatform + yInnerFloorDraw) / 2 + 4} fill={pal.textSecondary} fontSize="10">
-            地板料厚 {estimate.floorSheetMm}
-          </text>
+          {/* 地板料厚（位于货台面下方，口径 A） */}
+          {estimate.floorSheetMm > 0 && (
+            <>
+              <rect
+                x={leftColX}
+                y={yPlatformDraw}
+                width={colW}
+                height={Math.max(0, ySubframeDraw - yPlatformDraw)}
+                fill={uFloorSheet ? pal.obstacleFill : pal.floorTop}
+                stroke={uFloorSheet ? pal.warnStroke : pal.panelEdge}
+                strokeWidth={uFloorSheet ? '1.4' : '1'}
+                strokeDasharray={uFloorSheet ? '5 3' : undefined}
+              />
+              <line
+                x1={leftColX + colW}
+                y1={(yPlatformDraw + ySubframeDraw) / 2}
+                x2={leftColX + colW + 18}
+                y2={(yPlatformDraw + ySubframeDraw) / 2}
+                stroke={uFloorSheet ? pal.warnStroke : pal.dimLine}
+                strokeWidth="1"
+              />
+              <text
+                x={leftColX + colW + 22}
+                y={(yPlatformDraw + ySubframeDraw) / 2 + 4}
+                fill={uFloorSheet ? pal.warnStroke : pal.textSecondary}
+                fontSize="10"
+                fontWeight={uFloorSheet ? '600' : undefined}
+              >
+                地板料厚 {estimate.floorSheetMm}{uFloorSheet ? '?' : ''}（货台下）
+              </text>
+            </>
+          )}
 
           {/* 货厢内腔 */}
           <rect
@@ -261,8 +327,9 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             width={colW}
             height={Math.max(0, yInnerFloorDraw - yInnerCeiling)}
             fill={pal.panelInner}
-            stroke={pal.panelEdge}
+            stroke={uInnerH ? pal.warnStroke : pal.panelEdge}
             strokeWidth="1.5"
+            strokeDasharray={uInnerH ? '5 3' : undefined}
           />
           <text
             x={leftColX + colW / 2}
@@ -281,7 +348,7 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             fill={pal.textPrimary}
             fontSize="12"
           >
-            {estimate.innerHeightMm} mm
+            {estimate.innerHeightMm}{uInnerH ? '?' : ''} mm
           </text>
 
           {/* 顶部横梁高 */}
@@ -290,18 +357,20 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             y={yRoofBeamTopDraw}
             width={colW}
             height={Math.max(0, yInnerCeiling - yRoofBeamTopDraw)}
-            fill={pal.panelCut}
-            stroke={pal.panelEdge}
-            strokeWidth="1"
+            fill={uRoofBeam ? pal.obstacleFill : pal.panelCut}
+            stroke={uRoofBeam ? pal.warnStroke : pal.panelEdge}
+            strokeWidth={uRoofBeam ? '1.4' : '1'}
+            strokeDasharray={uRoofBeam ? '5 3' : undefined}
           />
           <text
             x={leftColX + colW / 2}
             y={(yInnerCeiling + yRoofBeamTopDraw) / 2 + 3.5}
             textAnchor="middle"
-            fill={pal.textPrimary}
+            fill={uRoofBeam ? pal.warnStroke : pal.textPrimary}
             fontSize="9.5"
+            fontWeight={uRoofBeam ? '600' : undefined}
           >
-            顶横梁 {estimate.roofBeamMm}
+            顶横梁 {estimate.roofBeamMm}{uRoofBeam ? '?' : ''}
           </text>
 
           {/* 瓦楞高 */}
@@ -310,18 +379,20 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             y={yVehicleTopDraw}
             width={colW}
             height={Math.max(0, yRoofBeamTopDraw - yVehicleTopDraw)}
-            fill={pal.panelOuter}
-            stroke={pal.panelEdge}
-            strokeWidth="1"
+            fill={uRoofCorr ? pal.obstacleFill : pal.panelOuter}
+            stroke={uRoofCorr ? pal.warnStroke : pal.panelEdge}
+            strokeWidth={uRoofCorr ? '1.4' : '1'}
+            strokeDasharray={uRoofCorr ? '5 3' : undefined}
           />
           <text
             x={leftColX + colW / 2}
             y={(yRoofBeamTopDraw + yVehicleTopDraw) / 2 + 3.5}
             textAnchor="middle"
-            fill={pal.textPrimary}
+            fill={uRoofCorr ? pal.warnStroke : pal.textPrimary}
             fontSize="9.5"
+            fontWeight={uRoofCorr ? '600' : undefined}
           >
-            瓦楞高 {estimate.roofCorrugationMm}
+            瓦楞高 {estimate.roofCorrugationMm}{uRoofCorr ? '?' : ''}
           </text>
 
           {/* 左侧总高标尺 */}
@@ -340,16 +411,16 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             空载整车高
           </text>
           <text x={76} y={(yGround + yVehicleTopDraw) / 2 + 12} textAnchor="middle" fill={vehicleOver ? pal.exceedStroke : pal.textPrimary} fontSize="12" fontWeight="600">
-            {estimate.unloadedVehicleHeightMm}
+            {vehicleAffected ? '~' : ''}{estimate.unloadedVehicleHeightMm}
           </text>
 
           {/* ---- 右列：门框 / 门洞截面 ---- */}
-          {/* 底部支撑（同货台+地板） */}
+          {/* 底部支撑（下沉时到门沿底面，其余到货台面） */}
           <rect
             x={rightColX}
-            y={yInnerFloorDraw}
+            y={isRecessedSill ? yDoorLipDraw : yInnerFloorDraw}
             width={colW}
-            height={Math.max(0, yGround - yInnerFloorDraw)}
+            height={Math.max(0, yGround - (isRecessedSill ? yDoorLipDraw : yInnerFloorDraw))}
             fill={pal.chassisFill}
             stroke={pal.chassisStroke}
             strokeWidth="1"
@@ -357,16 +428,110 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
           />
           <text
             x={rightColX + colW / 2}
-            y={(yGround + yInnerFloorDraw) / 2 + 4}
+            y={(yGround + (isRecessedSill ? yDoorLipDraw : yInnerFloorDraw)) / 2 + 4}
             textAnchor="middle"
             fill={pal.textSecondary}
             fontSize="10"
           >
-            内地板标高 {estimate.innerFloorElevationMm}
+            {isRecessedSill
+              ? `门沿标高 ${estimate.sillElevationMm}`
+              : isRaisedSill
+                ? `内地板标高 ${estimate.platformHeightMm}`
+                : `内地板/门沿齐平 ${estimate.platformHeightMm}`}
           </text>
 
-          {/* 下门槛 */}
-          {estimate.doorSillMm > 0 && (
+          {/* 门沿下沉台阶（位于货台面下方，不扣门洞净高） */}
+          {isRecessedSill && (
+            <>
+              <rect
+                x={rightColX}
+                y={yInnerFloorDraw}
+                width={colW}
+                height={Math.max(0, yDoorLipDraw - yInnerFloorDraw)}
+                fill={uSill ? pal.obstacleFill : pal.sill}
+                fillOpacity={uSill ? '0.9' : '0.45'}
+                stroke={uSill ? pal.warnStroke : pal.frame}
+                strokeWidth="1.2"
+                strokeDasharray="4 2"
+              />
+              <text
+                x={rightColX + colW / 2}
+                y={(yInnerFloorDraw + yDoorLipDraw) / 2 + 3.5}
+                textAnchor="middle"
+                fill={uSill ? pal.warnStroke : pal.textPrimary}
+                fontSize="9.5"
+                fontWeight="600"
+              >
+                门沿下沉 −{Math.abs(estimate.doorSillMm)}{uSill ? '?' : ''} mm
+              </text>
+              {/* 货台面 vs 下沉门沿 差值标尺（中间桥底部） */}
+              <line
+                x1={midBridgeX}
+                y1={yInnerFloorDraw}
+                x2={midBridgeX}
+                y2={yDoorLipDraw}
+                stroke={pal.measureHighlight}
+                strokeWidth="2"
+              />
+              <line
+                x1={midBridgeX - 6}
+                y1={yInnerFloorDraw}
+                x2={midBridgeX + 6}
+                y2={yInnerFloorDraw}
+                stroke={pal.measureHighlight}
+                strokeWidth="2"
+              />
+              <line
+                x1={midBridgeX - 6}
+                y1={yDoorLipDraw}
+                x2={midBridgeX + 6}
+                y2={yDoorLipDraw}
+                stroke={pal.measureHighlight}
+                strokeWidth="2"
+              />
+              <line
+                x1={midBridgeX}
+                y1={yDoorLipDraw}
+                x2={rightColX}
+                y2={yDoorLipDraw}
+                stroke={pal.measureHighlight}
+                strokeWidth="1"
+                strokeDasharray="3 3"
+              />
+              <rect
+                x={midBridgeX - 88}
+                y={Math.min(yGround - 48, yDoorLipDraw + 10)}
+                width={176}
+                height={38}
+                rx="5"
+                fill={pal.dimLabelBg}
+                stroke={pal.measureHighlight}
+                strokeWidth="1"
+              />
+              <text
+                x={midBridgeX}
+                y={Math.min(yGround - 32, yDoorLipDraw + 26)}
+                textAnchor="middle"
+                fill={pal.textPrimary}
+                fontSize="10"
+                fontWeight="600"
+              >
+                货台高出门沿 {Math.abs(estimate.doorSillMm)} mm
+              </text>
+              <text
+                x={midBridgeX}
+                y={Math.min(yGround - 18, yDoorLipDraw + 40)}
+                textAnchor="middle"
+                fill={pal.textSecondary}
+                fontSize="9.5"
+              >
+                门沿下沉（不扣净高）
+              </text>
+            </>
+          )}
+
+          {/* 上凸门槛（位于货台面上方，扣减门洞净高） */}
+          {isRaisedSill && (
             <rect
               x={rightColX}
               y={ySillTopDraw}
@@ -415,19 +580,20 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             y={doorFrameTopDraw}
             width={colW}
             height={Math.max(0, yDoorClearTopDraw - doorFrameTopDraw)}
-            fill={pal.frame}
-            stroke={pal.panelEdge}
-            strokeWidth="1.2"
+            fill={uHeader ? pal.obstacleFill : pal.frame}
+            stroke={uHeader ? pal.warnStroke : pal.panelEdge}
+            strokeWidth={uHeader ? '1.5' : '1.2'}
+            strokeDasharray={uHeader ? '5 3' : undefined}
           />
           <text
             x={rightColX + colW / 2}
             y={(doorFrameTopDraw + yDoorClearTopDraw) / 2 + 4}
             textAnchor="middle"
-            fill={pal.white}
+            fill={uHeader ? pal.warnStroke : pal.white}
             fontSize="10"
             fontWeight="600"
           >
-            门框上梁 {estimate.doorFrameHeaderMm}
+            门框上梁 {estimate.doorFrameHeaderMm}{uHeader ? '?' : ''}
           </text>
 
           {/* 门框顶部瓦楞（与左列示意对齐） */}
@@ -462,14 +628,25 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
           >
             门洞净高 {estimate.doorClearHeightMm}
           </text>
-          {estimate.doorSillMm > 0 && (
+          {isRaisedSill && (
             <text
               x={rightColX + colW + 34}
               y={ySillTopDraw + 4}
               fill={pal.textSecondary}
               fontSize="10"
             >
-              门槛 +{estimate.doorSillMm}
+              门槛 +{estimate.effectiveSillDeductMm}（高出货台）
+            </text>
+          )}
+          {isRecessedSill && (
+            <text
+              x={rightColX + colW + 34}
+              y={(yInnerFloorDraw + yDoorLipDraw) / 2 + 4}
+              fill={pal.measureHighlight}
+              fontSize="10"
+              fontWeight="600"
+            >
+              门沿 −{Math.abs(estimate.doorSillMm)}（差值）
             </text>
           )}
 
@@ -566,16 +743,16 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
             <g>
               <line
                 x1={rightColX - 18}
-                y1={mmToY(estimate.innerFloorElevationMm + estimate.doorSillMm + minDoorCap)}
+                y1={mmToY(estimate.innerFloorElevationMm + estimate.effectiveSillDeductMm + minDoorCap)}
                 x2={width - 28}
-                y2={mmToY(estimate.innerFloorElevationMm + estimate.doorSillMm + minDoorCap)}
+                y2={mmToY(estimate.innerFloorElevationMm + estimate.effectiveSillDeductMm + minDoorCap)}
                 stroke={doorUnder ? pal.exceedStroke : pal.warnStroke}
                 strokeWidth="1.2"
                 strokeDasharray="4 3"
               />
               <text
                 x={width - 30}
-                y={mmToY(estimate.innerFloorElevationMm + estimate.doorSillMm + minDoorCap) + 12}
+                y={mmToY(estimate.innerFloorElevationMm + estimate.effectiveSillDeductMm + minDoorCap) + 12}
                 textAnchor="end"
                 fill={doorUnder ? pal.exceedStroke : pal.textSecondary}
                 fontSize="9.5"
@@ -588,8 +765,8 @@ export function VolumeSectionDiagram({ estimate, schemeName }: VolumeSectionDiag
           {/* 底部恒等式 */}
           <text x={width / 2} y={height - 14} textAnchor="middle" fill={pal.textSecondary} fontSize="10.5">
             {estimate.overlapMode === 'cover_roof_beam'
-              ? `对齐恒等式：内高 ${estimate.innerHeightMm} + 顶横梁 ${estimate.roofBeamMm} = ${estimate.doorIdentityLeftMm}  |  门框净高 ${estimate.doorClearHeightMm} + 上梁 ${estimate.doorFrameHeaderMm}${estimate.doorSillMm > 0 ? ` + 门槛 ${estimate.doorSillMm}` : ''} = ${estimate.doorIdentityRightMm}`
-              : `对齐恒等式：内高 ${estimate.innerHeightMm} = 门框净高 ${estimate.doorClearHeightMm} + 上梁 ${estimate.doorFrameHeaderMm}${estimate.doorSillMm > 0 ? ` + 门槛 ${estimate.doorSillMm}` : ''} = ${estimate.doorIdentityRightMm}`}
+              ? `对齐恒等式：内高 ${estimate.innerHeightMm} + 顶横梁 ${estimate.roofBeamMm} = ${estimate.doorIdentityLeftMm}  |  门框净高 ${estimate.doorClearHeightMm} + 上梁 ${estimate.doorFrameHeaderMm}${isRaisedSill ? ` + 门槛 ${estimate.effectiveSillDeductMm}` : ''} = ${estimate.doorIdentityRightMm}${isRecessedSill ? `（门沿下沉 ${Math.abs(estimate.doorSillMm)} mm，不扣净高）` : ''}`
+              : `对齐恒等式：内高 ${estimate.innerHeightMm} = 门框净高 ${estimate.doorClearHeightMm} + 上梁 ${estimate.doorFrameHeaderMm}${isRaisedSill ? ` + 门槛 ${estimate.effectiveSillDeductMm}` : ''} = ${estimate.doorIdentityRightMm}${isRecessedSill ? `（门沿下沉 ${Math.abs(estimate.doorSillMm)} mm，不扣净高）` : ''}`}
           </text>
         </svg>
       </div>

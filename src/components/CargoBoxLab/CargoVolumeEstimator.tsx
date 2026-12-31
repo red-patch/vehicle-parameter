@@ -9,12 +9,18 @@ import {
 } from '@ant-design/icons';
 import StatusDot from '../common/StatusDot';
 import {
+  applyCertaintyAwareAxisEdit,
   applyVolumeBreakdownToScheme,
   evaluateVolumeEstimate,
+  getQuickThicknessAndFrameKeys,
+  isParamUncertain,
+  listUncertainParams,
+  setParamCertaintyBatch,
   solveLengthForTargetVolume,
   solveMaxHeightFromVehicleCap,
   solveMinHeightFromDoorCap,
   solveWidthForTargetVolume,
+  toggleParamCertainty,
   VOLUME_ESTIMATE_PRESETS,
   type BreakdownItemKey,
   type BreakdownPriority,
@@ -26,6 +32,8 @@ import {
   type VolumeBreakdownConfig,
   type VolumeConstraints,
 } from '../../utils/cargoBox';
+import { ParamCertaintyToggle } from './ParamCertaintyToggle';
+import { ParamInferenceBanner } from './ParamInferenceBanner';
 import { VolumeSectionDiagram } from './VolumeSectionDiagram';
 import { CargoAlignmentTable } from './CargoAlignmentTable';
 
@@ -68,6 +76,8 @@ function FieldRow({
   unit = 'mm',
   placeholder,
   allowClear = false,
+  uncertain = false,
+  onToggleUncertain,
 }: {
   label: string;
   hint?: string;
@@ -78,16 +88,25 @@ function FieldRow({
   unit?: string;
   placeholder?: string;
   allowClear?: boolean;
+  uncertain?: boolean;
+  onToggleUncertain?: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-caption">
-      <div className="min-w-0">
-        <div className="text-1 truncate">{label}</div>
-        {hint && <div className="text-3 truncate">{hint}</div>}
+    <div
+      className={`flex items-center justify-between gap-2 text-caption${uncertain ? ' cargo-param-uncertain-row py-0.5' : ''}`}
+    >
+      <div className="flex items-center gap-1.5 min-w-0">
+        {onToggleUncertain && (
+          <ParamCertaintyToggle uncertain={uncertain} label={label} onToggle={onToggleUncertain} />
+        )}
+        <div className="min-w-0">
+          <div className={`truncate ${uncertain ? 'text-warning-text font-medium' : 'text-1'}`}>{label}</div>
+          {hint && <div className="text-3 truncate">{hint}</div>}
+        </div>
       </div>
       <InputNumber
         size="small"
-        className="w-[132px] shrink-0"
+        className="w-[128px] shrink-0"
         value={value}
         min={min}
         step={step}
@@ -285,9 +304,24 @@ export function CargoVolumeEstimator({
                 ? `超限：${estimate.bottlenecks[0] ?? '存在冲突项'}`
                 : '尚未设置红线'}
           </StatusDot>
+          {listUncertainParams(scheme, boxGeo).length > 0 && (
+            <StatusDot tone="warning">待定 {listUncertainParams(scheme, boxGeo).length} 项</StatusDot>
+          )}
         </Space>
 
         <Space size={6} wrap>
+          <Tooltip title="一键将前后左右底顶板厚与门框厚度标为待确认尺寸">
+            <Button
+              size="small"
+              onClick={() => {
+                const keys = getQuickThicknessAndFrameKeys(scheme);
+                onUpdateScheme((prev) => setParamCertaintyBatch(prev, keys, 'uncertain'));
+                message.success(`已将板厚与门框（${keys.length} 项）标为待定`);
+              }}
+            >
+              标板厚/门框待定
+            </Button>
+          </Tooltip>
           <Tooltip title="锁住整车高度上限，自动算出最大货厢内高与门框净高">
             <Button
               size="small"
@@ -376,42 +410,63 @@ export function CargoVolumeEstimator({
               hint={`比门框净高高 ${estimate.doorVsInnerHeightDeltaMm} mm`}
               value={estimate.innerHeightMm}
               min={200}
+              uncertain={isParamUncertain(scheme, 'box.inner.height')}
+              onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.inner.height'))}
               onChange={(v) => v !== null && commitBreakdown(b, { innerHeightMm: v })}
             />
             <FieldRow
               label="门框上梁厚度"
               hint={`向箱内下探 ${estimate.doorHeaderDropIntoCavityMm} mm`}
               value={b.doorFrameHeaderMm}
+              uncertain={isParamUncertain(scheme, 'volume.doorFrameHeaderMm')}
+              onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'volume.doorFrameHeaderMm'))}
               onChange={(v) => v !== null && commitBreakdown({ ...b, doorFrameHeaderMm: v })}
             />
             <FieldRow
-              label="门框下门槛"
-              hint="相对内地板上表面"
+              label="门沿 / 门槛（相对货台）"
+              hint={
+                b.doorSillMm < 0
+                  ? `门沿下沉 ${Math.abs(b.doorSillMm)} mm（低于货台，不扣净高，标高 ${estimate.sillElevationMm} mm）`
+                  : b.doorSillMm > 0
+                    ? `门槛上凸 +${b.doorSillMm} mm（扣减净高，标高 ${estimate.sillElevationMm} mm）`
+                    : `与货台面齐平（标高 ${estimate.platformHeightMm} mm）`
+              }
               value={b.doorSillMm}
+              min={-200}
+              uncertain={isParamUncertain(scheme, 'volume.doorSillMm')}
+              onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'volume.doorSillMm'))}
               onChange={(v) => v !== null && commitBreakdown({ ...b, doorSillMm: v })}
             />
             <div className="border-t border-line/60 pt-2 space-y-2">
               <FieldRow
                 label="货台高度（空载）"
-                hint="地面 → 货箱底板底面"
+                hint="地面 → 花纹地板上表面（内地板标高）"
                 value={b.platformHeightMm}
+                uncertain={isParamUncertain(scheme, 'box.floorHeightMm')}
+                onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.floorHeightMm'))}
                 onChange={(v) => v !== null && commitBreakdown({ ...b, platformHeightMm: v })}
               />
               <FieldRow
                 label="货箱地板料厚"
-                hint={`内地板离地 ${estimate.innerFloorElevationMm} mm`}
+                hint={`位于货台下方 · 底盘/副车架 ${estimate.subframeElevationMm} mm`}
                 value={b.floorSheetMm}
+                uncertain={isParamUncertain(scheme, 'box.thickness.floor')}
+                onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.thickness.floor'))}
                 onChange={(v) => v !== null && commitBreakdown({ ...b, floorSheetMm: v })}
               />
               <FieldRow
                 label="顶部横梁高"
                 value={b.roofBeamMm}
+                uncertain={isParamUncertain(scheme, 'volume.roofBeamMm')}
+                onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'volume.roofBeamMm'))}
                 onChange={(v) => v !== null && commitBreakdown({ ...b, roofBeamMm: v })}
               />
               <FieldRow
                 label="瓦楞高"
                 hint={`顶板总厚 ${b.roofBeamMm + b.roofCorrugationMm} mm`}
                 value={b.roofCorrugationMm}
+                uncertain={isParamUncertain(scheme, 'volume.roofCorrugationMm')}
+                onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'volume.roofCorrugationMm'))}
                 onChange={(v) => v !== null && commitBreakdown({ ...b, roofCorrugationMm: v })}
               />
               <Input
@@ -457,25 +512,62 @@ export function CargoVolumeEstimator({
               hint={`前后板厚合计 ${estimate.wallThicknessSumXMm} mm`}
               value={estimate.innerLengthMm}
               min={200}
-              onChange={(v) => v !== null && commitBreakdown(b, { innerLengthMm: v })}
+              uncertain={isParamUncertain(scheme, 'box.inner.length')}
+              onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.inner.length'))}
+              onChange={(v) => {
+                if (v === null) return;
+                const res = applyCertaintyAwareAxisEdit(scheme, { kind: 'inner', axis: 'length', value: v });
+                if (res.autoAdjustedNote) {
+                  onUpdateScheme(() => res.scheme);
+                  message.info(res.autoAdjustedNote);
+                } else {
+                  commitBreakdown(b, { innerLengthMm: v });
+                }
+              }}
             />
             <FieldRow
               label="货厢内宽 (Y)"
               hint={`左右板厚合计 ${estimate.wallThicknessSumYMm} mm`}
               value={estimate.innerWidthMm}
               min={200}
-              onChange={(v) => v !== null && commitBreakdown(b, { innerWidthMm: v })}
+              uncertain={isParamUncertain(scheme, 'box.inner.width')}
+              onToggleUncertain={() => onUpdateScheme((p) => toggleParamCertainty(p, 'box.inner.width'))}
+              onChange={(v) => {
+                if (v === null) return;
+                const res = applyCertaintyAwareAxisEdit(scheme, { kind: 'inner', axis: 'width', value: v });
+                if (res.autoAdjustedNote) {
+                  onUpdateScheme(() => res.scheme);
+                  message.info(res.autoAdjustedNote);
+                } else {
+                  commitBreakdown(b, { innerWidthMm: v });
+                }
+              }}
             />
             <div className="grid grid-cols-2 gap-2 pt-1">
               {(['front', 'rear', 'left', 'right'] as const).map((side) => {
                 const labelMap = { front: '前板厚', rear: '后板厚', left: '左板厚', right: '右板厚' };
+                const tKey = `box.thickness.${side}`;
+                const unc = isParamUncertain(scheme, tKey);
                 return (
-                  <label key={side} className="flex items-center justify-between gap-1 text-caption">
-                    <span className="text-3">{labelMap[side]}</span>
+                  <div
+                    key={side}
+                    className={`flex items-center justify-between gap-1 text-caption${unc ? ' cargo-param-uncertain-row py-0.5 pr-1' : ''}`}
+                  >
+                    <div className="flex items-center gap-0.5 min-w-0">
+                      <ParamCertaintyToggle
+                        uncertain={unc}
+                        label={labelMap[side]}
+                        onToggle={() => onUpdateScheme((p) => toggleParamCertainty(p, tKey))}
+                      />
+                      <span className={`truncate ${unc ? 'text-warning-text font-medium' : 'text-3'}`}>
+                        {labelMap[side]}
+                      </span>
+                    </div>
                     <InputNumber
                       size="small"
-                      className="w-[74px]"
+                      className="w-[62px] shrink-0"
                       min={0}
+                      aria-label={labelMap[side]}
                       value={scheme.box.thickness[side]}
                       onChange={(val) => {
                         if (typeof val !== 'number' || !Number.isFinite(val)) return;
@@ -488,7 +580,7 @@ export function CargoVolumeEstimator({
                         }));
                       }}
                     />
-                  </label>
+                  </div>
                 );
               })}
             </div>
@@ -589,9 +681,10 @@ export function CargoVolumeEstimator({
           </div>
         </div>
 
-        {/* 右列：结构剖面图 + 多口径容积 + 可行区间表 */}
+        {/* 右列：自动推算提示 + 结构剖面图 + 多口径容积 + 可行区间表 */}
         <div className="flex flex-col gap-2.5 min-w-0">
-          <VolumeSectionDiagram estimate={estimate} schemeName={scheme.name} />
+          <ParamInferenceBanner scheme={scheme} boxGeo={boxGeo} onUpdateScheme={onUpdateScheme} />
+          <VolumeSectionDiagram estimate={estimate} schemeName={scheme.name} scheme={scheme} />
 
           {/* 多口径容积摘要 */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">

@@ -119,6 +119,80 @@
   color: var(--text-1);
 }
 
+/* 参数确定度（已定 / 待定）视觉令牌：全走语义变量，亮/暗色自适应 */
+.cargo-certainty-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-default);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.cargo-certainty-btn:hover {
+  opacity: 1;
+  border-color: var(--warning);
+  color: var(--warning-text);
+}
+
+.cargo-certainty-btn.is-uncertain {
+  opacity: 1;
+  border-style: dashed;
+  border-color: var(--warning);
+  background: var(--warning-weak);
+  color: var(--warning-text);
+  font-weight: 600;
+}
+
+.cargo-param-uncertain-row {
+  padding-left: 6px;
+  border-left: 2px dashed var(--warning);
+  background: var(--warning-weak);
+  border-radius: 4px;
+}
+
+.cargo-inference-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--warning);
+  background: var(--warning-weak);
+}
+
+.cargo-inference-item {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-2);
+}
+
+.cargo-inference-item.is-danger {
+  border-color: var(--danger);
+}
+
+.cargo-uncertain-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px dashed var(--warning);
+  background: var(--warning-weak);
+  color: var(--warning-text);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .cargo-box-tree-item:hover {
   background: var(--surface-hover);
 }

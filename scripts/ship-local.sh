@@ -110,6 +110,19 @@ else
     echo -e "    主仓库没有 node_modules，安装中..."
     (cd "$WORKTREE" && npm ci)
 fi
+
+# 同步未入库的 Cargo.lock，避免持久化 worktree 残留旧锁文件触发 Tauri 版本失配
+if ! git -C "$WORKTREE" ls-files --error-unmatch src-tauri/Cargo.lock >/dev/null 2>&1; then
+    if [ -f "$REPO_ROOT/src-tauri/Cargo.lock" ]; then
+        if ! cmp -s "$REPO_ROOT/src-tauri/Cargo.lock" "$WORKTREE/src-tauri/Cargo.lock" 2>/dev/null; then
+            cp "$REPO_ROOT/src-tauri/Cargo.lock" "$WORKTREE/src-tauri/Cargo.lock"
+            echo -e "    ${GREEN}已同步主仓库 src-tauri/Cargo.lock${NC}"
+        fi
+    elif [ -f "$WORKTREE/src-tauri/Cargo.lock" ]; then
+        rm -f "$WORKTREE/src-tauri/Cargo.lock"
+        echo -e "    ${YELLOW}已清理 worktree 残留的旧 Cargo.lock${NC}"
+    fi
+fi
 PREP_ELAPSED=$(( $(date +%s) - PREP_START_TS ))
 
 # ---- 3. 增量打包 ----
@@ -192,6 +205,14 @@ fi
 
 cp -R "$APP" "$INSTALLED"
 xattr -dr com.apple.quarantine "$INSTALLED" 2>/dev/null || true
+
+# 清理旧的移动端热覆盖目录，避免遮挡新版内置 mobile-dist 资源
+APP_IDENTIFIER=$(node -p "require('$WORKTREE/src-tauri/tauri.conf.json').identifier")
+OVERRIDE_DIR="$HOME/Library/Application Support/${APP_IDENTIFIER}/mobile-dist-override"
+if [ -d "$OVERRIDE_DIR" ]; then
+    rm -rf "$OVERRIDE_DIR"
+    echo -e "    ${YELLOW}已清理旧的 mobile-dist-override（避免遮挡新版内置手机端资源）${NC}"
+fi
 INSTALL_ELAPSED=$(( $(date +%s) - INSTALL_START_TS ))
 
 INSTALLED_VERSION=$(defaults read "$INSTALLED/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo '?')

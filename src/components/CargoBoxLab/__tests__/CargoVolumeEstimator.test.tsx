@@ -76,7 +76,7 @@ describe('CargoVolumeEstimator 容积测算工作台', () => {
     expect(screen.getByText('复制 Excel')).toBeTruthy();
   });
 
-  it('点击「卡车高上限」会把内高推到 1828、门框推到 1778', () => {
+  it('点击「卡车高上限」会把内高推到 1830、门框推到 1780，货台保持 870（口径 A）', () => {
     const scheme = makeFixture();
     const boxGeo = resolveBoxGeometry(scheme.box);
     let updated = scheme;
@@ -101,8 +101,8 @@ describe('CargoVolumeEstimator 容积测算工作台', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /卡车高上限/ }));
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(updated.box.innerInput.height).toBe(1828);
-    expect(updated.box.floorHeightMm).toBe(872);
+    expect(updated.box.innerInput.height).toBe(1830);
+    expect(updated.box.floorHeightMm).toBe(870);
   });
 
   it('支持直接修改门框净高并触发反推更新', () => {
@@ -129,9 +129,77 @@ describe('CargoVolumeEstimator 容积测算工作台', () => {
     );
 
     const doorInput = screen.getByRole('spinbutton', { name: '门框净高（门洞）' });
-    fireEvent.change(doorInput, { target: { value: '1778' } });
+    fireEvent.change(doorInput, { target: { value: '1780' } });
     fireEvent.blur(doorInput);
     expect(onUpdate).toHaveBeenCalled();
-    expect(updated.box.innerInput.height).toBe(1828);
+    expect(updated.box.innerInput.height).toBe(1830);
+  });
+
+  it('输入负值门沿时双列剖面图体现门沿下沉、货台差值与不扣净高', () => {
+    const base = makeFixture();
+    const recessed = applyVolumeBreakdownToScheme(base, {
+      ...base.volumeBreakdown!,
+      doorSillMm: -20,
+    });
+    const boxGeo = resolveBoxGeometry(recessed.box);
+
+    render(
+      <CargoVolumeEstimator
+        scheme={recessed}
+        allSchemes={[recessed]}
+        compareSchemeIds={[recessed.id]}
+        boxGeo={boxGeo}
+        report={null}
+        cuboid={null}
+        onUpdateScheme={vi.fn()}
+        onSaveAsCompareScheme={vi.fn()}
+        onCompareSchemeIdsChange={vi.fn()}
+        onSendToDockFit={vi.fn()}
+      />,
+    );
+
+    const svg = screen.getByRole('img', { name: '货箱内部与门框结构剖面对比图' });
+    expect(svg.textContent).toContain('货台面 870');
+    expect(svg.textContent).toContain('门沿下沉 −20 mm');
+    expect(svg.textContent).toContain('货台高出门沿 20 mm');
+    expect(svg.textContent).toContain('不扣净高');
+  });
+
+  it('标记顶横梁为待定时显示自动推算提示与橙色虚线图例，点击一键采纳触发回写', () => {
+    const base = makeFixture();
+    const withUncertain = {
+      ...applyVolumeBreakdownToScheme(base, { ...base.volumeBreakdown!, roofBeamMm: 35 }, { innerHeightMm: 1830 }),
+      paramCertainty: { 'volume.roofBeamMm': { status: 'uncertain' as const } },
+    };
+    const boxGeo = resolveBoxGeometry(withUncertain.box);
+    let updated: typeof base = withUncertain;
+    const onUpdate = vi.fn((fn: (prev: typeof base) => typeof base) => {
+      updated = fn(updated);
+    });
+
+    render(
+      <CargoVolumeEstimator
+        scheme={withUncertain}
+        allSchemes={[withUncertain]}
+        compareSchemeIds={[withUncertain.id]}
+        boxGeo={boxGeo}
+        report={null}
+        cuboid={null}
+        onUpdateScheme={onUpdate}
+        onSaveAsCompareScheme={vi.fn()}
+        onCompareSchemeIdsChange={vi.fn()}
+        onSendToDockFit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText('待定参数自动推算')).toBeTruthy();
+    expect(screen.getByText(/顶横梁超出整车限高：最多 20 mm/)).toBeTruthy();
+    const svg = screen.getByRole('img', { name: '货箱内部与门框结构剖面对比图' });
+    expect(svg.textContent).toContain('顶横梁 35?');
+    expect(svg.textContent).toContain('橙色虚线 = 待确认尺寸');
+
+    fireEvent.click(screen.getByRole('button', { name: /一键采纳/ }));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(updated.volumeBreakdown?.roofBeamMm).toBe(20);
   });
 });

@@ -150,7 +150,11 @@ export function CargoAlignmentTable({
                   <td
                     key={cell.schemeId}
                     className={`py-1.5 px-2 text-right tabular-nums align-top ${
-                      cell.status === 'fail' ? 'text-danger font-medium' : 'text-1'
+                      cell.status === 'fail'
+                        ? 'text-danger font-medium'
+                        : cell.isUncertain
+                          ? 'text-warning-text font-medium'
+                          : 'text-1'
                     }`}
                   >
                     {row.key === 'overallStatus' ? (
@@ -167,7 +171,11 @@ export function CargoAlignmentTable({
                       </StatusDot>
                     ) : (
                       <>
-                        <div>{cell.valueText}</div>
+                        <div>
+                          {!cell.isUncertain && cell.isAffectedByUncertain ? '~' : ''}
+                          {cell.valueText}
+                          {cell.isUncertain && <span className="cargo-uncertain-tag">待定</span>}
+                        </div>
                         {cell.formulaNote && (
                           <div className="text-3 font-normal">{cell.formulaNote}</div>
                         )}

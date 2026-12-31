@@ -2,6 +2,7 @@ import { getCargoPalette } from '../../design-tokens';
 import { computeChassisPreview, resolveBoxGeometry } from './boxModel';
 import { draftingTools, mm, pair, type Draft } from './dimensionLines';
 import { getFaceDimensions, getStaticClearUv, evaluateOpeningMetrics } from './doorKinematics';
+import { isDoorFrameUncertain, isFaceUncertain } from './paramCertainty';
 import type {
   AnnotationPreset,
   CargoScheme,
@@ -64,7 +65,10 @@ export function drawFace(
     h = f.outerHeightMm * k;
   const X = (u: number, span: number) =>
     x + (reverse ? w - (f.innerOffsetStartMm + u + span) * k : (f.innerOffsetStartMm + u) * k);
-  rect(x, y, w, h, real ? 'url(#alloy)' : paper, pal.dimLine, 2);
+  const faceUnc = isFaceUncertain(scheme, face);
+  if (faceUnc) parts.push('<g stroke-dasharray="7 4">');
+  rect(x, y, w, h, real ? 'url(#alloy)' : paper, faceUnc ? pal.warnStroke : pal.dimLine, faceUnc ? 2.4 : 2);
+  if (faceUnc) parts.push('</g>');
   const ix = X(0, f.innerSpanMm),
     iy = y + h - (f.innerFloorOffsetMm + f.innerHeightMm) * k;
   parts.push('<g stroke-dasharray="' + (real ? 'none' : '6 4') + '">');
@@ -78,7 +82,18 @@ export function drawFace(
     const dw = door.structWidthMm * k,
       dh = door.structHeightMm * k;
     targets.push({ door, x: dx, y: dy, w: dw, h: dh, scale: k, reverse });
-    rect(dx, dy, dw, dh, real ? pal.frame : pal.panelCut, pal.dimLine, 1.6);
+    const doorFrameUnc = isDoorFrameUncertain(scheme, door.id);
+    if (doorFrameUnc) parts.push('<g stroke-dasharray="5 3">');
+    rect(
+      dx,
+      dy,
+      dw,
+      dh,
+      doorFrameUnc ? pal.obstacleFill : real ? pal.frame : pal.panelCut,
+      doorFrameUnc ? pal.warnStroke : pal.dimLine,
+      doorFrameUnc ? 2 : 1.6,
+    );
+    if (doorFrameUnc) parts.push('</g>');
     const top = y + h - (f.innerFloorOffsetMm + uv.clear.vMax) * k;
     const clearX = X(uv.clear.uMin, uv.widthMm);
     rect(clearX, top, uv.widthMm * k, uv.heightMm * k, real ? 'url(#recess)' : paper, pal.dimLine);

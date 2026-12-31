@@ -190,3 +190,66 @@ it('十六个构件采用紧凑引线及编号明细，保留每个构件的安�
   expect(Number(doc.documentElement.getAttribute('height'))).toBeLessThan(1300);
   for (const side of ['左', '右']) for (let n = 1; n <= 8; n++) expect(svg).toContain('管货槽' + side + '#' + n);
 });
+
+it('横剖体现货台、门檐与中间差值（下沉与上凸两种情况）', () => {
+  const s = sample();
+  s.box.floorHeightMm = 870;
+  const sideDoor = s.doors.find((d) => d.face === 'right')!;
+  sideDoor.frame.bottomMm = 0;
+  sideDoor.frame.sillHeightMm = -20;
+
+  const dropSvg = buildCargoOrthoSvg(s, 'section_x', {
+    preset: 'basic',
+    slice: { axis: 'x', positionMm: 600 },
+  });
+  expect(dropSvg).not.toMatch(/NaN|Infinity|undefined/);
+  expect(new DOMParser().parseFromString(dropSvg, 'image/svg+xml').querySelector('parsererror')).toBeNull();
+  expect(dropSvg).toContain('货台 870');
+  expect(dropSvg).toContain('门檐 850');
+  expect(dropSvg).toContain('差值 -20');
+
+  // 汇总图 A-A 横剖同样体现
+  const summarySvg = buildCargoOrthoSvg(s, 'summary', {
+    preset: 'detailed',
+    slice: { axis: 'x', positionMm: 600 },
+  });
+  expect(summarySvg).toContain('货台 870');
+  expect(summarySvg).toContain('门檐 850');
+  expect(summarySvg).toContain('差值 -20');
+
+  // 上凸门槛 +20
+  sideDoor.frame.sillHeightMm = 20;
+  const raiseSvg = buildCargoOrthoSvg(s, 'section_x', {
+    preset: 'basic',
+    slice: { axis: 'x', positionMm: 600 },
+  });
+  expect(raiseSvg).toContain('货台 870');
+  expect(raiseSvg).toContain('门檐 +20');
+  expect(raiseSvg).toContain('差值 +20');
+});
+
+it('标为待定的板厚与门沿在横剖用橙色虚线、斜纹与 ? 标记清晰区分', () => {
+  const s = sample();
+  const sideDoor = s.doors.find((d) => d.face === 'right')!;
+  sideDoor.frame.bottomMm = 0;
+  sideDoor.frame.sillHeightMm = -20;
+
+  // 默认全已定时仍只有 2 个 pattern
+  const cleanSvg = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed', slice: { axis: 'x', positionMm: 600 } });
+  expect(new DOMParser().parseFromString(cleanSvg, 'image/svg+xml').querySelectorAll('pattern')).toHaveLength(2);
+  expect(cleanSvg).not.toContain('url(#uncertain)');
+
+  // 标记右侧板厚与门沿为待定
+  s.paramCertainty = {
+    'box.thickness.right': { status: 'uncertain', note: '待厢厂确认' },
+    [`door:${sideDoor.id}.frame.sillHeightMm`]: { status: 'uncertain' },
+  };
+  const uncSvg = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed', slice: { axis: 'x', positionMm: 600 } });
+  expect(uncSvg).not.toMatch(/NaN|Infinity|undefined/);
+  const doc = new DOMParser().parseFromString(uncSvg, 'image/svg+xml');
+  expect(doc.querySelector('parsererror')).toBeNull();
+  expect(doc.querySelectorAll('pattern')).toHaveLength(3);
+  expect(uncSvg).toContain('url(#uncertain)');
+  expect(uncSvg).toContain('橙色虚线 = 待定尺寸');
+  expect(uncSvg).toContain('差值 -20?');
+});

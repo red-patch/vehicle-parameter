@@ -97,7 +97,7 @@ export interface DoorFrameSpec {
   rightMm: number;
   topMm: number;
   bottomMm: number;
-  /** 门槛相对地板的高度（mm）；与下框重叠部分只扣一次 */
+  /** 门沿/门槛相对货台（内地板上表面）的高度（mm）；负值=门沿下沉（不扣门洞净高），0=齐平，正值=上凸门槛（扣减净高，与下框重叠只扣一次） */
   sillHeightMm: number;
   /** 门框向内腔凸出深度（mm） */
   innerProtrusionMm: number;
@@ -381,6 +381,8 @@ export interface LayerVisibility {
   showDoorDims: boolean;
   showClearanceDims: boolean;
   showChassisDims: boolean;
+  /** 是否在 3D 视口高亮待确认尺寸（缺省 true） */
+  highlightUncertain?: boolean;
 }
 
 export interface ValidationIssue {
@@ -489,7 +491,46 @@ export interface CargoScheme {
   defaultEdgeMarginMm: number;
   /** 容积测算结构拆解与法规红线配置（可选，老方案自动推导） */
   volumeBreakdown?: VolumeBreakdownConfig;
+  /** 参数确定度标注（缺省全为已确定 confirmed，仅记录待定/备注条目） */
+  paramCertainty?: Record<string, ParamCertaintyEntry>;
 }
+
+export type CargoParamCertainty = 'confirmed' | 'uncertain';
+
+export interface ParamCertaintyEntry {
+  status: CargoParamCertainty;
+  note?: string;
+}
+
+export type CargoBoxParamKey =
+  | 'box.inner.length'
+  | 'box.inner.width'
+  | 'box.inner.height'
+  | 'box.outer.length'
+  | 'box.outer.width'
+  | 'box.outer.height'
+  | 'box.thickness.front'
+  | 'box.thickness.rear'
+  | 'box.thickness.left'
+  | 'box.thickness.right'
+  | 'box.thickness.floor'
+  | 'box.thickness.roof'
+  | 'box.floorHeightMm'
+  | 'volume.roofBeamMm'
+  | 'volume.roofCorrugationMm'
+  | 'volume.doorFrameHeaderMm'
+  | 'volume.doorSillMm';
+
+export type CargoDoorParamKey =
+  | `door:${string}.frame.leftMm`
+  | `door:${string}.frame.rightMm`
+  | `door:${string}.frame.topMm`
+  | `door:${string}.frame.bottomMm`
+  | `door:${string}.frame.sillHeightMm`
+  | `door:${string}.structWidthMm`
+  | `door:${string}.structHeightMm`;
+
+export type CargoParamKey = CargoBoxParamKey | CargoDoorParamKey;
 
 export type DoorFrameOverlapMode = 'cover_roof_beam' | 'below_roof_beam';
 export type BreakdownPriority = 'P0-1' | 'P0' | 'P1' | 'P2' | 'none';
@@ -523,9 +564,9 @@ export interface VolumeBreakdownItemNote {
 }
 
 export interface VolumeBreakdownConfig {
-  /** 货台高度（空载，地面 → 货箱底板底面，mm） */
+  /** 货台高度（空载，地面 → 花纹地板上表面 / 内地板标高，mm） */
   platformHeightMm: number;
-  /** 货箱地板料厚（底板结构厚，mm） */
+  /** 货箱地板料厚（位于货台面下方，底盘承载面 = platformHeightMm - floorSheetMm，mm） */
   floorSheetMm: number;
   /** 顶部横梁高（mm） */
   roofBeamMm: number;
@@ -537,7 +578,7 @@ export interface VolumeBreakdownConfig {
   linkedDoorId?: string | null;
   /** 门框上梁总厚度（mm） */
   doorFrameHeaderMm: number;
-  /** 门框下门槛高（相对内地板，mm） */
+  /** 门沿/门槛相对货台高度（mm）；负值=下沉门沿（不扣净高），0=齐平，正值=上凸门槛（扣减净高） */
   doorSillMm: number;
   /** 门框与顶横梁搭接方式：覆盖顶横梁 / 位于顶横梁下方 */
   doorFrameOverlapMode: DoorFrameOverlapMode;

@@ -22,7 +22,9 @@ import {
   buildDockFitTransferFromCargoBox,
   distributeDoorsEvenly,
   getFaceDimensions,
+  hasAnyUncertainParam,
   instantiateSchemeFromTemplate,
+  listUncertainParams,
   BUILTIN_CARGO_TEMPLATES,
   mirrorDoorOpening,
   type AnnotationPreset,
@@ -503,23 +505,43 @@ export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProp
                     />
                   }
                   transparent={st.viewMode === '3d' && (
-                    <Tooltip title="半透明查看箱内构件">
-                      <Button
-                        size="small"
-                        type={scheme.layerVisibility.semiTransparent ? 'primary' : 'default'}
-                        onClick={() =>
-                          st.updateActiveScheme((p) => ({
-                            ...p,
-                            layerVisibility: {
-                              ...p.layerVisibility,
-                              semiTransparent: !p.layerVisibility.semiTransparent,
-                            },
-                          }))
-                        }
-                      >
-                        透视箱体
-                      </Button>
-                    </Tooltip>
+                    <Space size={6}>
+                      <Tooltip title="半透明查看箱内构件">
+                        <Button
+                          size="small"
+                          type={scheme.layerVisibility.semiTransparent ? 'primary' : 'default'}
+                          onClick={() =>
+                            st.updateActiveScheme((p) => ({
+                              ...p,
+                              layerVisibility: {
+                                ...p.layerVisibility,
+                                semiTransparent: !p.layerVisibility.semiTransparent,
+                              },
+                            }))
+                          }
+                        >
+                          透视箱体
+                        </Button>
+                      </Tooltip>
+                      {hasAnyUncertainParam(scheme) && (
+                        <Checkbox
+                          checked={scheme.layerVisibility.highlightUncertain !== false}
+                          onChange={(e) =>
+                            st.updateActiveScheme((p) => ({
+                              ...p,
+                              layerVisibility: {
+                                ...p.layerVisibility,
+                                highlightUncertain: e.target.checked,
+                              },
+                            }))
+                          }
+                        >
+                          <span className="text-caption text-warning-text font-medium">
+                            待定高亮 ({listUncertainParams(scheme, st.boxGeo).length})
+                          </span>
+                        </Checkbox>
+                      )}
+                    </Space>
                   )}
                   chassis={st.viewMode === '3d' && st.previewMode === 'vehicle' && (
                     <Button

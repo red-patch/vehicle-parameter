@@ -39,6 +39,7 @@ const BatteryRangeLab = React.lazy(() => import('./components/BatteryRangeLab/Ba
 const TurningRadiusLab = React.lazy(() => import('./components/TurningRadiusLab/TurningRadiusLab'));
 const DockFitLab = React.lazy(() => import('./components/DockFitLab/DockFitLab'));
 const AdasScenarioLab = React.lazy(() => import('./components/AdasScenarioLab/AdasScenarioLab'));
+const UrbanDeliveryLab = React.lazy(() => import('./components/UrbanDeliveryLab/UrbanDeliveryLab'));
 const BomCostLab = React.lazy(() => import('./components/BomCostLab/BomCostLab'));
 const StructureProcessLab = React.lazy(() => import('./components/StructureProcessLab/StructureProcessLab'));
 
@@ -67,6 +68,7 @@ const MemoBatteryRangeLab = React.memo(({ active }: { active: boolean }) => <Bat
 const MemoTurningRadiusLab = React.memo(({ active }: { active: boolean }) => <TurningRadiusLab active={active} />);
 const MemoDockFitLab = React.memo(({ active }: { active: boolean }) => <DockFitLab active={active} />);
 const MemoAdasScenarioLab = React.memo(({ active }: { active: boolean }) => <AdasScenarioLab active={active} />);
+const MemoUrbanDeliveryLab = React.memo(({ active }: { active: boolean }) => <UrbanDeliveryLab active={active} />);
 const MemoBomCostLab = React.memo(({ active }: { active: boolean }) => <BomCostLab active={active} />);
 const MemoStructureProcessLab = React.memo(({ active, onJumpToBom }: { active: boolean; onJumpToBom: () => void }) => (
   <StructureProcessLab active={active} onJumpToBom={onJumpToBom} />
@@ -358,6 +360,16 @@ const App: React.FC = () => {
               <ModuleActiveContext.Provider value={activeTab === 'adas-scenario'}>
                 <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'adas-scenario' ? undefined : 'none' }}>
                   <MemoAdasScenarioLab active={activeTab === 'adas-scenario'} />
+                </div>
+              </ModuleActiveContext.Provider>
+            </React.Suspense>
+          )}
+
+          {mountedTopTabs.has('urban-delivery') && (
+            <React.Suspense fallback={<Skeleton active />}>
+              <ModuleActiveContext.Provider value={activeTab === 'urban-delivery'}>
+                <div className={PAGE_PANE_CLASS} style={{ display: activeTab === 'urban-delivery' ? undefined : 'none' }}>
+                  <MemoUrbanDeliveryLab active={activeTab === 'urban-delivery'} />
                 </div>
               </ModuleActiveContext.Provider>
             </React.Suspense>

@@ -1,15 +1,21 @@
 import { useState } from 'react';
-import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, Switch } from 'antd';
+import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, Switch, message } from 'antd';
 import StatusDot from '../common/StatusDot';
 import {
   adaptDoorForType,
   adaptDoorsToBoxResize,
+  applyCertaintyAwareAxisEdit,
   clampDoorToFace,
   convertDoorAnchor,
   getFaceDimensions,
+  getQuickThicknessAndFrameKeys,
+  isParamUncertain,
+  listUncertainParams,
   previewDriveModeSwitch,
   resolveBoxGeometry,
   resolveOpeningUvBounds,
+  setParamCertaintyBatch,
+  toggleParamCertainty,
   type AxisKey,
   type CargoScheme,
   type ChassisPreviewResult,
@@ -28,6 +34,8 @@ import {
   type VerticalAnchor,
   type WallFace,
 } from '../../utils/cargoBox';
+import { ParamCertaintyToggle } from './ParamCertaintyToggle';
+import { ParamInferenceBanner } from './ParamInferenceBanner';
 import type { SelectedEntity } from './useCargoBoxState';
 
 interface CargoInspectorProps {
@@ -78,6 +86,8 @@ function NumRow({
   max,
   step = 10,
   unit = 'mm',
+  uncertain = false,
+  onToggleUncertain,
 }: {
   label: string;
   value: number | null;
@@ -86,13 +96,22 @@ function NumRow({
   max?: number;
   step?: number;
   unit?: string;
+  uncertain?: boolean;
+  onToggleUncertain?: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-caption">
-      <span className="text-2 truncate">{label}</span>
+    <div
+      className={`flex items-center justify-between gap-1.5 text-caption${uncertain ? ' cargo-param-uncertain-row' : ''}`}
+    >
+      <div className="flex items-center gap-1 min-w-0">
+        {onToggleUncertain && (
+          <ParamCertaintyToggle uncertain={uncertain} label={label} onToggle={onToggleUncertain} />
+        )}
+        <span className={`truncate ${uncertain ? 'text-warning-text font-medium' : 'text-2'}`}>{label}</span>
+      </div>
       <InputNumber
         size="small"
-        className="w-[126px]"
+        className="w-[122px] shrink-0"
         value={value}
         min={min}
         max={max}
@@ -209,6 +228,10 @@ export function CargoInspector({
   const [detailMode, setDetailMode] = useState<'basic' | 'detail'>('basic');
   const [linkDoorsOnBoxResize, setLinkDoorsOnBoxResize] = useState(true);
   const [pendingMode, setPendingMode] = useState<DriveMode | null>(null);
+  const [lastLinkedMode, setLastLinkedMode] = useState<'inner' | 'outer'>(() =>
+    scheme.box.driveMode === 'outer' ? 'outer' : 'inner',
+  );
+  const [autoAdjustHint, setAutoAdjustHint] = useState<{ text: string; isWarn: boolean } | null>(null);
 
   const selDoor =
     selected?.kind === 'door' ? scheme.doors.find((d) => d.id === selected.id) : undefined;
@@ -242,6 +265,100 @@ export function CargoInspector({
   };
 
   const modePreviewDeltas = pendingMode ? previewDriveModeSwitch(scheme.box, pendingMode) : [];
+
+  const isMeasuredMode = scheme.box.driveMode === 'measured';
+  const thicknessSums = {
+    length: scheme.box.thickness.front + scheme.box.thickness.rear,
+    width: scheme.box.thickness.left + scheme.box.thickness.right,
+    height: scheme.box.thickness.floor + scheme.box.thickness.roof,
+  };
+
+  const handleLinkedInnerChange = (axis: 'length' | 'width' | 'height', value: number) => {
+    setPendingMode(null);
+    const res = applyCertaintyAwareAxisEdit(scheme, {
+      kind: 'inner',
+      axis,
+      value,
+      linkDoors: linkDoorsOnBoxResize,
+    });
+    setLastLinkedMode(res.scheme.box.driveMode === 'outer' ? 'outer' : 'inner');
+    if (res.autoAdjustedNote) setAutoAdjustHint({ text: res.autoAdjustedNote, isWarn: false });
+    else if (res.warning) setAutoAdjustHint({ text: res.warning, isWarn: true });
+    else setAutoAdjustHint(null);
+    onUpdate(() => res.scheme);
+  };
+
+  const handleLinkedOuterChange = (axis: 'length' | 'width' | 'height', value: number) => {
+    setPendingMode(null);
+    const res = applyCertaintyAwareAxisEdit(scheme, {
+      kind: 'outer',
+      axis,
+      value,
+      linkDoors: linkDoorsOnBoxResize,
+    });
+    if (res.scheme === scheme) return;
+    setLastLinkedMode(res.scheme.box.driveMode === 'outer' ? 'outer' : 'inner');
+    if (res.autoAdjustedNote) setAutoAdjustHint({ text: res.autoAdjustedNote, isWarn: false });
+    else if (res.warning) setAutoAdjustHint({ text: res.warning, isWarn: true });
+    else setAutoAdjustHint(null);
+    onUpdate(() => res.scheme);
+  };
+
+  const handleThicknessChange = (
+    side: keyof CargoScheme['box']['thickness'],
+    value: number,
+  ) => {
+    const res = applyCertaintyAwareAxisEdit(scheme, {
+      kind: 'thickness',
+      side,
+      value,
+      fallbackAnchor: scheme.box.driveMode === 'outer' ? 'outer' : 'inner',
+      linkDoors: linkDoorsOnBoxResize,
+    });
+    if (res.autoAdjustedNote) setAutoAdjustHint({ text: res.autoAdjustedNote, isWarn: false });
+    else if (res.warning) setAutoAdjustHint({ text: res.warning, isWarn: true });
+    else setAutoAdjustHint(null);
+    onUpdate(() => res.scheme);
+  };
+
+  const applyDriveModeSwitch = (target: DriveMode) => {
+    updateBox((b) => {
+      const geo = resolveBoxGeometry(b);
+      return {
+        ...b,
+        driveMode: target,
+        innerInput: target === 'measured' ? b.innerInput : { ...geo.inner },
+        outerInput: target === 'measured' ? b.outerInput : { ...geo.outer },
+      };
+    });
+    setPendingMode(null);
+  };
+
+  const handleTopModeSwitch = (mode: 'linked' | 'measured') => {
+    const target: DriveMode = mode === 'measured' ? 'measured' : lastLinkedMode;
+    if (target === scheme.box.driveMode) {
+      setPendingMode(null);
+      return;
+    }
+    const deltas = previewDriveModeSwitch(scheme.box, target);
+    // 建模数值无变化时直接无感切换，不弹多余确认条
+    if (deltas.length === 0) {
+      applyDriveModeSwitch(target);
+      return;
+    }
+    setPendingMode(target);
+  };
+
+  const LINKED_AXES: Array<{
+    key: 'length' | 'width' | 'height';
+    shortLabel: string;
+    innerAria: string;
+    outerAria: string;
+  }> = [
+    { key: 'length', shortLabel: '长 X', innerAria: '主体内长 (X)', outerAria: '外长 (X)' },
+    { key: 'width', shortLabel: '宽 Y', innerAria: '主体内宽 (Y)', outerAria: '外宽 (Y)' },
+    { key: 'height', shortLabel: '高 Z', innerAria: '主体内高 (Z)', outerAria: '外高 (Z)' },
+  ];
 
   return (
     <div className="cargo-box-panel">
@@ -284,47 +401,49 @@ export function CargoInspector({
         {/* 货箱本体参数 */}
         {(!selected || selected.kind === 'box') && (
           <div className="space-y-2">
+            <ParamInferenceBanner scheme={scheme} boxGeo={boxGeo} onUpdateScheme={onUpdate} compact />
+            <div className="flex items-center justify-between gap-1 text-caption">
+              <span className="text-3">
+                工程待定标注{listUncertainParams(scheme, boxGeo).length > 0 ? `（${listUncertainParams(scheme, boxGeo).length}）` : ''}
+              </span>
+              <Button
+                size="small"
+                onClick={() => {
+                  const keys = getQuickThicknessAndFrameKeys(scheme);
+                  onUpdate((p) => setParamCertaintyBatch(p, keys, 'uncertain'));
+                  message.success(`已将板厚与门框（${keys.length} 项）标为待定`);
+                }}
+              >
+                标板厚/门框待定
+              </Button>
+            </div>
             <Segmented
               size="small"
               block
-              value={scheme.box.driveMode}
-              onChange={(v) => {
-                const target = v as DriveMode;
-                if (target !== scheme.box.driveMode) setPendingMode(target);
-              }}
+              value={isMeasuredMode ? 'measured' : 'linked'}
+              onChange={(v) => handleTopModeSwitch(v as 'linked' | 'measured')}
               options={[
-                { label: '内尺寸驱动', value: 'inner' },
-                { label: '外尺寸驱动', value: 'outer' },
-                { label: '实测模式', value: 'measured' },
+                { label: '设计联动', value: 'linked' },
+                { label: '实测录入', value: 'measured' },
               ]}
             />
 
             {pendingMode && (
               <div className="p-2 rounded border border-line bg-surface-3 space-y-1.5 text-caption">
-                <div className="font-medium text-1">切换为「{pendingMode}」预览</div>
-                {modePreviewDeltas.length === 0 ? (
-                  <div className="text-3">当前建模数值无变化</div>
-                ) : (
-                  modePreviewDeltas.map((d) => (
-                    <div key={d.field} className="flex justify-between tabular-nums">
-                      <span>{d.field}</span>
-                      <span>{d.prev} → {d.next} mm</span>
-                    </div>
-                  ))
-                )}
+                <div className="font-medium text-1">
+                  切换为「{pendingMode === 'measured' ? '实测录入' : '设计联动'}」预览
+                </div>
+                {modePreviewDeltas.map((d) => (
+                  <div key={d.field} className="flex justify-between tabular-nums">
+                    <span>{d.field}</span>
+                    <span>{d.prev} → {d.next} mm</span>
+                  </div>
+                ))}
                 <Space size={6}>
                   <Button
                     size="small"
                     type="primary"
-                    onClick={() => {
-                      updateBox((b) => ({
-                        ...b,
-                        driveMode: pendingMode,
-                        innerInput: pendingMode === 'inner' ? { ...boxGeo.inner } : b.innerInput,
-                        outerInput: pendingMode === 'outer' ? { ...boxGeo.outer } : b.outerInput,
-                      }));
-                      setPendingMode(null);
-                    }}
+                    onClick={() => applyDriveModeSwitch(pendingMode)}
                   >
                     确认切换
                   </Button>
@@ -333,23 +452,102 @@ export function CargoInspector({
               </div>
             )}
 
-            {scheme.box.driveMode === 'inner' && (
-              <>
-                <NumRow label="主体内长 (X)" value={scheme.box.innerInput.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, length: v } }))} />
-                <NumRow label="主体内宽 (Y)" value={scheme.box.innerInput.width} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, width: v } }))} />
-                <NumRow label="主体内高 (Z)" value={scheme.box.innerInput.height} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, height: v } }))} />
-              </>
+            {!isMeasuredMode && (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-caption text-3">
+                  <span>轴向</span>
+                  <span>内尺寸 (mm)</span>
+                  <span>外尺寸 (mm)</span>
+                </div>
+                {LINKED_AXES.map((ax) => {
+                  const axisThick = thicknessSums[ax.key];
+                  const sidePair =
+                    ax.key === 'length'
+                      ? (['front', 'rear'] as const)
+                      : ax.key === 'width'
+                        ? (['left', 'right'] as const)
+                        : (['floor', 'roof'] as const);
+                  const sideAUnc = isParamUncertain(scheme, `box.thickness.${sidePair[0]}`);
+                  const sideBUnc = isParamUncertain(scheme, `box.thickness.${sidePair[1]}`);
+                  const hasUncThick = sideAUnc || sideBUnc;
+                  const fixedThick =
+                    (sideAUnc ? 0 : scheme.box.thickness[sidePair[0]]) +
+                    (sideBUnc ? 0 : scheme.box.thickness[sidePair[1]]);
+                  const minOuter = hasUncThick
+                    ? Math.max(200, fixedThick + 200)
+                    : Math.max(300, axisThick + 200);
+                  const innerKey = `box.inner.${ax.key}`;
+                  const outerKey = `box.outer.${ax.key}`;
+                  const innerUnc = isParamUncertain(scheme, innerKey);
+                  const outerUnc = isParamUncertain(scheme, outerKey);
+                  return (
+                    <div
+                      key={ax.key}
+                      className={`grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-caption${innerUnc || outerUnc ? ' cargo-param-uncertain-row py-0.5' : ''}`}
+                    >
+                      <span className="text-2 font-medium">{ax.shortLabel}</span>
+                      <div className="flex items-center gap-0.5 min-w-0">
+                        <ParamCertaintyToggle
+                          uncertain={innerUnc}
+                          label={ax.innerAria}
+                          onToggle={() => onUpdate((p) => toggleParamCertainty(p, innerKey))}
+                        />
+                        <InputNumber
+                          size="small"
+                          className="w-full"
+                          aria-label={ax.innerAria}
+                          value={Math.round(boxGeo.inner[ax.key])}
+                          min={200}
+                          step={10}
+                          onChange={(v) => {
+                            if (typeof v === 'number' && Number.isFinite(v)) {
+                              handleLinkedInnerChange(ax.key, v);
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center gap-0.5 min-w-0">
+                        <ParamCertaintyToggle
+                          uncertain={outerUnc}
+                          label={ax.outerAria}
+                          onToggle={() => onUpdate((p) => toggleParamCertainty(p, outerKey))}
+                        />
+                        <InputNumber
+                          size="small"
+                          className="w-full"
+                          aria-label={ax.outerAria}
+                          value={Math.round(boxGeo.outer[ax.key])}
+                          min={minOuter}
+                          step={10}
+                          onChange={(v) => {
+                            if (typeof v === 'number' && Number.isFinite(v)) {
+                              handleLinkedOuterChange(ax.key, v);
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+                {autoAdjustHint && (
+                  <div
+                    role="status"
+                    className={`text-caption px-2 py-1 rounded border ${
+                      autoAdjustHint.isWarn
+                        ? 'border-danger text-danger bg-surface-3'
+                        : 'border-warning text-warning-text bg-warning-weak'
+                    }`}
+                  >
+                    {autoAdjustHint.text}
+                  </div>
+                )}
+                <div className="text-caption text-3 tabular-nums">
+                  差值 = 两侧板厚（X {thicknessSums.length} / Y {thicknessSums.width} / Z {thicknessSums.height} mm）；外尺寸已定且板厚待定时，改内尺寸自动调板厚
+                </div>
+              </div>
             )}
 
-            {scheme.box.driveMode === 'outer' && (
-              <>
-                <NumRow label="外长 (X)" value={scheme.box.outerInput.length} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, length: v } }))} />
-                <NumRow label="外宽 (Y)" value={scheme.box.outerInput.width} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, width: v } }))} />
-                <NumRow label="外高 (Z)" value={scheme.box.outerInput.height} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, height: v } }))} />
-              </>
-            )}
-
-            {scheme.box.driveMode === 'measured' && (
+            {isMeasuredMode && (
               <div className="space-y-2">
                 <div className="text-caption text-3">实测内尺寸（mm）</div>
                 <NumRow label="实测内长" value={scheme.box.measuredInner.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredInner: { ...b.measuredInner, length: v } }))} />
@@ -388,7 +586,14 @@ export function CargoInspector({
               </div>
             )}
 
-            <NumRow label="地板离地高" value={scheme.box.floorHeightMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, floorHeightMm: v } }))} />
+            <NumRow
+              label="地板离地高"
+              value={scheme.box.floorHeightMm}
+              min={0}
+              uncertain={isParamUncertain(scheme, 'box.floorHeightMm')}
+              onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.floorHeightMm'))}
+              onChange={(v) => onUpdate((p) => ({ ...p, box: { ...p.box, floorHeightMm: v } }))}
+            />
             <div className="flex items-center justify-between text-caption">
               <span className="text-2">改箱体联动门洞</span>
               <Switch
@@ -397,20 +602,35 @@ export function CargoInspector({
                 onChange={setLinkDoorsOnBoxResize}
               />
             </div>
-            <div className="text-caption text-3 tabular-nums">
-              建模外廓：{Math.round(boxGeo.outer.length)} × {Math.round(boxGeo.outer.width)} × {Math.round(boxGeo.outer.height)} mm
-            </div>
 
             {detailMode === 'detail' && (
               <>
                 <Divider className="my-2" />
-                <div className="text-caption text-3">六面独立板厚</div>
-                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, front: v } }))} />
-                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, rear: v } }))} />
-                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, left: v } }))} />
-                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, right: v } }))} />
-                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, floor: v } }))} />
-                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, roof: v } }))} />
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <span className="text-3">六面独立板厚</span>
+                  {!isMeasuredMode && (
+                    <Segmented
+                      size="small"
+                      aria-label="改板厚保持基准"
+                      value={scheme.box.driveMode === 'outer' ? 'outer' : 'inner'}
+                      onChange={(v) => {
+                        const mode = v as 'inner' | 'outer';
+                        setLastLinkedMode(mode);
+                        applyDriveModeSwitch(mode);
+                      }}
+                      options={[
+                        { label: '保内尺寸', value: 'inner' },
+                        { label: '保外尺寸', value: 'outer' },
+                      ]}
+                    />
+                  )}
+                </div>
+                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.front')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.front'))} onChange={(v) => handleThicknessChange('front', v)} />
+                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.rear')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.rear'))} onChange={(v) => handleThicknessChange('rear', v)} />
+                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.left')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.left'))} onChange={(v) => handleThicknessChange('left', v)} />
+                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.right')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.right'))} onChange={(v) => handleThicknessChange('right', v)} />
+                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.floor')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.floor'))} onChange={(v) => handleThicknessChange('floor', v)} />
+                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} uncertain={isParamUncertain(scheme, 'box.thickness.roof')} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, 'box.thickness.roof'))} onChange={(v) => handleThicknessChange('roof', v)} />
               </>
             )}
           </div>
@@ -657,11 +877,18 @@ export function CargoInspector({
                 <>
                   <Divider className="my-2" />
                   <div className="text-caption text-3">门框与门槛（重叠只扣一次）</div>
-                  <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
-                  <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
-                  <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
-                  <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
-                  <NumRow label="门槛高" value={selDoor.frame.sillHeightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                  <NumRow label="左框宽" value={selDoor.frame.leftMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.leftMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.leftMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, leftMm: v } }))} />
+                  <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.rightMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.rightMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
+                  <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.topMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.topMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
+                  <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.bottomMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.bottomMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
+                  <NumRow label="门沿/门槛高" value={selDoor.frame.sillHeightMm} min={-200} max={200} step={5} uncertain={isParamUncertain(scheme, `door:${selDoor.id}.frame.sillHeightMm`)} onToggleUncertain={() => onUpdate((p) => toggleParamCertainty(p, `door:${selDoor.id}.frame.sillHeightMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                  <div className="text-caption text-3">
+                    {selDoor.frame.sillHeightMm < 0
+                      ? `门沿下沉 ${Math.abs(selDoor.frame.sillHeightMm)} mm（低于货台，不扣净高）`
+                      : selDoor.frame.sillHeightMm > 0
+                        ? `门槛上凸 +${selDoor.frame.sillHeightMm} mm（高出货台，扣减净高）`
+                        : '与货台面齐平'}
+                  </div>
                   <NumRow label="门框内凸" value={selDoor.frame.innerProtrusionMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, innerProtrusionMm: v } }))} />
                   {selDoor.leaves.map((l, idx) => (
                     <div key={l.id} className="space-y-1.5 pt-2 border-t border-line/60">
