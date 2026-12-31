@@ -397,4 +397,45 @@ describe('CargoInspector 箱体联动与 XYZ 轴标注', () => {
     rerender(<CargoInspector {...makeProps(nextScheme)} />);
     expect((screen.getByLabelText('外宽 (Y)') as HTMLInputElement).disabled).toBe(false);
   });
+
+  it('管货槽与门洞同样支持三态切换（锁死禁改 / 待定可编辑）', () => {
+    const base = instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'proj-1', '测试样车');
+    const rail = base.members[0];
+    const s1 = base.doors.find((d) => d.code === 'S1')!;
+    let nextScheme: CargoScheme = base;
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      nextScheme = fn(nextScheme);
+    });
+
+    const makeProps = (s: CargoScheme, selected: { kind: 'member' | 'door'; id: string }) => {
+      const geo = resolveBoxGeometry(s.box);
+      return {
+        scheme: s,
+        boxGeo: geo,
+        openings: s.doors.map((d) => evaluateOpeningMetrics(d, geo)),
+        chassisResult: null,
+        issues: [],
+        selected,
+        onUpdate,
+        onSelect: vi.fn(),
+        onMirrorDoor: vi.fn(),
+        onDuplicateDoor: vi.fn(),
+        onDistributeFace: vi.fn(),
+      };
+    };
+
+    // 管货槽：凸出深度点 1 次 → 锁死，点 2 次 → 待定
+    const { rerender } = render(<CargoInspector {...makeProps(nextScheme, { kind: 'member', id: rail.id })} />);
+    fireEvent.click(screen.getByLabelText('凸出深度确定状态'));
+    expect(nextScheme.paramCertainty?.[`member:${rail.id}.depthMm`]?.status).toBe('locked');
+    rerender(<CargoInspector {...makeProps(nextScheme, { kind: 'member', id: rail.id })} />);
+    expect(screen.getByText('本构件：锁 1 / 待 0')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('凸出深度确定状态'));
+    expect(nextScheme.paramCertainty?.[`member:${rail.id}.depthMm`]?.status).toBe('uncertain');
+
+    // 门洞 S1：水平定位锁死
+    rerender(<CargoInspector {...makeProps(nextScheme, { kind: 'door', id: s1.id })} />);
+    fireEvent.click(screen.getByLabelText('X 向位置（前↔后）确定状态'));
+    expect(nextScheme.paramCertainty?.[`door:${s1.id}.hOffsetMm`]?.status).toBe('locked');
+  });
 });

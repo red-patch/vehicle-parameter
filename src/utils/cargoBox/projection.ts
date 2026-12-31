@@ -2,7 +2,7 @@ import { getCargoPalette } from '../../design-tokens';
 import { computeChassisPreview, resolveBoxGeometry } from './boxModel';
 import { draftingTools, mm, pair, type Draft } from './dimensionLines';
 import { getFaceDimensions, getStaticClearUv, evaluateOpeningMetrics } from './doorKinematics';
-import { isDoorFrameLocked, isDoorFrameUncertain, isFaceLocked, isFaceUncertain } from './paramCertainty';
+import { getDoorCertaintyStatus, isFaceLocked, isFaceUncertain } from './paramCertainty';
 import type {
   AnnotationPreset,
   CargoScheme,
@@ -91,8 +91,9 @@ export function drawFace(
     const dw = door.structWidthMm * k,
       dh = door.structHeightMm * k;
     targets.push({ door, x: dx, y: dy, w: dw, h: dh, scale: k, reverse });
-    const doorFrameUnc = isDoorFrameUncertain(scheme, door.id);
-    const doorFrameLocked = !doorFrameUnc && isDoorFrameLocked(scheme, door.id);
+    const doorStatus = getDoorCertaintyStatus(scheme, door.id);
+    const doorFrameUnc = doorStatus === 'uncertain';
+    const doorFrameLocked = doorStatus === 'locked';
     if (doorFrameUnc) parts.push('<g stroke-dasharray="5 3">');
     rect(
       dx,
@@ -153,7 +154,17 @@ export function drawFace(
         );
       }
       parts.push(`<g paint-order="stroke" stroke="${paper}" stroke-width="4">`);
-      text(dx + dw / 2, dy + dh / 2, door.code, 17, pal.doorSelected, 'middle', 650, dw - 6);
+      const dTag = doorFrameUnc ? '?' : doorFrameLocked ? ' [锁]' : '';
+      text(
+        dx + dw / 2,
+        dy + dh / 2,
+        door.code + dTag,
+        17,
+        doorFrameUnc ? pal.warnStroke : pal.doorSelected,
+        'middle',
+        650,
+        dw - 6,
+      );
       if (detail && dh > 48)
         text(
           dx + dw / 2,

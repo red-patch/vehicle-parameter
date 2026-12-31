@@ -3,11 +3,12 @@ import { Button, Divider, Input, InputNumber, Segmented, Select, Slider, Space, 
 import StatusDot from '../common/StatusDot';
 import {
   adaptDoorForType,
-  adaptDoorsToBoxResize,
+  adaptDoorsPreservingLocked,
   applyCertaintyAwareAxisEdit,
   clampDoorToFace,
   convertDoorAnchor,
   cycleParamCertainty,
+  getEntityCertaintySummary,
   getFaceDimensions,
   getParamCertainty,
   getQuickThicknessAndFrameKeys,
@@ -264,7 +265,7 @@ export function CargoInspector({
       return {
         ...prev,
         box: nextBox,
-        doors: adaptDoorsToBoxResize(prev.doors, oldGeo, newGeo),
+        doors: adaptDoorsPreservingLocked(prev, oldGeo, newGeo),
       };
     });
   };
@@ -700,25 +701,47 @@ export function CargoInspector({
               />
             </div>
             <Divider className="my-2" />
-            <NumRow label="前模块长" value={scheme.chassisPreview.chassis.frontModuleLengthMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, frontModuleLengthMm: v } } }))} />
-            <NumRow label="厢前间隙" value={scheme.chassisPreview.chassis.cargoGapMm} min={0} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, cargoGapMm: v } } }))} />
-            <NumRow label="承载平台高" value={scheme.chassisPreview.chassis.platformHeightMm} min={100} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, platformHeightMm: v } } }))} />
-            <NumRow label="承载平台长" value={scheme.chassisPreview.chassis.platformLengthMm} min={500} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, platformLengthMm: v } } }))} />
-            <NumRow label="轴距" value={scheme.chassisPreview.chassis.wheelbaseMm} min={500} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, wheelbaseMm: v } } }))} />
+            {(() => {
+              const s = getEntityCertaintySummary(scheme, { kind: 'chassis' });
+              return (s.locked > 0 || s.uncertain > 0) ? (
+                <div className="text-caption text-3">本对象：锁 {s.locked} / 待 {s.uncertain}</div>
+              ) : null;
+            })()}
+            <NumRow label="前模块长" value={scheme.chassisPreview.chassis.frontModuleLengthMm} min={0} certainty={getParamCertainty(scheme, 'chassis.frontModuleLengthMm')} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, 'chassis.frontModuleLengthMm'))} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, frontModuleLengthMm: v } } }))} />
+            <NumRow label="厢前间隙" value={scheme.chassisPreview.chassis.cargoGapMm} min={0} certainty={getParamCertainty(scheme, 'chassis.cargoGapMm')} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, 'chassis.cargoGapMm'))} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, cargoGapMm: v } } }))} />
+            <NumRow label="承载平台高" value={scheme.chassisPreview.chassis.platformHeightMm} min={100} certainty={getParamCertainty(scheme, 'chassis.platformHeightMm')} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, 'chassis.platformHeightMm'))} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, platformHeightMm: v } } }))} />
+            <NumRow label="承载平台长" value={scheme.chassisPreview.chassis.platformLengthMm} min={500} certainty={getParamCertainty(scheme, 'chassis.platformLengthMm')} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, 'chassis.platformLengthMm'))} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, platformLengthMm: v } } }))} />
+            <NumRow label="轴距" value={scheme.chassisPreview.chassis.wheelbaseMm} min={500} certainty={getParamCertainty(scheme, 'chassis.wheelbaseMm')} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, 'chassis.wheelbaseMm'))} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, chassis: { ...p.chassisPreview.chassis, wheelbaseMm: v } } }))} />
             <Divider className="my-2" />
             <div className="text-caption text-3">标准外廓对照（可留空）</div>
-            <div className="flex items-center justify-between gap-2 text-caption">
-              <span className="text-2">标准长</span>
-              <InputNumber size="small" className="w-[126px]" addonAfter="mm" value={scheme.chassisPreview.standardEnvelope.lengthMm} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, lengthMm: v ?? null } } }))} />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-caption">
-              <span className="text-2">标准宽</span>
-              <InputNumber size="small" className="w-[126px]" addonAfter="mm" value={scheme.chassisPreview.standardEnvelope.widthMm} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, widthMm: v ?? null } } }))} />
-            </div>
-            <div className="flex items-center justify-between gap-2 text-caption">
-              <span className="text-2">标准高</span>
-              <InputNumber size="small" className="w-[126px]" addonAfter="mm" value={scheme.chassisPreview.standardEnvelope.heightMm} onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, heightMm: v ?? null } } }))} />
-            </div>
+            {([
+              ['lengthMm', '标准长', 'chassis.standardEnvelope.lengthMm'],
+              ['widthMm', '标准宽', 'chassis.standardEnvelope.widthMm'],
+              ['heightMm', '标准高', 'chassis.standardEnvelope.heightMm'],
+            ] as const).map(([field, label, key]) => {
+              const st = getParamCertainty(scheme, key);
+              const locked = st === 'locked';
+              const unc = st === 'uncertain';
+              return (
+                <div
+                  key={field}
+                  className={`flex items-center justify-between gap-1.5 text-caption${locked ? ' cargo-param-locked-row' : unc ? ' cargo-param-uncertain-row' : ''}`}
+                >
+                  <div className="flex items-center gap-1 min-w-0">
+                    <ParamCertaintyToggle status={st} label={label} onToggle={() => onUpdate((p) => cycleParamCertainty(p, key))} />
+                    <span className={locked ? 'text-brand font-medium' : unc ? 'text-warning-text font-medium' : 'text-2'}>{label}</span>
+                  </div>
+                  <InputNumber
+                    size="small"
+                    className="w-[122px] shrink-0"
+                    addonAfter="mm"
+                    disabled={locked}
+                    value={scheme.chassisPreview.standardEnvelope[field]}
+                    onChange={(v) => onUpdate((p) => ({ ...p, chassisPreview: { ...p.chassisPreview, standardEnvelope: { ...p.chassisPreview.standardEnvelope, [field]: v ?? null } } }))}
+                  />
+                </div>
+              );
+            })}
             {chassisResult && (
               <div className="p-2 rounded bg-surface-3 text-caption space-y-0.5 tabular-nums">
                 <div>外前面距车头：{Math.round(chassisResult.boxOuterFrontXMm)} mm</div>
@@ -757,6 +780,12 @@ export function CargoInspector({
                 { label: EXTRA_V_ANCHOR_LABELS[selDoor.vAnchor] ?? selDoor.vAnchor, value: selDoor.vAnchor },
               ];
 
+          const doorSum = getEntityCertaintySummary(scheme, { kind: 'door', id: selDoor.id });
+          const hOffKey = `door:${selDoor.id}.hOffsetMm`;
+          const vOffKey = `door:${selDoor.id}.vOffsetMm`;
+          const hOffStatus = getParamCertainty(scheme, hOffKey);
+          const vOffStatus = getParamCertainty(scheme, vOffKey);
+
           return (
             <div className="space-y-2">
               <Input
@@ -764,6 +793,9 @@ export function CargoInspector({
                 value={selDoor.label}
                 onChange={(e) => updateDoor(selDoor.id, (d) => ({ ...d, label: e.target.value }))}
               />
+              {(doorSum.locked > 0 || doorSum.uncertain > 0) && (
+                <div className="text-caption text-3">本门洞：锁 {doorSum.locked} / 待 {doorSum.uncertain}</div>
+              )}
               <div className="flex items-center justify-between text-caption">
                 <span className="text-2">所在面</span>
                 <Select
@@ -797,12 +829,20 @@ export function CargoInspector({
 
               <div className="text-caption text-3">{axisMeta.normalText}</div>
 
-              <div className="space-y-1 pt-1 border-t border-line/60">
-                <div className="text-caption text-2 font-medium">{axisMeta.hAxisLabel}</div>
+              <div className={`space-y-1 pt-1 border-t border-line/60${hOffStatus === 'locked' ? ' cargo-param-locked-row pr-1 pb-1' : hOffStatus === 'uncertain' ? ' cargo-param-uncertain-row pr-1 pb-1' : ''}`}>
+                <div className="flex items-center gap-1 text-caption text-2 font-medium">
+                  <ParamCertaintyToggle
+                    status={hOffStatus}
+                    label={axisMeta.hAxisLabel}
+                    onToggle={() => onUpdate((p) => cycleParamCertainty(p, hOffKey))}
+                  />
+                  <span className={hOffStatus === 'locked' ? 'text-brand' : hOffStatus === 'uncertain' ? 'text-warning-text' : ''}>{axisMeta.hAxisLabel}</span>
+                </div>
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <Select
                     size="small"
                     className="w-[110px]"
+                    disabled={hOffStatus === 'locked'}
                     value={selDoor.hAnchor}
                     onChange={(v) =>
                       updateDoor(selDoor.id, (d) =>
@@ -815,6 +855,7 @@ export function CargoInspector({
                     size="small"
                     className="w-[126px]"
                     addonAfter="mm"
+                    disabled={hOffStatus === 'locked'}
                     value={selDoor.hOffsetMm}
                     step={10}
                     onChange={(v) => {
@@ -832,12 +873,20 @@ export function CargoInspector({
                 </div>
               </div>
 
-              <div className="space-y-1 pt-1 border-t border-line/60">
-                <div className="text-caption text-2 font-medium">{axisMeta.vAxisLabel}</div>
+              <div className={`space-y-1 pt-1 border-t border-line/60${vOffStatus === 'locked' ? ' cargo-param-locked-row pr-1 pb-1' : vOffStatus === 'uncertain' ? ' cargo-param-uncertain-row pr-1 pb-1' : ''}`}>
+                <div className="flex items-center gap-1 text-caption text-2 font-medium">
+                  <ParamCertaintyToggle
+                    status={vOffStatus}
+                    label={axisMeta.vAxisLabel}
+                    onToggle={() => onUpdate((p) => cycleParamCertainty(p, vOffKey))}
+                  />
+                  <span className={vOffStatus === 'locked' ? 'text-brand' : vOffStatus === 'uncertain' ? 'text-warning-text' : ''}>{axisMeta.vAxisLabel}</span>
+                </div>
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <Select
                     size="small"
                     className="w-[110px]"
+                    disabled={vOffStatus === 'locked'}
                     value={selDoor.vAnchor}
                     onChange={(v) =>
                       updateDoor(selDoor.id, (d) =>
@@ -850,6 +899,7 @@ export function CargoInspector({
                     size="small"
                     className="w-[126px]"
                     addonAfter="mm"
+                    disabled={vOffStatus === 'locked'}
                     value={selDoor.vOffsetMm}
                     step={10}
                     onChange={(v) => {
@@ -882,8 +932,8 @@ export function CargoInspector({
                 </div>
               )}
 
-              <NumRow label={axisMeta.hWidthLabel} value={selDoor.structWidthMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structWidthMm: v }))} />
-              <NumRow label={axisMeta.vHeightLabel} value={selDoor.structHeightMm} min={100} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structHeightMm: v }))} />
+              <NumRow label={axisMeta.hWidthLabel} value={selDoor.structWidthMm} min={100} certainty={getParamCertainty(scheme, `door:${selDoor.id}.structWidthMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.structWidthMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structWidthMm: v }))} />
+              <NumRow label={axisMeta.vHeightLabel} value={selDoor.structHeightMm} min={100} certainty={getParamCertainty(scheme, `door:${selDoor.id}.structHeightMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.structHeightMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, structHeightMm: v }))} />
 
               {selDoorMetrics && (
                 <div className="p-2 rounded bg-surface-3 text-caption space-y-0.5 tabular-nums">
@@ -915,17 +965,17 @@ export function CargoInspector({
                         ? `门槛上凸 +${selDoor.frame.sillHeightMm} mm（高出货台，扣减净高）`
                         : '与货台面齐平'}
                   </div>
-                  <NumRow label="门框内凸" value={selDoor.frame.innerProtrusionMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, innerProtrusionMm: v } }))} />
+                  <NumRow label="门框内凸" value={selDoor.frame.innerProtrusionMm} min={0} step={5} certainty={getParamCertainty(scheme, `door:${selDoor.id}.frame.innerProtrusionMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.frame.innerProtrusionMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, innerProtrusionMm: v } }))} />
                   {selDoor.leaves.map((l, idx) => (
                     <div key={l.id} className="space-y-1.5 pt-2 border-t border-line/60">
                       <div className="text-caption font-medium text-1">{l.label}</div>
-                      <NumRow label="扇厚" value={l.thicknessMm} min={10} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, thicknessMm: v } : x)) }))} />
-                      <NumRow label="最大开角" value={l.maxOpenAngleDeg} min={10} max={270} step={5} unit="°" onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, maxOpenAngleDeg: v } : x)) }))} />
+                      <NumRow label="扇厚" value={l.thicknessMm} min={10} step={5} certainty={getParamCertainty(scheme, `door:${selDoor.id}.leaf:${l.id}.thicknessMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.leaf:${l.id}.thicknessMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, thicknessMm: v } : x)) }))} />
+                      <NumRow label="最大开角" value={l.maxOpenAngleDeg} min={10} max={270} step={5} unit="°" certainty={getParamCertainty(scheme, `door:${selDoor.id}.leaf:${l.id}.maxOpenAngleDeg`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.leaf:${l.id}.maxOpenAngleDeg`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, maxOpenAngleDeg: v } : x)) }))} />
                       {selDoor.doorType !== 'sliding' && selDoor.doorType !== 'roller' && (
-                        <NumRow label="铰链外偏" value={l.hingeOffsetMm} min={-50} max={100} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, hingeOffsetMm: v } : x)) }))} />
+                        <NumRow label="铰链外偏" value={l.hingeOffsetMm} min={-50} max={100} step={5} certainty={getParamCertainty(scheme, `door:${selDoor.id}.leaf:${l.id}.hingeOffsetMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.leaf:${l.id}.hingeOffsetMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, hingeOffsetMm: v } : x)) }))} />
                       )}
                       {selDoor.doorType === 'gullwing' && (
-                        <NumRow label="顶板参与宽" value={l.roofParticipationMm ?? 450} min={0} max={1000} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, roofParticipationMm: v } : x)) }))} />
+                        <NumRow label="顶板参与宽" value={l.roofParticipationMm ?? 450} min={0} max={1000} certainty={getParamCertainty(scheme, `door:${selDoor.id}.leaf:${l.id}.roofParticipationMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `door:${selDoor.id}.leaf:${l.id}.roofParticipationMm`))} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, leaves: d.leaves.map((x, i) => (i === idx ? { ...x, roofParticipationMm: v } : x)) }))} />
                       )}
                     </div>
                   ))}
@@ -936,13 +986,18 @@ export function CargoInspector({
         })()}
 
         {/* 内部构件参数 */}
-        {selMember && (
+        {selMember && (() => {
+          const mSum = getEntityCertaintySummary(scheme, { kind: 'member', id: selMember.id });
+          return (
           <div className="space-y-2">
             <Input
               size="small"
               value={selMember.label}
               onChange={(e) => updateMember(selMember.id, (m) => ({ ...m, label: e.target.value }))}
             />
+            {(mSum.locked > 0 || mSum.uncertain > 0) && (
+              <div className="text-caption text-3">本构件：锁 {mSum.locked} / 待 {mSum.uncertain}</div>
+            )}
             <div className="flex items-center justify-between text-caption">
               <span className="text-2">类型</span>
               <Select
@@ -986,28 +1041,34 @@ export function CargoInspector({
             </div>
             {selMember.xBinding !== 'full_length' && (
               <>
-                <NumRow label="起始 X" value={selMember.xStartMm} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xStartMm: v }))} />
-                <NumRow label="结束 X" value={selMember.xEndMm} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xEndMm: v }))} />
+                <NumRow label="起始 X" value={selMember.xStartMm} min={0} certainty={getParamCertainty(scheme, `member:${selMember.id}.xStartMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.xStartMm`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xStartMm: v }))} />
+                <NumRow label="结束 X" value={selMember.xEndMm} min={0} certainty={getParamCertainty(scheme, `member:${selMember.id}.xEndMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.xEndMm`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, xEndMm: v }))} />
               </>
             )}
-            <NumRow label="离地板高度" value={selMember.zBottomMm} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, zBottomMm: v }))} />
-            <NumRow label="凸出深度" value={selMember.depthMm} min={1} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, depthMm: v }))} />
-            <NumRow label="自身高度" value={selMember.heightMm} min={1} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, heightMm: v }))} />
-            <NumRow label="重复数量" value={selMember.count ?? 1} min={1} max={12} step={1} unit="根" onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, count: v }))} />
+            <NumRow label="离地板高度" value={selMember.zBottomMm} min={0} certainty={getParamCertainty(scheme, `member:${selMember.id}.zBottomMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.zBottomMm`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, zBottomMm: v }))} />
+            <NumRow label="凸出深度" value={selMember.depthMm} min={1} certainty={getParamCertainty(scheme, `member:${selMember.id}.depthMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.depthMm`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, depthMm: v }))} />
+            <NumRow label="自身高度" value={selMember.heightMm} min={1} certainty={getParamCertainty(scheme, `member:${selMember.id}.heightMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.heightMm`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, heightMm: v }))} />
+            <NumRow label="重复数量" value={selMember.count ?? 1} min={1} max={12} step={1} unit="根" certainty={getParamCertainty(scheme, `member:${selMember.id}.count`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.count`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, count: v }))} />
             {(selMember.count ?? 1) > 1 && (
-              <NumRow label="排间净距" value={selMember.verticalGapMm ?? 100} min={0} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, verticalGapMm: v }))} />
+              <NumRow label="排间净距" value={selMember.verticalGapMm ?? 100} min={0} certainty={getParamCertainty(scheme, `member:${selMember.id}.verticalGapMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `member:${selMember.id}.verticalGapMm`))} onChange={(v) => updateMember(selMember.id, (m) => ({ ...m, verticalGapMm: v }))} />
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* 作业环境参照物与障碍 */}
-        {selEnv && (
+        {selEnv && (() => {
+          const eSum = getEntityCertaintySummary(scheme, { kind: 'env', id: selEnv.id });
+          return (
           <div className="space-y-2">
             <Input
               size="small"
               value={selEnv.label}
               onChange={(e) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, label: e.target.value } : x)) }))}
             />
+            {(eSum.locked > 0 || eSum.uncertain > 0) && (
+              <div className="text-caption text-3">本参照物：锁 {eSum.locked} / 待 {eSum.uncertain}</div>
+            )}
             <div className="flex items-center justify-between text-caption">
               <span>作为碰撞障碍</span>
               <Switch
@@ -1016,14 +1077,15 @@ export function CargoInspector({
                 onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, isObstacle: v } : x)) }))}
               />
             </div>
-            <NumRow label="中心 X" value={selEnv.xMm} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, xMm: v } : x)) }))} />
-            <NumRow label="中心 Y" value={selEnv.yMm} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, yMm: v } : x)) }))} />
-            <NumRow label="底面 Z" value={selEnv.zMm} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, zMm: v } : x)) }))} />
-            <NumRow label="长" value={selEnv.lengthMm} min={50} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, lengthMm: v } : x)) }))} />
-            <NumRow label="宽" value={selEnv.widthMm} min={50} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, widthMm: v } : x)) }))} />
-            <NumRow label="高" value={selEnv.heightMm} min={50} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, heightMm: v } : x)) }))} />
+            <NumRow label="中心 X" value={selEnv.xMm} certainty={getParamCertainty(scheme, `env:${selEnv.id}.xMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `env:${selEnv.id}.xMm`))} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, xMm: v } : x)) }))} />
+            <NumRow label="中心 Y" value={selEnv.yMm} certainty={getParamCertainty(scheme, `env:${selEnv.id}.yMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `env:${selEnv.id}.yMm`))} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, yMm: v } : x)) }))} />
+            <NumRow label="底面 Z" value={selEnv.zMm} certainty={getParamCertainty(scheme, `env:${selEnv.id}.zMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `env:${selEnv.id}.zMm`))} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, zMm: v } : x)) }))} />
+            <NumRow label="长" value={selEnv.lengthMm} min={50} certainty={getParamCertainty(scheme, `env:${selEnv.id}.lengthMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `env:${selEnv.id}.lengthMm`))} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, lengthMm: v } : x)) }))} />
+            <NumRow label="宽" value={selEnv.widthMm} min={50} certainty={getParamCertainty(scheme, `env:${selEnv.id}.widthMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `env:${selEnv.id}.widthMm`))} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, widthMm: v } : x)) }))} />
+            <NumRow label="高" value={selEnv.heightMm} min={50} certainty={getParamCertainty(scheme, `env:${selEnv.id}.heightMm`)} onToggleCertainty={() => onUpdate((p) => cycleParamCertainty(p, `env:${selEnv.id}.heightMm`))} onChange={(v) => onUpdate((p) => ({ ...p, envObjects: p.envObjects.map((x) => (x.id === selEnv.id ? { ...x, heightMm: v } : x)) }))} />
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

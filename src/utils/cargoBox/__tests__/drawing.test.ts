@@ -264,4 +264,19 @@ it('标为待定的板厚与门沿在横剖用橙色虚线、斜纹与 ? 标记�
   expect(lockDoc.querySelectorAll('pattern')).toHaveLength(2);
   expect(lockSvg).toContain('蓝实线 [锁] = 锁死');
   expect(lockSvg).toContain('[锁]');
+
+  // 管货槽标为待定 / 锁死同样在横剖截面与引线标注上体现
+  const rail = s.members[0];
+  s.paramCertainty = {
+    [`member:${rail.id}.depthMm`]: { status: 'uncertain' },
+  };
+  const railUncSvg = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed', slice: { axis: 'x', positionMm: 600 } });
+  expect(railUncSvg).toContain('url(#uncertain)');
+  expect(railUncSvg).toContain('?');
+  s.paramCertainty = {
+    [`member:${rail.id}.depthMm`]: { status: 'locked' },
+  };
+  const railLockSvg = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed', slice: { axis: 'x', positionMm: 600 } });
+  expect(railLockSvg).toContain('[锁]');
+  expect(new DOMParser().parseFromString(railLockSvg, 'image/svg+xml').querySelectorAll('pattern')).toHaveLength(2);
 });

@@ -7,8 +7,18 @@ import {
   EyeOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
-import type { CargoScheme, WallFace } from '../../utils/cargoBox';
+import { getEntityCertaintySummary, type CargoScheme, type WallFace } from '../../utils/cargoBox';
 import type { SelectedEntity } from './useCargoBoxState';
+
+function StateBadges({ locked, uncertain }: { locked: number; uncertain: number }) {
+  if (locked === 0 && uncertain === 0) return null;
+  return (
+    <span className="inline-flex items-center gap-0.5 shrink-0">
+      {locked > 0 && <span className="cargo-locked-tag">锁{locked}</span>}
+      {uncertain > 0 && <span className="cargo-uncertain-tag">待{uncertain}</span>}
+    </span>
+  );
+}
 
 const FACE_LABELS: Record<WallFace, string> = {
   right: '右侧面',
@@ -73,14 +83,21 @@ export function CargoObjectTree({
             className={`cargo-box-tree-item ${selected?.kind === 'box' ? 'is-selected' : ''}`}
             onClick={() => onSelect({ kind: 'box' })}
           >
-            <span>货箱本体</span>
+            <span className="flex items-center gap-1 min-w-0">
+              <span>货箱本体</span>
+              <StateBadges {...getEntityCertaintySummary(scheme, { kind: 'box' })} />
+            </span>
             <span className="text-caption text-3">{scheme.box.driveMode === 'measured' ? '实测' : '联动'}</span>
           </div>
           <div
             className={`cargo-box-tree-item ${selected?.kind === 'chassis' ? 'is-selected' : ''}`}
             onClick={() => onSelect({ kind: 'chassis' })}
           >
-            <span className="flex items-center gap-1"><CarOutlined />L 型底盘与标准框</span>
+            <span className="flex items-center gap-1 min-w-0">
+              <CarOutlined />
+              <span className="truncate">L 型底盘与标准框</span>
+              <StateBadges {...getEntityCertaintySummary(scheme, { kind: 'chassis' })} />
+            </span>
             <span className="text-caption text-3">{scheme.chassisPreview.enabled ? '已启用' : '关闭'}</span>
           </div>
         </div>
@@ -102,7 +119,10 @@ export function CargoObjectTree({
                     className={`cargo-box-tree-item ${selected?.kind === 'door' && selected.id === d.id ? 'is-selected' : ''}`}
                     onClick={() => onSelect({ kind: 'door', id: d.id })}
                   >
-                    <span className="truncate">{d.code} · {d.label}</span>
+                    <span className="flex items-center gap-1 min-w-0">
+                      <span className="truncate">{d.code} · {d.label}</span>
+                      <StateBadges {...getEntityCertaintySummary(scheme, { kind: 'door', id: d.id })} />
+                    </span>
                     <Space size={0} onClick={(e) => e.stopPropagation()}>
                       <Button
                         size="small"
@@ -138,7 +158,10 @@ export function CargoObjectTree({
               className={`cargo-box-tree-item ${selected?.kind === 'member' && selected.id === m.id ? 'is-selected' : ''}`}
               onClick={() => onSelect({ kind: 'member', id: m.id })}
             >
-              <span className="truncate">{m.label}</span>
+              <span className="flex items-center gap-1 min-w-0">
+                <span className="truncate">{m.label}</span>
+                <StateBadges {...getEntityCertaintySummary(scheme, { kind: 'member', id: m.id })} />
+              </span>
               <Space size={0} onClick={(e) => e.stopPropagation()}>
                 <Tooltip title="隐藏仅影响视图，不改变测量与容积">
                   <Button
@@ -173,7 +196,10 @@ export function CargoObjectTree({
               className={`cargo-box-tree-item ${selected?.kind === 'env' && selected.id === ev.id ? 'is-selected' : ''}`}
               onClick={() => onSelect({ kind: 'env', id: ev.id })}
             >
-              <span className="truncate">{ev.label}</span>
+              <span className="flex items-center gap-1 min-w-0">
+                <span className="truncate">{ev.label}</span>
+                <StateBadges {...getEntityCertaintySummary(scheme, { kind: 'env', id: ev.id })} />
+              </span>
               <Button
                 size="small"
                 type="text"

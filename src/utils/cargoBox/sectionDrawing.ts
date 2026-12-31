@@ -1,5 +1,7 @@
 import { compactLabels, labelPositions } from './sectionLabels';
 import {
+  getDoorCertaintyStatus,
+  getMemberCertaintyStatus,
   isDoorFrameLocked,
   isDoorFrameUncertain,
   isFaceLocked,
@@ -220,15 +222,28 @@ export function drawSection(
     `<rect x="${x}" y="${top}" width="${w * scale}" height="${h * scale}" stroke="${pal.dimMuted}" stroke-dasharray="7 3" fill="none"/>`,
   );
   for (const r of sec.occupiedRects) {
+    const mStatus = getMemberCertaintyStatus(scheme, r.memberId);
+    if (mStatus === 'uncertain') parts.push('<g stroke-dasharray="5 3">');
     rect(
       X(r.uMin - sec.uOrigin),
       Y(r.vMax - sec.vOrigin),
       (r.uMax - r.uMin) * scale,
       (r.vMax - r.vMin) * scale,
-      real ? pal.memberRailFill : 'url(#member)',
-      pal.memberRail,
-      1.6,
+      mStatus === 'uncertain'
+        ? 'url(#uncertain)'
+        : mStatus === 'locked'
+          ? pal.doorSelectedFill
+          : real
+            ? pal.memberRailFill
+            : 'url(#member)',
+      mStatus === 'uncertain'
+        ? pal.warnStroke
+        : mStatus === 'locked'
+          ? pal.doorSelected
+          : pal.memberRail,
+      mStatus === 'locked' ? 2.2 : 1.6,
     );
+    if (mStatus === 'uncertain') parts.push('</g>');
   }
   // 凸门扇与剖切面的交线按极角闭合，超出图框的开启轮廓裁在尺寸界线内。
   const clip = 'cut-' + axis;
@@ -294,23 +309,40 @@ export function drawSection(
       const anchor = cx + side * (narrow ? 330 : 455);
       const edge = cx + side * (narrow ? 454 : 590);
       const px = side < 0 ? X(r.uMin - sec.uOrigin) : X(r.uMax - sec.uOrigin);
-      path(`M${px} ${r.py}L${anchor} ${labelY}H${edge}`, pal.memberRail, '', 1.3);
-      parts.push(`<circle cx="${px}" cy="${r.py}" r="3.2" fill="${pal.memberRail}"/>`);
+      const mStatus = getMemberCertaintyStatus(scheme, r.memberId);
+      const mColor =
+        mStatus === 'uncertain'
+          ? pal.warnStroke
+          : mStatus === 'locked'
+            ? pal.doorSelected
+            : pal.memberRail;
+      const mTag = mStatus === 'uncertain' ? '?' : mStatus === 'locked' ? ' [锁]' : '';
+      path(`M${px} ${r.py}L${anchor} ${labelY}H${edge}`, mColor, mStatus === 'uncertain' ? '5 3' : '', 1.3);
+      parts.push(`<circle cx="${px}" cy="${r.py}" r="3.2" fill="${mColor}"/>`);
       const tx = Math.min(anchor, edge) + 3;
       if (compact) {
         text(
           tx,
           labelY - 6,
-          String(r.number).padStart(2, '0') + '  ' + shorten(r.label, 7),
+          String(r.number).padStart(2, '0') + '  ' + shorten(r.label, 7) + mTag,
           16,
-          pal.textPrimary,
+          mStatus === 'confirmed' ? pal.textPrimary : mColor,
           'start',
           600,
           120,
         );
         return;
       }
-      text(tx, labelY - 8, shorten(r.label, 11), 16, pal.textPrimary, 'start', 600, 120);
+      text(
+        tx,
+        labelY - 8,
+        shorten(r.label, 11) + mTag,
+        16,
+        mStatus === 'confirmed' ? pal.textPrimary : mColor,
+        'start',
+        600,
+        120,
+      );
       if (!detail) return;
       text(tx, labelY + 19, pair(r.uMax - r.uMin, r.vMax - r.vMin), 15, pal.textSecondary, 'start', 500, 120);
       text(tx, labelY + 38, `(${mm(r.uMin)}, ${mm(r.vMin)})`, 14, pal.dimMuted, 'start', 400, 120);
@@ -558,14 +590,18 @@ export function drawSection(
       continue;
     const span = plan ? widthMm : heightMm;
     if (span <= 0) continue;
-    const label = shorten(door.code, 5) + '  ' + format(span);
+    const dStatus = getDoorCertaintyStatus(scheme, door.id);
+    const dColor =
+      dStatus === 'uncertain' ? pal.warnStroke : dStatus === 'locked' ? pal.doorSelected : pal.dimLine;
+    const dTag = dStatus === 'uncertain' ? '?' : dStatus === 'locked' ? ' [锁]' : '';
+    const label = shorten(door.code, 5) + '  ' + format(span) + dTag;
     if (span * scale < 90) {
       // 短洞口尺寸在表中保留，图中用编号定位。
       const mid = plan ? (clear.uMin + clear.uMax) / 2 : (clear.vMin + clear.vMax) / 2;
       if (plan && side && (mid < sec.uOrigin || mid > sec.uOrigin + w)) continue;
       const a = plan && side ? X(mid - sec.uOrigin) : rear || door.face === 'right' ? right - 36 : x + 36;
       const b = plan && side ? (door.face === 'left' ? y - 32 : top + 32) : Y(mid);
-      text(a, b, shorten(door.code, 5), 15, pal.dimLine, 'middle', 600);
+      text(a, b, shorten(door.code, 5) + dTag, 15, dColor, 'middle', 600);
       continue;
     }
     if (plan && side) {
@@ -578,7 +614,7 @@ export function drawSection(
         false,
         label,
         left ? -34 : 42,
-        pal.dimLine,
+        dColor,
         15,
       );
     } else {
@@ -590,7 +626,7 @@ export function drawSection(
         true,
         label,
         atRight ? -32 : 40,
-        pal.dimLine,
+        dColor,
         15,
       );
     }

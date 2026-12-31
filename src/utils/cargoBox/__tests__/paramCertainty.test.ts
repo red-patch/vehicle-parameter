@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adaptDoorsPreservingLocked,
   applyCertaintyAwareAxisEdit,
   applyInferredValues,
   applyVolumeBreakdownToScheme,
@@ -10,11 +11,16 @@ import {
   cycleParamCertainty,
   formatAlignmentMarkdown,
   formatAlignmentTsv,
+  getDoorCertaintyStatus,
+  getEntityCertaintySummary,
+  getMemberCertaintyStatus,
   getParamCertainty,
   getQuickThicknessAndFrameKeys,
   inferUncertainParams,
   instantiateSchemeFromTemplate,
   isParamLocked,
+  listLockedParams,
+  listUncertainParams,
   resolveBoxGeometry,
   setParamCertainty,
   setParamCertaintyBatch,
@@ -297,5 +303,37 @@ describe('参数确定度（已定 / 待定）与自动推算引擎', () => {
 
     const reset = clearAllParamCertainty(withLockedHeight);
     expect(inferUncertainParams(reset).lockedCount).toBe(0);
+  });
+
+  it('门洞、管货槽、底盘与参照物均支持三态汇总，且改箱体保留已锁死门洞宽高', () => {
+    let s = makeBaseScheme();
+    const rear = s.doors.find((d) => d.face === 'rear')!;
+    const rail = s.members[0];
+
+    s = setParamCertainty(s, `door:${rear.id}.structWidthMm`, 'locked');
+    s = setParamCertainty(s, `member:${rail.id}.depthMm`, 'uncertain');
+    s = setParamCertainty(s, `member:${rail.id}.zBottomMm`, 'locked');
+    s = setParamCertainty(s, 'chassis.wheelbaseMm', 'locked');
+
+    expect(getDoorCertaintyStatus(s, rear.id)).toBe('locked');
+    expect(getMemberCertaintyStatus(s, rail.id)).toBe('uncertain');
+    expect(getEntityCertaintySummary(s, { kind: 'member', id: rail.id })).toEqual({ locked: 1, uncertain: 1 });
+    expect(getEntityCertaintySummary(s, { kind: 'chassis' })).toEqual({ locked: 1, uncertain: 0 });
+    expect(listLockedParams(s).map((x) => x.label)).toEqual(
+      expect.arrayContaining([`${rear.code} 结构洞宽`, `${rail.label} 离地板高度`, '底盘轴距']),
+    );
+    expect(listUncertainParams(s).map((x) => x.label)).toContain(`${rail.label} 凸出深度`);
+
+    // 缩小箱体内宽 2000 → 1800 时，已锁死尾门 R1 的结构洞宽不被联动压缩
+    const oldGeo = resolveBoxGeometry(s.box);
+    const shrunkBox = {
+      ...s.box,
+      driveMode: 'inner' as const,
+      innerInput: { ...oldGeo.inner, width: 1800 },
+      outerInput: { ...oldGeo.outer, width: 1800 + oldGeo.thickness.left + oldGeo.thickness.right },
+    };
+    const newGeo = resolveBoxGeometry(shrunkBox);
+    const nextDoors = adaptDoorsPreservingLocked(s, oldGeo, newGeo);
+    expect(nextDoors.find((d) => d.id === rear.id)?.structWidthMm).toBe(rear.structWidthMm);
   });
 });

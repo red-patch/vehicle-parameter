@@ -522,15 +522,54 @@ export type CargoBoxParamKey =
   | 'volume.doorSillMm';
 
 export type CargoDoorParamKey =
+  | `door:${string}.hOffsetMm`
+  | `door:${string}.vOffsetMm`
+  | `door:${string}.structWidthMm`
+  | `door:${string}.structHeightMm`
   | `door:${string}.frame.leftMm`
   | `door:${string}.frame.rightMm`
   | `door:${string}.frame.topMm`
   | `door:${string}.frame.bottomMm`
   | `door:${string}.frame.sillHeightMm`
-  | `door:${string}.structWidthMm`
-  | `door:${string}.structHeightMm`;
+  | `door:${string}.frame.innerProtrusionMm`
+  | `door:${string}.leaf:${string}.thicknessMm`
+  | `door:${string}.leaf:${string}.maxOpenAngleDeg`
+  | `door:${string}.leaf:${string}.hingeOffsetMm`
+  | `door:${string}.leaf:${string}.roofParticipationMm`;
 
-export type CargoParamKey = CargoBoxParamKey | CargoDoorParamKey;
+export type CargoMemberParamKey =
+  | `member:${string}.xStartMm`
+  | `member:${string}.xEndMm`
+  | `member:${string}.zBottomMm`
+  | `member:${string}.depthMm`
+  | `member:${string}.heightMm`
+  | `member:${string}.count`
+  | `member:${string}.verticalGapMm`;
+
+export type CargoChassisParamKey =
+  | 'chassis.frontModuleLengthMm'
+  | 'chassis.cargoGapMm'
+  | 'chassis.platformHeightMm'
+  | 'chassis.platformLengthMm'
+  | 'chassis.wheelbaseMm'
+  | 'chassis.standardEnvelope.lengthMm'
+  | 'chassis.standardEnvelope.widthMm'
+  | 'chassis.standardEnvelope.heightMm';
+
+export type CargoEnvParamKey =
+  | `env:${string}.xMm`
+  | `env:${string}.yMm`
+  | `env:${string}.zMm`
+  | `env:${string}.lengthMm`
+  | `env:${string}.widthMm`
+  | `env:${string}.heightMm`;
+
+export type CargoParamKey =
+  | CargoBoxParamKey
+  | CargoDoorParamKey
+  | CargoMemberParamKey
+  | CargoChassisParamKey
+  | CargoEnvParamKey;
 
 export type DoorFrameOverlapMode = 'cover_roof_beam' | 'below_roof_beam';
 export type BreakdownPriority = 'P0-1' | 'P0' | 'P1' | 'P2' | 'none';

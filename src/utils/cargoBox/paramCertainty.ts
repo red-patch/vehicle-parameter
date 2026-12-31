@@ -20,7 +20,7 @@ import type {
 export interface UncertainParamSummary {
   key: string;
   label: string;
-  category: 'box' | 'thickness' | 'height' | 'door';
+  category: 'box' | 'thickness' | 'height' | 'door' | 'member' | 'chassis' | 'env';
   valueText: string;
   note?: string;
 }
@@ -257,16 +257,60 @@ export function getParamValueText(scheme: CargoScheme, key: string, boxGeo?: Res
     'volume.roofCorrugationMm': bd.roofCorrugationMm,
     'volume.doorFrameHeaderMm': bd.doorFrameHeaderMm,
     'volume.doorSillMm': bd.doorSillMm,
+    'chassis.frontModuleLengthMm': scheme.chassisPreview.chassis.frontModuleLengthMm,
+    'chassis.cargoGapMm': scheme.chassisPreview.chassis.cargoGapMm,
+    'chassis.platformHeightMm': scheme.chassisPreview.chassis.platformHeightMm,
+    'chassis.platformLengthMm': scheme.chassisPreview.chassis.platformLengthMm,
+    'chassis.wheelbaseMm': scheme.chassisPreview.chassis.wheelbaseMm,
   };
   if (key in map) return `${roundMm(map[key])} mm`;
-  const doorMatch = key.match(/^door:([^.]+)\.(frame\.(leftMm|rightMm|topMm|bottomMm|sillHeightMm)|structWidthMm|structHeightMm)$/);
+  if (key === 'chassis.standardEnvelope.lengthMm') {
+    const v = scheme.chassisPreview.standardEnvelope.lengthMm;
+    return v !== null ? `${roundMm(v)} mm` : '—';
+  }
+  if (key === 'chassis.standardEnvelope.widthMm') {
+    const v = scheme.chassisPreview.standardEnvelope.widthMm;
+    return v !== null ? `${roundMm(v)} mm` : '—';
+  }
+  if (key === 'chassis.standardEnvelope.heightMm') {
+    const v = scheme.chassisPreview.standardEnvelope.heightMm;
+    return v !== null ? `${roundMm(v)} mm` : '—';
+  }
+  const leafMatch = key.match(/^door:([^.]+)\.leaf:([^.]+)\.(thicknessMm|maxOpenAngleDeg|hingeOffsetMm|roofParticipationMm)$/);
+  if (leafMatch) {
+    const d = scheme.doors.find((x) => x.id === leafMatch[1]);
+    const leaf = d?.leaves.find((l) => l.id === leafMatch[2]);
+    if (!leaf) return '-';
+    const f = leafMatch[3];
+    if (f === 'maxOpenAngleDeg') return `${roundMm(leaf.maxOpenAngleDeg)}°`;
+    if (f === 'roofParticipationMm') return `${roundMm(leaf.roofParticipationMm ?? 450)} mm`;
+    return `${roundMm(leaf[f as 'thicknessMm' | 'hingeOffsetMm'])} mm`;
+  }
+  const doorMatch = key.match(/^door:([^.]+)\.(frame\.(leftMm|rightMm|topMm|bottomMm|sillHeightMm|innerProtrusionMm)|structWidthMm|structHeightMm|hOffsetMm|vOffsetMm)$/);
   if (doorMatch) {
     const d = scheme.doors.find((x) => x.id === doorMatch[1]);
     if (!d) return '-';
     if (doorMatch[2] === 'structWidthMm') return `${roundMm(d.structWidthMm)} mm`;
     if (doorMatch[2] === 'structHeightMm') return `${roundMm(d.structHeightMm)} mm`;
+    if (doorMatch[2] === 'hOffsetMm') return `${roundMm(d.hOffsetMm)} mm`;
+    if (doorMatch[2] === 'vOffsetMm') return `${roundMm(d.vOffsetMm)} mm`;
     const prop = doorMatch[3] as keyof typeof d.frame;
     return `${roundMm(d.frame[prop])} mm`;
+  }
+  const memMatch = key.match(/^member:([^.]+)\.(xStartMm|xEndMm|zBottomMm|depthMm|heightMm|count|verticalGapMm)$/);
+  if (memMatch) {
+    const m = scheme.members.find((x) => x.id === memMatch[1]);
+    if (!m) return '-';
+    const prop = memMatch[2];
+    if (prop === 'count') return `${m.count ?? 1} 根`;
+    if (prop === 'verticalGapMm') return `${roundMm(m.verticalGapMm ?? 100)} mm`;
+    return `${roundMm(m[prop as 'xStartMm' | 'xEndMm' | 'zBottomMm' | 'depthMm' | 'heightMm'])} mm`;
+  }
+  const envMatch = key.match(/^env:([^.]+)\.(xMm|yMm|zMm|lengthMm|widthMm|heightMm)$/);
+  if (envMatch) {
+    const ev = scheme.envObjects.find((x) => x.id === envMatch[1]);
+    if (!ev) return '-';
+    return `${roundMm(ev[envMatch[2] as 'xMm' | 'yMm' | 'zMm' | 'lengthMm' | 'widthMm' | 'heightMm'])} mm`;
   }
   return '-';
 }
@@ -289,25 +333,78 @@ const BOX_KEY_META: Record<string, { label: string; category: UncertainParamSumm
   'volume.roofCorrugationMm': { label: '顶板瓦楞高', category: 'height' },
   'volume.doorFrameHeaderMm': { label: '门框上梁厚', category: 'door' },
   'volume.doorSillMm': { label: '门沿 / 门槛', category: 'door' },
+  'chassis.frontModuleLengthMm': { label: '底盘前模块长', category: 'chassis' },
+  'chassis.cargoGapMm': { label: '底盘厢前间隙', category: 'chassis' },
+  'chassis.platformHeightMm': { label: '承载平台高', category: 'chassis' },
+  'chassis.platformLengthMm': { label: '承载平台长', category: 'chassis' },
+  'chassis.wheelbaseMm': { label: '底盘轴距', category: 'chassis' },
+  'chassis.standardEnvelope.lengthMm': { label: '标准外廓长', category: 'chassis' },
+  'chassis.standardEnvelope.widthMm': { label: '标准外廓宽', category: 'chassis' },
+  'chassis.standardEnvelope.heightMm': { label: '标准外廓高', category: 'chassis' },
 };
 
 const DOOR_PROP_LABELS: Record<string, string> = {
+  hOffsetMm: '水平定位',
+  vOffsetMm: '竖向定位',
   'frame.leftMm': '左框宽',
   'frame.rightMm': '右框宽',
   'frame.topMm': '上框高',
   'frame.bottomMm': '下框高',
   'frame.sillHeightMm': '门沿/门槛',
+  'frame.innerProtrusionMm': '门框内凸',
   structWidthMm: '结构洞宽',
   structHeightMm: '结构洞高',
 };
 
+const LEAF_PROP_LABELS: Record<string, string> = {
+  thicknessMm: '扇厚',
+  maxOpenAngleDeg: '最大开角',
+  hingeOffsetMm: '铰链外偏',
+  roofParticipationMm: '顶板参与宽',
+};
+
+const MEMBER_PROP_LABELS: Record<string, string> = {
+  xStartMm: '起始 X',
+  xEndMm: '结束 X',
+  zBottomMm: '离地板高度',
+  depthMm: '凸出深度',
+  heightMm: '自身高度',
+  count: '重复数量',
+  verticalGapMm: '排间净距',
+};
+
+const ENV_PROP_LABELS: Record<string, string> = {
+  xMm: '中心 X',
+  yMm: '中心 Y',
+  zMm: '底面 Z',
+  lengthMm: '长',
+  widthMm: '宽',
+  heightMm: '高',
+};
+
 export function getParamLabel(scheme: CargoScheme, key: string): string {
   if (key in BOX_KEY_META) return BOX_KEY_META[key].label;
+  const leafMatch = key.match(/^door:([^.]+)\.leaf:([^.]+)\.(.+)$/);
+  if (leafMatch) {
+    const d = scheme.doors.find((x) => x.id === leafMatch[1]);
+    const leaf = d?.leaves.find((l) => l.id === leafMatch[2]);
+    return `${d ? d.code : '门洞'} ${leaf ? leaf.label : '门扇'} ${LEAF_PROP_LABELS[leafMatch[3]] ?? leafMatch[3]}`;
+  }
   const doorMatch = key.match(/^door:([^.]+)\.(.+)$/);
   if (doorMatch) {
     const d = scheme.doors.find((x) => x.id === doorMatch[1]);
     const part = DOOR_PROP_LABELS[doorMatch[2]] ?? doorMatch[2];
     return `${d ? d.code : '门洞'} ${part}`;
+  }
+  const memMatch = key.match(/^member:([^.]+)\.(.+)$/);
+  if (memMatch) {
+    const m = scheme.members.find((x) => x.id === memMatch[1]);
+    return `${m ? m.label : '构件'} ${MEMBER_PROP_LABELS[memMatch[2]] ?? memMatch[2]}`;
+  }
+  const envMatch = key.match(/^env:([^.]+)\.(.+)$/);
+  if (envMatch) {
+    const ev = scheme.envObjects.find((x) => x.id === envMatch[1]);
+    return `${ev ? ev.label : '参照物'} ${ENV_PROP_LABELS[envMatch[2]] ?? envMatch[2]}`;
   }
   return key;
 }
@@ -335,10 +432,17 @@ function listParamsByStatus(
     if (seen.has(key)) continue;
     seen.add(key);
     const meta = BOX_KEY_META[key];
+    const fallbackCat: UncertainParamSummary['category'] = key.startsWith('member:')
+      ? 'member'
+      : key.startsWith('env:')
+        ? 'env'
+        : key.startsWith('chassis.')
+          ? 'chassis'
+          : 'door';
     result.push({
       key,
       label: getParamLabel(scheme, key),
-      category: meta?.category ?? 'door',
+      category: meta?.category ?? fallbackCat,
       valueText: getParamValueText(scheme, key, geo),
       note: entry.note,
     });
@@ -414,6 +518,93 @@ export function isDoorFrameLocked(
     isParamLocked(scheme, `door:${doorId}.frame.bottomMm`) ||
     isParamLocked(scheme, `door:${doorId}.frame.sillHeightMm`)
   );
+}
+
+/** 汇总单个对象（货箱 / 底盘 / 门洞 / 内部构件 / 参照物）下的锁死与待定数量 */
+export function getEntityCertaintySummary(
+  scheme: CargoScheme | undefined,
+  entity: { kind: 'box' | 'chassis' } | { kind: 'door' | 'member' | 'env'; id: string },
+): { locked: number; uncertain: number } {
+  if (!scheme?.paramCertainty) return { locked: 0, uncertain: 0 };
+  const lid = linkedDoorId(scheme);
+  let locked = 0;
+  let uncertain = 0;
+  for (const [key, entry] of Object.entries(scheme.paramCertainty)) {
+    if (!entry || entry.status === 'confirmed') continue;
+    let match = false;
+    if (entity.kind === 'box') {
+      match = key.startsWith('box.') || key.startsWith('volume.roof');
+    } else if (entity.kind === 'chassis') {
+      match = key.startsWith('chassis.');
+    } else if (entity.kind === 'door') {
+      match =
+        key.startsWith(`door:${entity.id}.`) ||
+        (lid === entity.id &&
+          (key === 'volume.doorFrameHeaderMm' || key === 'volume.doorSillMm') &&
+          !scheme.paramCertainty[
+            key === 'volume.doorFrameHeaderMm'
+              ? `door:${entity.id}.frame.topMm`
+              : `door:${entity.id}.frame.sillHeightMm`
+          ]);
+    } else if (entity.kind === 'member') {
+      match = key.startsWith(`member:${entity.id}.`);
+    } else if (entity.kind === 'env') {
+      match = key.startsWith(`env:${entity.id}.`);
+    }
+    if (!match) continue;
+    if (entry.status === 'locked') locked++;
+    else if (entry.status === 'uncertain') uncertain++;
+  }
+  return { locked, uncertain };
+}
+
+/** 门洞整体三态（任意参数待定 → uncertain；否则任意参数锁死 → locked；否则 confirmed） */
+export function getDoorCertaintyStatus(scheme: CargoScheme | undefined, doorId: string): CargoParamCertainty {
+  const s = getEntityCertaintySummary(scheme, { kind: 'door', id: doorId });
+  if (s.uncertain > 0) return 'uncertain';
+  if (s.locked > 0) return 'locked';
+  return 'confirmed';
+}
+
+/** 内部构件（管货槽/防撞条/立柱/隔断等）整体三态 */
+export function getMemberCertaintyStatus(scheme: CargoScheme | undefined, memberId: string): CargoParamCertainty {
+  const s = getEntityCertaintySummary(scheme, { kind: 'member', id: memberId });
+  if (s.uncertain > 0) return 'uncertain';
+  if (s.locked > 0) return 'locked';
+  return 'confirmed';
+}
+
+/** 参照物/障碍整体三态 */
+export function getEnvCertaintyStatus(scheme: CargoScheme | undefined, envId: string): CargoParamCertainty {
+  const s = getEntityCertaintySummary(scheme, { kind: 'env', id: envId });
+  if (s.uncertain > 0) return 'uncertain';
+  if (s.locked > 0) return 'locked';
+  return 'confirmed';
+}
+
+/** 改箱体联动门洞时，保留已锁死的门洞宽高与定位不被覆盖 */
+export function adaptDoorsPreservingLocked(
+  scheme: CargoScheme,
+  oldGeo: ResolvedBoxGeometry,
+  newGeo: ResolvedBoxGeometry,
+): CargoScheme['doors'] {
+  const adapted = adaptDoorsToBoxResize(scheme.doors, oldGeo, newGeo);
+  return adapted.map((nextDoor, idx) => {
+    const orig = scheme.doors[idx];
+    if (!orig || orig.id !== nextDoor.id) return nextDoor;
+    const lockW = isParamLocked(scheme, `door:${orig.id}.structWidthMm`);
+    const lockH = isParamLocked(scheme, `door:${orig.id}.structHeightMm`);
+    const lockHOff = isParamLocked(scheme, `door:${orig.id}.hOffsetMm`);
+    const lockVOff = isParamLocked(scheme, `door:${orig.id}.vOffsetMm`);
+    if (!lockW && !lockH && !lockHOff && !lockVOff) return nextDoor;
+    return {
+      ...nextDoor,
+      ...(lockW ? { structWidthMm: orig.structWidthMm } : {}),
+      ...(lockH ? { structHeightMm: orig.structHeightMm } : {}),
+      ...(lockHOff ? { hAnchor: orig.hAnchor, hOffsetMm: orig.hOffsetMm } : {}),
+      ...(lockVOff ? { vAnchor: orig.vAnchor, vOffsetMm: orig.vOffsetMm } : {}),
+    };
+  });
 }
 
 /** 某个衍生指标是否依赖了待定参数（用于标 ~ 约值提示） */
@@ -1135,7 +1326,7 @@ function finalizeBoxEdit(
   const newGeo = resolveBoxGeometry(nextBox);
   const doors =
     linkDoors && newGeo.physicalErrors.length === 0
-      ? adaptDoorsToBoxResize(prev.doors, oldGeo, newGeo)
+      ? adaptDoorsPreservingLocked(prev, oldGeo, newGeo)
       : prev.doors;
   return {
     ...prev,

@@ -19,6 +19,9 @@ import { getCargoPalette } from '../../../design-tokens';
 import { useThemeStore } from '../../../store/themeStore';
 import {
   expandInternalSolids,
+  getDoorCertaintyStatus,
+  getEnvCertaintyStatus,
+  getMemberCertaintyStatus,
   hasAnyAnnotatedParam,
   isDoorFrameLocked,
   isDoorFrameUncertain,
@@ -325,17 +328,22 @@ function CargoModel({
           const rawDoor = scheme.doors.find((d) => d.id === op.doorId);
           if (rawDoor?.hidden) return null;
           const isSel = selected?.kind === 'door' && selected.id === op.doorId;
+          const doorState = showState3D ? getDoorCertaintyStatus(scheme, op.doorId) : 'confirmed';
           const leafColor = isSel
             ? pal.doorSelected
-            : op.doorType === 'gullwing'
-              ? pal.doorWing
-              : op.doorType === 'sliding'
-                ? pal.doorSliding
-                : op.doorType === 'roller'
-                  ? pal.doorRoller
-                  : op.doorType === 'flip_up' || op.doorType === 'drop_down'
-                    ? pal.doorFlip
-                    : pal.doorLeaf;
+            : doorState === 'uncertain'
+              ? pal.warnStroke
+              : doorState === 'locked'
+                ? pal.doorSelected
+                : op.doorType === 'gullwing'
+                  ? pal.doorWing
+                  : op.doorType === 'sliding'
+                    ? pal.doorSliding
+                    : op.doorType === 'roller'
+                      ? pal.doorRoller
+                      : op.doorType === 'flip_up' || op.doorType === 'drop_down'
+                        ? pal.doorFlip
+                        : pal.doorLeaf;
           return op.leafPoses.map((lp) =>
             lp.polyhedra.map((poly) => (
               <CargoDoorMesh
@@ -360,14 +368,29 @@ function CargoModel({
         const raw = scheme.members.find((m) => m.id === s.memberId);
         if (raw?.hidden) return null;
         const isSel = selected?.kind === 'member' && selected.id === s.memberId;
+        const mState = showState3D ? getMemberCertaintyStatus(scheme, s.memberId) : 'confirmed';
         const color =
-          s.kind === 'partition' ? pal.memberPartition : s.kind === 'cargo_rail' ? pal.memberRail : pal.memberBox;
+          isSel || mState === 'locked'
+            ? pal.doorSelected
+            : mState === 'uncertain'
+              ? pal.warnStroke
+              : s.kind === 'partition'
+                ? pal.memberPartition
+                : s.kind === 'cargo_rail'
+                  ? pal.memberRail
+                  : pal.memberBox;
+        const edge =
+          mState === 'uncertain'
+            ? pal.warnStroke
+            : mState === 'locked'
+              ? pal.doorSelected
+              : pal.panelEdge;
         return (
           <AabbBoxMesh
             key={`${s.memberId}-${s.label}`}
             {...s.aabb}
-            color={isSel ? pal.doorSelected : color}
-            edgeColor={pal.panelEdge}
+            color={color}
+            edgeColor={edge}
             opacity={0.92}
             onClick={() => onSelect({ kind: 'member', id: s.memberId })}
           />
@@ -395,6 +418,13 @@ function CargoModel({
       {vis.showObstacles &&
         scheme.envObjects.map((ev) => {
           if (ev.hidden) return null;
+          const eState = showState3D ? getEnvCertaintyStatus(scheme, ev.id) : 'confirmed';
+          const eColor =
+            eState === 'uncertain'
+              ? pal.warnStroke
+              : eState === 'locked'
+                ? pal.doorSelected
+                : pal.obstacleStroke;
           return (
             <AabbBoxMesh
               key={ev.id}
@@ -404,8 +434,8 @@ function CargoModel({
               maxY={ev.yMm + ev.widthMm / 2}
               minZ={ev.zMm}
               maxZ={ev.zMm + ev.heightMm}
-              color={pal.obstacleStroke}
-              edgeColor={pal.obstacleStroke}
+              color={eColor}
+              edgeColor={eColor}
               opacity={ev.isObstacle ? 0.45 : 0.25}
               transparent
               onClick={() => onSelect({ kind: 'env', id: ev.id })}
