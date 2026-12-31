@@ -209,6 +209,9 @@ export function CargoInspector({
   const [detailMode, setDetailMode] = useState<'basic' | 'detail'>('basic');
   const [linkDoorsOnBoxResize, setLinkDoorsOnBoxResize] = useState(true);
   const [pendingMode, setPendingMode] = useState<DriveMode | null>(null);
+  const [lastLinkedMode, setLastLinkedMode] = useState<'inner' | 'outer'>(() =>
+    scheme.box.driveMode === 'outer' ? 'outer' : 'inner',
+  );
 
   const selDoor =
     selected?.kind === 'door' ? scheme.doors.find((d) => d.id === selected.id) : undefined;
@@ -242,6 +245,146 @@ export function CargoInspector({
   };
 
   const modePreviewDeltas = pendingMode ? previewDriveModeSwitch(scheme.box, pendingMode) : [];
+
+  const isMeasuredMode = scheme.box.driveMode === 'measured';
+  const thicknessSums = {
+    length: scheme.box.thickness.front + scheme.box.thickness.rear,
+    width: scheme.box.thickness.left + scheme.box.thickness.right,
+    height: scheme.box.thickness.floor + scheme.box.thickness.roof,
+  };
+
+  const handleLinkedInnerChange = (axis: 'length' | 'width' | 'height', value: number) => {
+    setLastLinkedMode('inner');
+    setPendingMode(null);
+    updateBox((b) => {
+      const geo = resolveBoxGeometry(b);
+      const tx = b.thickness.front + b.thickness.rear;
+      const ty = b.thickness.left + b.thickness.right;
+      const tz = b.thickness.floor + b.thickness.roof;
+      const nextInner = { ...geo.inner, [axis]: value };
+      return {
+        ...b,
+        driveMode: 'inner',
+        innerInput: nextInner,
+        outerInput: {
+          length: nextInner.length + tx,
+          width: nextInner.width + ty,
+          height: nextInner.height + tz,
+        },
+      };
+    });
+  };
+
+  const handleLinkedOuterChange = (axis: 'length' | 'width' | 'height', value: number) => {
+    const axisThick = thicknessSums[axis];
+    if (value <= axisThick) return;
+    setLastLinkedMode('outer');
+    setPendingMode(null);
+    updateBox((b) => {
+      const geo = resolveBoxGeometry(b);
+      const tx = b.thickness.front + b.thickness.rear;
+      const ty = b.thickness.left + b.thickness.right;
+      const tz = b.thickness.floor + b.thickness.roof;
+      const nextOuter = { ...geo.outer, [axis]: value };
+      const nextInner = {
+        length: nextOuter.length - tx,
+        width: nextOuter.width - ty,
+        height: nextOuter.height - tz,
+      };
+      if (nextInner.length <= 0 || nextInner.width <= 0 || nextInner.height <= 0) {
+        return b;
+      }
+      return {
+        ...b,
+        driveMode: 'outer',
+        outerInput: nextOuter,
+        innerInput: nextInner,
+      };
+    });
+  };
+
+  const handleThicknessChange = (
+    side: keyof CargoScheme['box']['thickness'],
+    value: number,
+  ) => {
+    updateBox((b) => {
+      const geo = resolveBoxGeometry(b);
+      const nextThickness = { ...b.thickness, [side]: value };
+      if (b.driveMode === 'measured') {
+        return { ...b, thickness: nextThickness };
+      }
+      const tx = nextThickness.front + nextThickness.rear;
+      const ty = nextThickness.left + nextThickness.right;
+      const tz = nextThickness.floor + nextThickness.roof;
+      if (b.driveMode === 'outer') {
+        const nextOuter = { ...geo.outer };
+        const nextInner = {
+          length: nextOuter.length - tx,
+          width: nextOuter.width - ty,
+          height: nextOuter.height - tz,
+        };
+        if (nextInner.length <= 0 || nextInner.width <= 0 || nextInner.height <= 0) {
+          return { ...b, thickness: nextThickness };
+        }
+        return {
+          ...b,
+          thickness: nextThickness,
+          outerInput: nextOuter,
+          innerInput: nextInner,
+        };
+      }
+      const nextInner = { ...geo.inner };
+      return {
+        ...b,
+        thickness: nextThickness,
+        innerInput: nextInner,
+        outerInput: {
+          length: nextInner.length + tx,
+          width: nextInner.width + ty,
+          height: nextInner.height + tz,
+        },
+      };
+    });
+  };
+
+  const applyDriveModeSwitch = (target: DriveMode) => {
+    updateBox((b) => {
+      const geo = resolveBoxGeometry(b);
+      return {
+        ...b,
+        driveMode: target,
+        innerInput: target === 'measured' ? b.innerInput : { ...geo.inner },
+        outerInput: target === 'measured' ? b.outerInput : { ...geo.outer },
+      };
+    });
+    setPendingMode(null);
+  };
+
+  const handleTopModeSwitch = (mode: 'linked' | 'measured') => {
+    const target: DriveMode = mode === 'measured' ? 'measured' : lastLinkedMode;
+    if (target === scheme.box.driveMode) {
+      setPendingMode(null);
+      return;
+    }
+    const deltas = previewDriveModeSwitch(scheme.box, target);
+    // 建模数值无变化时直接无感切换，不弹多余确认条
+    if (deltas.length === 0) {
+      applyDriveModeSwitch(target);
+      return;
+    }
+    setPendingMode(target);
+  };
+
+  const LINKED_AXES: Array<{
+    key: 'length' | 'width' | 'height';
+    shortLabel: string;
+    innerAria: string;
+    outerAria: string;
+  }> = [
+    { key: 'length', shortLabel: '长 X', innerAria: '主体内长 (X)', outerAria: '外长 (X)' },
+    { key: 'width', shortLabel: '宽 Y', innerAria: '主体内宽 (Y)', outerAria: '外宽 (Y)' },
+    { key: 'height', shortLabel: '高 Z', innerAria: '主体内高 (Z)', outerAria: '外高 (Z)' },
+  ];
 
   return (
     <div className="cargo-box-panel">
@@ -287,44 +430,30 @@ export function CargoInspector({
             <Segmented
               size="small"
               block
-              value={scheme.box.driveMode}
-              onChange={(v) => {
-                const target = v as DriveMode;
-                if (target !== scheme.box.driveMode) setPendingMode(target);
-              }}
+              value={isMeasuredMode ? 'measured' : 'linked'}
+              onChange={(v) => handleTopModeSwitch(v as 'linked' | 'measured')}
               options={[
-                { label: '内尺寸驱动', value: 'inner' },
-                { label: '外尺寸驱动', value: 'outer' },
-                { label: '实测模式', value: 'measured' },
+                { label: '设计联动', value: 'linked' },
+                { label: '实测录入', value: 'measured' },
               ]}
             />
 
             {pendingMode && (
               <div className="p-2 rounded border border-line bg-surface-3 space-y-1.5 text-caption">
-                <div className="font-medium text-1">切换为「{pendingMode}」预览</div>
-                {modePreviewDeltas.length === 0 ? (
-                  <div className="text-3">当前建模数值无变化</div>
-                ) : (
-                  modePreviewDeltas.map((d) => (
-                    <div key={d.field} className="flex justify-between tabular-nums">
-                      <span>{d.field}</span>
-                      <span>{d.prev} → {d.next} mm</span>
-                    </div>
-                  ))
-                )}
+                <div className="font-medium text-1">
+                  切换为「{pendingMode === 'measured' ? '实测录入' : '设计联动'}」预览
+                </div>
+                {modePreviewDeltas.map((d) => (
+                  <div key={d.field} className="flex justify-between tabular-nums">
+                    <span>{d.field}</span>
+                    <span>{d.prev} → {d.next} mm</span>
+                  </div>
+                ))}
                 <Space size={6}>
                   <Button
                     size="small"
                     type="primary"
-                    onClick={() => {
-                      updateBox((b) => ({
-                        ...b,
-                        driveMode: pendingMode,
-                        innerInput: pendingMode === 'inner' ? { ...boxGeo.inner } : b.innerInput,
-                        outerInput: pendingMode === 'outer' ? { ...boxGeo.outer } : b.outerInput,
-                      }));
-                      setPendingMode(null);
-                    }}
+                    onClick={() => applyDriveModeSwitch(pendingMode)}
                   >
                     确认切换
                   </Button>
@@ -333,23 +462,57 @@ export function CargoInspector({
               </div>
             )}
 
-            {scheme.box.driveMode === 'inner' && (
-              <>
-                <NumRow label="主体内长 (X)" value={scheme.box.innerInput.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, length: v } }))} />
-                <NumRow label="主体内宽 (Y)" value={scheme.box.innerInput.width} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, width: v } }))} />
-                <NumRow label="主体内高 (Z)" value={scheme.box.innerInput.height} min={200} onChange={(v) => updateBox((b) => ({ ...b, innerInput: { ...b.innerInput, height: v } }))} />
-              </>
+            {!isMeasuredMode && (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-caption text-3">
+                  <span>轴向</span>
+                  <span>内尺寸 (mm)</span>
+                  <span>外尺寸 (mm)</span>
+                </div>
+                {LINKED_AXES.map((ax) => {
+                  const axisThick = thicknessSums[ax.key];
+                  return (
+                    <div
+                      key={ax.key}
+                      className="grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-caption"
+                    >
+                      <span className="text-2 font-medium">{ax.shortLabel}</span>
+                      <InputNumber
+                        size="small"
+                        className="w-full"
+                        aria-label={ax.innerAria}
+                        value={Math.round(boxGeo.inner[ax.key])}
+                        min={200}
+                        step={10}
+                        onChange={(v) => {
+                          if (typeof v === 'number' && Number.isFinite(v)) {
+                            handleLinkedInnerChange(ax.key, v);
+                          }
+                        }}
+                      />
+                      <InputNumber
+                        size="small"
+                        className="w-full"
+                        aria-label={ax.outerAria}
+                        value={Math.round(boxGeo.outer[ax.key])}
+                        min={Math.max(300, axisThick + 200)}
+                        step={10}
+                        onChange={(v) => {
+                          if (typeof v === 'number' && Number.isFinite(v)) {
+                            handleLinkedOuterChange(ax.key, v);
+                          }
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+                <div className="text-caption text-3 tabular-nums">
+                  内外双向联动（差值 = 两侧板厚：X {thicknessSums.length} / Y {thicknessSums.width} / Z {thicknessSums.height} mm）
+                </div>
+              </div>
             )}
 
-            {scheme.box.driveMode === 'outer' && (
-              <>
-                <NumRow label="外长 (X)" value={scheme.box.outerInput.length} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, length: v } }))} />
-                <NumRow label="外宽 (Y)" value={scheme.box.outerInput.width} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, width: v } }))} />
-                <NumRow label="外高 (Z)" value={scheme.box.outerInput.height} min={300} onChange={(v) => updateBox((b) => ({ ...b, outerInput: { ...b.outerInput, height: v } }))} />
-              </>
-            )}
-
-            {scheme.box.driveMode === 'measured' && (
+            {isMeasuredMode && (
               <div className="space-y-2">
                 <div className="text-caption text-3">实测内尺寸（mm）</div>
                 <NumRow label="实测内长" value={scheme.box.measuredInner.length} min={200} onChange={(v) => updateBox((b) => ({ ...b, measuredInner: { ...b.measuredInner, length: v } }))} />
@@ -397,20 +560,35 @@ export function CargoInspector({
                 onChange={setLinkDoorsOnBoxResize}
               />
             </div>
-            <div className="text-caption text-3 tabular-nums">
-              建模外廓：{Math.round(boxGeo.outer.length)} × {Math.round(boxGeo.outer.width)} × {Math.round(boxGeo.outer.height)} mm
-            </div>
 
             {detailMode === 'detail' && (
               <>
                 <Divider className="my-2" />
-                <div className="text-caption text-3">六面独立板厚</div>
-                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, front: v } }))} />
-                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, rear: v } }))} />
-                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, left: v } }))} />
-                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, right: v } }))} />
-                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, floor: v } }))} />
-                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => updateBox((b) => ({ ...b, thickness: { ...b.thickness, roof: v } }))} />
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <span className="text-3">六面独立板厚</span>
+                  {!isMeasuredMode && (
+                    <Segmented
+                      size="small"
+                      aria-label="改板厚保持基准"
+                      value={scheme.box.driveMode === 'outer' ? 'outer' : 'inner'}
+                      onChange={(v) => {
+                        const mode = v as 'inner' | 'outer';
+                        setLastLinkedMode(mode);
+                        applyDriveModeSwitch(mode);
+                      }}
+                      options={[
+                        { label: '保内尺寸', value: 'inner' },
+                        { label: '保外尺寸', value: 'outer' },
+                      ]}
+                    />
+                  )}
+                </div>
+                <NumRow label="前板厚" value={scheme.box.thickness.front} min={0} step={5} onChange={(v) => handleThicknessChange('front', v)} />
+                <NumRow label="后板厚" value={scheme.box.thickness.rear} min={0} step={5} onChange={(v) => handleThicknessChange('rear', v)} />
+                <NumRow label="左板厚" value={scheme.box.thickness.left} min={0} step={5} onChange={(v) => handleThicknessChange('left', v)} />
+                <NumRow label="右板厚" value={scheme.box.thickness.right} min={0} step={5} onChange={(v) => handleThicknessChange('right', v)} />
+                <NumRow label="底板厚" value={scheme.box.thickness.floor} min={0} step={5} onChange={(v) => handleThicknessChange('floor', v)} />
+                <NumRow label="顶板厚" value={scheme.box.thickness.roof} min={0} step={5} onChange={(v) => handleThicknessChange('roof', v)} />
               </>
             )}
           </div>

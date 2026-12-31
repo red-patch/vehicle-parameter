@@ -137,4 +137,170 @@ describe('CargoInspector 箱体联动与 XYZ 轴标注', () => {
     expect(screen.getByText('Z 向位置（底↔顶）')).toBeTruthy();
     expect(screen.getByText(/X 向：贴尾壁/)).toBeTruthy();
   });
+
+  it('设计联动下同时显示内外尺寸，直接改外宽与内高双向实时联动且无确认弹窗', () => {
+    const scheme = instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'proj-1', '测试样车');
+    let nextScheme: CargoScheme = scheme;
+
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      nextScheme = fn(nextScheme);
+    });
+
+    const makeProps = (s: CargoScheme) => {
+      const geo = resolveBoxGeometry(s.box);
+      return {
+        scheme: s,
+        boxGeo: geo,
+        openings: s.doors.map((d) => evaluateOpeningMetrics(d, geo)),
+        chassisResult: null,
+        issues: [],
+        selected: { kind: 'box' as const },
+        onUpdate,
+        onSelect: vi.fn(),
+        onMirrorDoor: vi.fn(),
+        onDuplicateDoor: vi.fn(),
+        onDistributeFace: vi.fn(),
+      };
+    };
+
+    const { rerender } = render(<CargoInspector {...makeProps(nextScheme)} />);
+
+    expect(screen.getByText('设计联动')).toBeTruthy();
+    expect(screen.getByText('实测录入')).toBeTruthy();
+    expect(screen.queryByText('内尺寸驱动')).toBeNull();
+    expect(screen.queryByText('外尺寸驱动')).toBeNull();
+
+    const outerWidthInput = screen.getByLabelText('外宽 (Y)');
+    fireEvent.change(outerWidthInput, { target: { value: '1800' } });
+    expect(screen.queryByText('确认切换')).toBeNull();
+    expect(nextScheme.box.driveMode).toBe('outer');
+    expect(nextScheme.box.outerInput.width).toBe(1800);
+    expect(nextScheme.box.innerInput.width).toBe(1700);
+
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    const innerHeightInput = screen.getByLabelText('主体内高 (Z)');
+    fireEvent.change(innerHeightInput, { target: { value: '1950' } });
+    expect(screen.queryByText('确认切换')).toBeNull();
+    expect(nextScheme.box.driveMode).toBe('inner');
+    expect(nextScheme.box.innerInput.height).toBe(1950);
+    expect(nextScheme.box.outerInput.height).toBe(2050);
+  });
+
+  it('详细模式下支持切换改板厚保持基准（保外尺寸 / 保内尺寸）', () => {
+    const scheme = instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'proj-1', '测试样车');
+    let nextScheme: CargoScheme = scheme;
+
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      nextScheme = fn(nextScheme);
+    });
+
+    const makeProps = (s: CargoScheme) => {
+      const geo = resolveBoxGeometry(s.box);
+      return {
+        scheme: s,
+        boxGeo: geo,
+        openings: s.doors.map((d) => evaluateOpeningMetrics(d, geo)),
+        chassisResult: null,
+        issues: [],
+        selected: { kind: 'box' as const },
+        onUpdate,
+        onSelect: vi.fn(),
+        onMirrorDoor: vi.fn(),
+        onDuplicateDoor: vi.fn(),
+        onDistributeFace: vi.fn(),
+      };
+    };
+
+    const { rerender } = render(<CargoInspector {...makeProps(nextScheme)} />);
+    fireEvent.click(screen.getByText('详细'));
+
+    // 切换为保外尺寸，改左板厚 50 → 80：外宽维持 2200，内宽从 2100 降为 2070
+    fireEvent.click(screen.getByText('保外尺寸'));
+    expect(nextScheme.box.driveMode).toBe('outer');
+
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    const thicknessInputs = screen.getAllByDisplayValue('50');
+    // thickness 顺序：前/后/左/右/底/顶
+    fireEvent.change(thicknessInputs[2], { target: { value: '80' } });
+    expect(nextScheme.box.outerInput.width).toBe(2200);
+    expect(nextScheme.box.innerInput.width).toBe(2070);
+
+    // 切回保内尺寸，改右板厚 50 → 70：内宽维持 2070，外宽从 2200 增至 2220
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    fireEvent.click(screen.getByText('保内尺寸'));
+    expect(nextScheme.box.driveMode).toBe('inner');
+
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    const rightThickInputs = screen.getAllByDisplayValue('50');
+    fireEvent.change(rightThickInputs[2], { target: { value: '70' } });
+    expect(nextScheme.box.innerInput.width).toBe(2070);
+    expect(nextScheme.box.outerInput.width).toBe(2220);
+  });
+
+  it('设计联动与实测录入切换：无数值变化直接切换，有差异时弹出预览确认', () => {
+    const scheme = instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'proj-1', '测试样车');
+    let nextScheme: CargoScheme = scheme;
+
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      nextScheme = fn(nextScheme);
+    });
+
+    const makeProps = (s: CargoScheme) => {
+      const geo = resolveBoxGeometry(s.box);
+      return {
+        scheme: s,
+        boxGeo: geo,
+        openings: s.doors.map((d) => evaluateOpeningMetrics(d, geo)),
+        chassisResult: null,
+        issues: [],
+        selected: { kind: 'box' as const },
+        onUpdate,
+        onSelect: vi.fn(),
+        onMirrorDoor: vi.fn(),
+        onDuplicateDoor: vi.fn(),
+        onDistributeFace: vi.fn(),
+      };
+    };
+
+    const { rerender } = render(<CargoInspector {...makeProps(nextScheme)} />);
+
+    // 数值一致 → 实测录入直接切换，不弹预览
+    fireEvent.click(screen.getByText('实测录入'));
+    expect(nextScheme.box.driveMode).toBe('measured');
+    expect(screen.queryByText('确认切换')).toBeNull();
+
+    // 实测内长改为 3550（与 innerInput 3500 不同），先无损切回设计联动（沿用当前建模尺寸 3550），
+    // 再把 innerInput 改回 3400 后切向「实测录入」→ 真实存在建模差异，弹出预览确认
+    nextScheme = {
+      ...nextScheme,
+      box: {
+        ...nextScheme.box,
+        measuredInner: { length: 3550, width: 2100, height: 1900 },
+        measuredOuter: { length: 3650, width: 2200, height: 2000 },
+      },
+    };
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    fireEvent.click(screen.getByText('设计联动'));
+    expect(nextScheme.box.driveMode).toBe('inner');
+    expect(nextScheme.box.innerInput.length).toBe(3550);
+    expect(screen.queryByText('确认切换')).toBeNull();
+
+    nextScheme = {
+      ...nextScheme,
+      box: {
+        ...nextScheme.box,
+        innerInput: { length: 3400, width: 2100, height: 1900 },
+        outerInput: { length: 3500, width: 2200, height: 2000 },
+      },
+    };
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    fireEvent.click(screen.getByText('实测录入'));
+    expect(screen.getByText('确认切换')).toBeTruthy();
+    expect(screen.getByText('主体内长')).toBeTruthy();
+    expect(screen.queryByText('当前建模数值无变化')).toBeNull();
+
+    fireEvent.click(screen.getByText('确认切换'));
+    expect(nextScheme.box.driveMode).toBe('measured');
+    expect(resolveBoxGeometry(nextScheme.box).inner.length).toBe(3550);
+  });
 });
