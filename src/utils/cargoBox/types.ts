@@ -491,11 +491,11 @@ export interface CargoScheme {
   defaultEdgeMarginMm: number;
   /** 容积测算结构拆解与法规红线配置（可选，老方案自动推导） */
   volumeBreakdown?: VolumeBreakdownConfig;
-  /** 参数确定度标注（缺省全为已确定 confirmed，仅记录待定/备注条目） */
+  /** 参数确定度标注（缺省全为常规需求 confirmed；支持 locked 锁死与 uncertain 待定） */
   paramCertainty?: Record<string, ParamCertaintyEntry>;
 }
 
-export type CargoParamCertainty = 'confirmed' | 'uncertain';
+export type CargoParamCertainty = 'confirmed' | 'locked' | 'uncertain';
 
 export interface ParamCertaintyEntry {
   status: CargoParamCertainty;

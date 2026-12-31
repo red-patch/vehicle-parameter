@@ -252,4 +252,16 @@ it('标为待定的板厚与门沿在横剖用橙色虚线、斜纹与 ? 标记�
   expect(uncSvg).toContain('url(#uncertain)');
   expect(uncSvg).toContain('橙色虚线 = 待定尺寸');
   expect(uncSvg).toContain('差值 -20?');
+
+  // 标为锁死的尺寸用蓝实线 [锁] 标记，且仅锁死时不增加第 3 个 pattern
+  s.paramCertainty = {
+    'box.outer.width': { status: 'locked' },
+    'box.floorHeightMm': { status: 'locked' },
+  };
+  const lockSvg = buildCargoOrthoSvg(s, 'section_x', { preset: 'detailed', slice: { axis: 'x', positionMm: 600 } });
+  const lockDoc = new DOMParser().parseFromString(lockSvg, 'image/svg+xml');
+  expect(lockDoc.querySelector('parsererror')).toBeNull();
+  expect(lockDoc.querySelectorAll('pattern')).toHaveLength(2);
+  expect(lockSvg).toContain('蓝实线 [锁] = 锁死');
+  expect(lockSvg).toContain('[锁]');
 });

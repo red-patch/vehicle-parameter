@@ -22,8 +22,9 @@ import {
   buildDockFitTransferFromCargoBox,
   distributeDoorsEvenly,
   getFaceDimensions,
-  hasAnyUncertainParam,
+  hasAnyAnnotatedParam,
   instantiateSchemeFromTemplate,
+  listLockedParams,
   listUncertainParams,
   BUILTIN_CARGO_TEMPLATES,
   mirrorDoorOpening,
@@ -523,24 +524,38 @@ export default function CargoBoxLab({ active, compact = false }: CargoBoxLabProp
                           透视箱体
                         </Button>
                       </Tooltip>
-                      {hasAnyUncertainParam(scheme) && (
-                        <Checkbox
-                          checked={scheme.layerVisibility.highlightUncertain !== false}
-                          onChange={(e) =>
-                            st.updateActiveScheme((p) => ({
-                              ...p,
-                              layerVisibility: {
-                                ...p.layerVisibility,
-                                highlightUncertain: e.target.checked,
-                              },
-                            }))
-                          }
-                        >
-                          <span className="text-caption text-warning-text font-medium">
-                            待定高亮 ({listUncertainParams(scheme, st.boxGeo).length})
-                          </span>
-                        </Checkbox>
-                      )}
+                      {hasAnyAnnotatedParam(scheme) && (() => {
+                        const lCnt = listLockedParams(scheme, st.boxGeo).length;
+                        const uCnt = listUncertainParams(scheme, st.boxGeo).length;
+                        const label =
+                          lCnt > 0 && uCnt > 0
+                            ? `状态高亮 (锁${lCnt}/待${uCnt})`
+                            : lCnt > 0
+                              ? `锁死高亮 (${lCnt})`
+                              : `待定高亮 (${uCnt})`;
+                        return (
+                          <Checkbox
+                            checked={scheme.layerVisibility.highlightUncertain !== false}
+                            onChange={(e) =>
+                              st.updateActiveScheme((p) => ({
+                                ...p,
+                                layerVisibility: {
+                                  ...p.layerVisibility,
+                                  highlightUncertain: e.target.checked,
+                                },
+                              }))
+                            }
+                          >
+                            <span
+                              className={`text-caption font-medium ${
+                                uCnt > 0 ? 'text-warning-text' : 'text-brand'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                          </Checkbox>
+                        );
+                      })()}
                     </Space>
                   )}
                   chassis={st.viewMode === '3d' && st.previewMode === 'vehicle' && (

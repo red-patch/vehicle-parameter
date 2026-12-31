@@ -777,6 +777,7 @@ export function summarizeCargoScheme(scheme: CargoScheme) {
         })),
         envObjectCount: scheme.envObjects.length,
         chassisPreviewEnabled: scheme.chassisPreview.enabled,
+        lockedCount: Object.values(scheme.paramCertainty ?? {}).filter(e => e?.status === 'locked').length,
         uncertainCount: Object.values(scheme.paramCertainty ?? {}).filter(e => e?.status === 'uncertain').length,
     };
 }

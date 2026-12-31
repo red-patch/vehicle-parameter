@@ -145,6 +145,16 @@
   color: var(--warning-text);
 }
 
+.cargo-certainty-btn.is-locked {
+  opacity: 1;
+  border-style: solid;
+  border-color: var(--brand);
+  background: var(--brand-weak);
+  color: var(--brand);
+  font-weight: 600;
+  gap: 2px;
+}
+
 .cargo-certainty-btn.is-uncertain {
   opacity: 1;
   border-style: dashed;
@@ -152,6 +162,13 @@
   background: var(--warning-weak);
   color: var(--warning-text);
   font-weight: 600;
+}
+
+.cargo-param-locked-row {
+  padding-left: 6px;
+  border-left: 2px solid var(--brand);
+  background: var(--brand-weak);
+  border-radius: 4px;
 }
 
 .cargo-param-uncertain-row {
@@ -168,6 +185,12 @@
   background: var(--warning-weak);
 }
 
+.cargo-inference-card.is-locked-only {
+  border-style: solid;
+  border-color: var(--brand);
+  background: var(--brand-weak);
+}
+
 .cargo-inference-item {
   padding: 6px 8px;
   border-radius: 6px;
@@ -177,6 +200,20 @@
 
 .cargo-inference-item.is-danger {
   border-color: var(--danger);
+}
+
+.cargo-locked-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--brand);
+  background: var(--brand-weak);
+  color: var(--brand);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .cargo-uncertain-tag {

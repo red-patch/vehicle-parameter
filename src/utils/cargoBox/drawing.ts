@@ -1,7 +1,12 @@
 import { compactLabels, memberSchedule } from './sectionLabels';
 import { drawChains, sectionChains } from './sectionChains';
 import { drawFace, finishes, type DrawingOptions } from './projection';
-import { hasAnyUncertainParam, listUncertainParams } from './paramCertainty';
+import {
+  hasAnyLockedParam,
+  hasAnyUncertainParam,
+  listLockedParams,
+  listUncertainParams,
+} from './paramCertainty';
 import { getCargoPalette } from '../../design-tokens';
 import { draftingTools, mm, pair, shorten } from './dimensionLines';
 import { drawSection } from './sectionDrawing';
@@ -120,7 +125,9 @@ export function buildDrawingSvg(
     parts.push('</pattern>');
   }
   const hasUnc = hasAnyUncertainParam(scheme);
+  const hasLocked = hasAnyLockedParam(scheme);
   const uncCount = hasUnc ? listUncertainParams(scheme, geo).length : 0;
+  const lockedCount = hasLocked ? listLockedParams(scheme, geo).length : 0;
   if (hasUnc) {
     parts.push('<pattern id="uncertain" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">');
     rect(0, 0, 8, 8, pal.obstacleFill);
@@ -214,13 +221,16 @@ export function buildDrawingSvg(
       summary,
       scheme,
     );
-    if (dims && hasUnc) {
+    if (dims && (hasUnc || hasLocked)) {
+      const legendParts: string[] = [];
+      if (hasLocked) legendParts.push(`蓝实线 [锁] = 锁死（${lockedCount} 项）`);
+      if (hasUnc) legendParts.push(`橙色虚线 = 待定尺寸（${uncCount} 项）`);
       text(
         summary ? 1220 : 1222,
         summary ? 80 : 108,
-        `橙色虚线 = 待定尺寸（${uncCount} 项）`,
+        legendParts.join('  ·  '),
         14,
-        pal.warnStroke,
+        hasUnc ? pal.warnStroke : pal.doorSelected,
         'end',
         600,
       );

@@ -144,6 +144,7 @@ export interface AlignmentTableCell {
   deltaFromRef: number | null;
   formulaNote?: string;
   status?: 'pass' | 'fail' | 'unset';
+  isLocked?: boolean;
   isUncertain?: boolean;
   isAffectedByUncertain?: boolean;
 }
@@ -928,6 +929,7 @@ export function buildAlignmentTable(
     vehicleHeight: { derived: ['box.floorHeightMm', 'box.inner.height', 'volume.roofBeamMm', 'volume.roofCorrugationMm', 'box.thickness.roof'] },
   };
   const isUnc = (s: CargoScheme, k: string) => s.paramCertainty?.[k]?.status === 'uncertain';
+  const isLocked = (s: CargoScheme, k: string) => s.paramCertainty?.[k]?.status === 'locked';
 
   const makeRow = (
     key: BreakdownItemKey,
@@ -961,6 +963,7 @@ export function buildAlignmentTable(
           ? est.checks.find((c) => c.key === options.checkKey && c.status !== 'unset')
           : undefined;
         const isUncertain = cm?.direct?.some((k) => isUnc(scheme, k)) ?? false;
+        const cellLocked = !isUncertain && (cm?.direct?.some((k) => isLocked(scheme, k)) ?? false);
         const isAffectedByUncertain = cm?.derived?.some((k) => isUnc(scheme, k)) ?? false;
         return {
           schemeId: scheme.id,
@@ -969,6 +972,7 @@ export function buildAlignmentTable(
           valueText: `${val.toFixed(digits)}${delta !== null ? fmtSigned(delta, digits) : ''}`,
           formulaNote: options?.formula?.(est),
           status: ck?.status,
+          ...(cellLocked ? { isLocked: true } : {}),
           ...(isUncertain ? { isUncertain: true } : {}),
           ...(isAffectedByUncertain ? { isAffectedByUncertain: true } : {}),
         };
@@ -1058,7 +1062,7 @@ export function formatAlignmentMarkdown(table: AlignmentTableData): string {
     const priority = row.priority === 'none' ? '/' : row.priority;
     const cells = row.cells.map((cell) => {
       const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
-      const suffix = cell.isUncertain ? ' [待定]' : '';
+      const suffix = cell.isUncertain ? ' [待定]' : cell.isLocked ? ' [锁死]' : '';
       const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
       return `${prefix}${base}${suffix}`;
     });
@@ -1084,7 +1088,7 @@ export function formatAlignmentTsv(table: AlignmentTableData): string {
     const priority = row.priority === 'none' ? '/' : row.priority;
     const cells = row.cells.map((cell) => {
       const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
-      const suffix = cell.isUncertain ? ' [待定]' : '';
+      const suffix = cell.isUncertain ? ' [待定]' : cell.isLocked ? ' [锁死]' : '';
       const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
       return `${prefix}${base}${suffix}`;
     });

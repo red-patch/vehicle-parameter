@@ -154,7 +154,9 @@ export function CargoAlignmentTable({
                         ? 'text-danger font-medium'
                         : cell.isUncertain
                           ? 'text-warning-text font-medium'
-                          : 'text-1'
+                          : cell.isLocked
+                            ? 'text-brand font-medium'
+                            : 'text-1'
                     }`}
                   >
                     {row.key === 'overallStatus' ? (
@@ -174,6 +176,7 @@ export function CargoAlignmentTable({
                         <div>
                           {!cell.isUncertain && cell.isAffectedByUncertain ? '~' : ''}
                           {cell.valueText}
+                          {cell.isLocked && <span className="cargo-locked-tag">锁死</span>}
                           {cell.isUncertain && <span className="cargo-uncertain-tag">待定</span>}
                         </div>
                         {cell.formulaNote && (

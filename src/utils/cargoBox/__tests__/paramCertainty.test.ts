@@ -5,13 +5,16 @@ import {
   applyVolumeBreakdownToScheme,
   buildAlignmentTable,
   BUILTIN_CARGO_TEMPLATES,
+  clearAllParamCertainty,
   clearAllUncertainParams,
+  cycleParamCertainty,
   formatAlignmentMarkdown,
   formatAlignmentTsv,
   getParamCertainty,
   getQuickThicknessAndFrameKeys,
   inferUncertainParams,
   instantiateSchemeFromTemplate,
+  isParamLocked,
   resolveBoxGeometry,
   setParamCertainty,
   setParamCertaintyBatch,
@@ -234,5 +237,65 @@ describe('参数确定度（已定 / 待定）与自动推算引擎', () => {
     const item = inferUncertainParams(s).items.find((i) => i.id === 'y-linked-budget');
     expect(item).toBeTruthy();
     expect(item?.title).toContain('左板厚 + 右板厚合计 100 mm');
+  });
+
+  it('三态循环（需求 → 锁死 → 待定 → 需求）与硬锁防破坏保护', () => {
+    let s = makeBaseScheme();
+    s = {
+      ...s,
+      box: {
+        ...s.box,
+        driveMode: 'outer',
+        outerInput: { ...s.box.outerInput, width: 1800 },
+        innerInput: { ...s.box.innerInput, width: 1700 },
+        thickness: { ...s.box.thickness, left: 50, right: 50 },
+      },
+    };
+
+    // 三态循环：confirmed → locked → uncertain → confirmed
+    const s1 = cycleParamCertainty(s, 'box.outer.width');
+    expect(getParamCertainty(s1, 'box.outer.width')).toBe('locked');
+    expect(isParamLocked(s1, 'box.outer.width')).toBe(true);
+    const s2 = cycleParamCertainty(s1, 'box.outer.width');
+    expect(getParamCertainty(s2, 'box.outer.width')).toBe('uncertain');
+    const s3 = cycleParamCertainty(s2, 'box.outer.width');
+    expect(getParamCertainty(s3, 'box.outer.width')).toBe('confirmed');
+
+    // 直接改已锁死的外宽被拒绝
+    const directBlocked = applyCertaintyAwareAxisEdit(s1, { kind: 'outer', axis: 'width', value: 1900 });
+    expect(directBlocked.scheme).toBe(s1);
+    expect(directBlocked.warning).toContain('已锁死');
+
+    // 外宽 1800 锁死（即便板厚仍为常规未标待定），改内宽 1730 → 锁死外宽并自动调板厚为 35/35
+    const autoFromLock = applyCertaintyAwareAxisEdit(s1, { kind: 'inner', axis: 'width', value: 1730 });
+    const gAuto = resolveBoxGeometry(autoFromLock.scheme.box);
+    expect(gAuto.outer.width).toBe(1800);
+    expect(gAuto.inner.width).toBe(1730);
+    expect(gAuto.thickness.left).toBe(35);
+    expect(gAuto.thickness.right).toBe(35);
+    expect(autoFromLock.autoAdjustedNote).toContain('外宽 1800 已锁死');
+
+    // 外宽 + 左右板厚全部锁死 → 改内宽被坚决拒绝，外宽不被破坏
+    const allLocked = setParamCertaintyBatch(
+      s1,
+      ['box.thickness.left', 'box.thickness.right'],
+      'locked',
+    );
+    const blocked = applyCertaintyAwareAxisEdit(allLocked, { kind: 'inner', axis: 'width', value: 1730 });
+    expect(blocked.scheme).toBe(allLocked);
+    expect(blocked.warning).toContain('均已锁死');
+    expect(resolveBoxGeometry(blocked.scheme.box).outer.width).toBe(1800);
+
+    // applyInferredValues 绝不修改锁死字段；对齐表输出 [锁死]
+    const withLockedHeight = setParamCertainty(s1, 'box.floorHeightMm', 'locked');
+    const inferred = applyInferredValues(withLockedHeight, { 'box.floorHeightMm': 999 });
+    expect(inferred.box.floorHeightMm).toBe(withLockedHeight.box.floorHeightMm);
+    expect(inferUncertainParams(withLockedHeight).lockedCount).toBe(2);
+
+    const md = formatAlignmentMarkdown(buildAlignmentTable([withLockedHeight], withLockedHeight.id));
+    expect(md).toContain('[锁死]');
+
+    const reset = clearAllParamCertainty(withLockedHeight);
+    expect(inferUncertainParams(reset).lockedCount).toBe(0);
   });
 });

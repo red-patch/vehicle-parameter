@@ -355,4 +355,46 @@ describe('CargoInspector 箱体联动与 XYZ 轴标注', () => {
     rerender(<CargoInspector {...makeProps(nextScheme)} />);
     expect(screen.getByText(/外宽 1800 已定 → 已自动将待定左\/右板厚调为 35 \/ 35 mm/)).toBeTruthy();
   });
+
+  it('单击参数状态按钮切为「锁死」并禁用对应输入框，再点切为「待定」恢复可编辑', () => {
+    const base = instantiateSchemeFromTemplate(BUILTIN_CARGO_TEMPLATES[0], 'proj-1', '测试样车');
+    let nextScheme: CargoScheme = base;
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      nextScheme = fn(nextScheme);
+    });
+
+    const makeProps = (s: CargoScheme) => {
+      const geo = resolveBoxGeometry(s.box);
+      return {
+        scheme: s,
+        boxGeo: geo,
+        openings: s.doors.map((d) => evaluateOpeningMetrics(d, geo)),
+        chassisResult: null,
+        issues: [],
+        selected: { kind: 'box' as const },
+        onUpdate,
+        onSelect: vi.fn(),
+        onMirrorDoor: vi.fn(),
+        onDuplicateDoor: vi.fn(),
+        onDistributeFace: vi.fn(),
+      };
+    };
+
+    const { rerender } = render(<CargoInspector {...makeProps(nextScheme)} />);
+    const toggleBtn = screen.getByLabelText('外宽 (Y)确定状态');
+    const outerWidthInput = screen.getByLabelText('外宽 (Y)') as HTMLInputElement;
+    expect(outerWidthInput.disabled).toBe(false);
+
+    // 点 1 次 → 锁死，输入框禁用
+    fireEvent.click(toggleBtn);
+    expect(nextScheme.paramCertainty?.['box.outer.width']?.status).toBe('locked');
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    expect((screen.getByLabelText('外宽 (Y)') as HTMLInputElement).disabled).toBe(true);
+
+    // 点第 2 次 → 待定，恢复可编辑
+    fireEvent.click(screen.getByLabelText('外宽 (Y)确定状态'));
+    expect(nextScheme.paramCertainty?.['box.outer.width']?.status).toBe('uncertain');
+    rerender(<CargoInspector {...makeProps(nextScheme)} />);
+    expect((screen.getByLabelText('外宽 (Y)') as HTMLInputElement).disabled).toBe(false);
+  });
 });

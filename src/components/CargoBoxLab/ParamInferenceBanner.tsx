@@ -1,4 +1,4 @@
-// 自动推算与待定参数汇总提示条：白盒展示工程恒等式推导，支持一键采纳或采纳并标定为已确定
+// 三态参数（锁死 / 待定 / 需求）汇总与自动推算提示条：白盒展示工程恒等式推导，支持一键采纳
 
 import { useMemo } from 'react';
 import { Button, Space, message } from 'antd';
@@ -6,7 +6,7 @@ import { CheckOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import StatusDot from '../common/StatusDot';
 import {
   applyInferredValues,
-  clearAllUncertainParams,
+  clearAllParamCertainty,
   inferUncertainParams,
   type CargoScheme,
   type ParamInferenceItem,
@@ -28,35 +28,54 @@ export function ParamInferenceBanner({
 }: ParamInferenceBannerProps) {
   const report = useMemo(() => inferUncertainParams(scheme, boxGeo), [scheme, boxGeo]);
 
-  if (report.uncertainCount === 0 && report.items.length === 0) {
+  if (report.uncertainCount === 0 && report.lockedCount === 0 && report.items.length === 0) {
     return null;
   }
 
   const handleApply = (item: ParamInferenceItem, markConfirmed: boolean) => {
     if (!item.suggestedValues) return;
     onUpdateScheme((prev) => applyInferredValues(prev, item.suggestedValues!, { markConfirmed }));
-    message.success(markConfirmed ? `已采纳并标为已定：${item.title}` : `已采纳推算值：${item.title}`);
+    message.success(markConfirmed ? `已采纳并恢复为需求：${item.title}` : `已采纳推算值：${item.title}`);
   };
 
+  const hasDanger = report.items.some((i) => i.severity === 'danger');
+  const lockedOnly = report.uncertainCount === 0 && report.lockedCount > 0 && !hasDanger;
+
   return (
-    <div className="cargo-inference-card" role="region" aria-label="待定参数自动推算">
+    <div
+      className={`cargo-inference-card${lockedOnly ? ' is-locked-only' : ''}`}
+      role="region"
+      aria-label="待定参数自动推算"
+    >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <StatusDot tone={report.items.some((i) => i.severity === 'danger') ? 'danger' : 'warning'}>
-          <span className="font-medium">
-            {report.uncertainCount > 0 ? `待确认尺寸 ${report.uncertainCount} 项` : '参数约束冲突提示'}
-          </span>
-        </StatusDot>
-        {report.uncertainCount > 0 && (
+        <Space size={8} wrap>
+          {report.lockedCount > 0 && (
+            <StatusDot tone="info">
+              <span className="font-medium">已锁死 {report.lockedCount} 项</span>
+            </StatusDot>
+          )}
+          {report.uncertainCount > 0 && (
+            <StatusDot tone={hasDanger ? 'danger' : 'warning'}>
+              <span className="font-medium">待确认 {report.uncertainCount} 项</span>
+            </StatusDot>
+          )}
+          {report.lockedCount === 0 && report.uncertainCount === 0 && hasDanger && (
+            <StatusDot tone="danger">
+              <span className="font-medium">参数约束冲突提示</span>
+            </StatusDot>
+          )}
+        </Space>
+        {(report.uncertainCount > 0 || report.lockedCount > 0) && (
           <Button
             size="small"
             type="link"
             className="px-1 h-auto text-caption"
             onClick={() => {
-              onUpdateScheme((prev) => clearAllUncertainParams(prev));
-              message.success('已将全部参数标回已确定');
+              onUpdateScheme((prev) => clearAllParamCertainty(prev));
+              message.success('已全部恢复为常规需求');
             }}
           >
-            全部标为已定
+            全部恢复常规
           </Button>
         )}
       </div>
@@ -95,7 +114,9 @@ export function ParamInferenceBanner({
         </div>
       ) : (
         <div className="text-caption text-3 mt-1">
-          图纸与 3D 已用橙色虚线高亮待定项；设置外廓/车高/门框红线后将自动反推允许上限。
+          {lockedOnly
+            ? '锁死项已禁改防误触；调整同轴其他尺寸时将优先保持锁死项不动，自动调节未锁板厚。'
+            : '图纸与 3D 已区分蓝实线（锁死）与橙虚线（待定）；设外廓/车高/门框红线后将自动反推允许上限。'}
         </div>
       )}
     </div>

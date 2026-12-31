@@ -1,5 +1,12 @@
 import { compactLabels, labelPositions } from './sectionLabels';
-import { isDoorFrameUncertain, isFaceUncertain, isParamUncertain } from './paramCertainty';
+import {
+  isDoorFrameLocked,
+  isDoorFrameUncertain,
+  isFaceLocked,
+  isFaceUncertain,
+  isParamLocked,
+  isParamUncertain,
+} from './paramCertainty';
 import type { ExpandedSolid } from './measurements';
 import type { evaluateOpeningMetrics, getStaticClearUv } from './doorKinematics';
 import type { CargoScheme, DoorOpening, ResolvedBoxGeometry, SectionResult, WallFace } from './types';
@@ -89,6 +96,9 @@ export function drawSection(
     const uncertain = frame
       ? Boolean(scheme?.doors.some((d) => d.face === face && isDoorFrameUncertain(scheme, d.id)))
       : isFaceUncertain(scheme, face);
+    const locked = !uncertain && (frame
+      ? Boolean(scheme?.doors.some((d) => d.face === face && isDoorFrameLocked(scheme, d.id)))
+      : isFaceLocked(scheme, face));
     if (uncertain) {
       parts.push('<g stroke-dasharray="5 3">');
       rect(
@@ -108,9 +118,9 @@ export function drawSection(
       Y(high - sec.vOrigin),
       (end - start) * scale,
       (high - low) * scale,
-      frame ? pal.frame : steel,
-      pal.panelEdge,
-      1.3,
+      locked ? pal.doorSelectedFill : frame ? pal.frame : steel,
+      locked ? pal.doorSelected : pal.panelEdge,
+      locked ? 2 : 1.3,
     );
   };
   const before = axis === 'x' ? t.left : sec.uOrigin > 0 ? 0 : t.front;
@@ -136,23 +146,26 @@ export function drawSection(
 
   if (axis !== 'z') {
     const floorUnc = isFaceUncertain(scheme, 'floor');
+    const floorLocked = !floorUnc && isFaceLocked(scheme, 'floor');
     if (floorUnc) parts.push('<g stroke-dasharray="5 3">');
     rect(
       X(-before),
       y,
       (w + before + after) * scale,
       t.floor * scale,
-      floorUnc ? 'url(#uncertain)' : steel,
-      floorUnc ? pal.warnStroke : pal.panelEdge,
-      floorUnc ? 1.6 : 1.4,
+      floorUnc ? 'url(#uncertain)' : floorLocked ? pal.doorSelectedFill : steel,
+      floorUnc ? pal.warnStroke : floorLocked ? pal.doorSelected : pal.panelEdge,
+      floorUnc || floorLocked ? 1.8 : 1.4,
     );
     if (floorUnc) parts.push('</g>');
     // 凸显货台面（花纹地板上表面 Z = 0）
+    const platUnc = isParamUncertain(scheme, 'box.floorHeightMm');
+    const platLocked = isParamLocked(scheme, 'box.floorHeightMm');
     path(
       `M${x} ${y}H${right}`,
-      isParamUncertain(scheme, 'box.floorHeightMm') ? pal.warnStroke : pal.panelEdge,
-      isParamUncertain(scheme, 'box.floorHeightMm') ? '6 3' : '',
-      2.4,
+      platUnc ? pal.warnStroke : platLocked ? pal.doorSelected : pal.panelEdge,
+      platUnc ? '6 3' : '',
+      platLocked ? 2.8 : 2.4,
     );
     // 在剖切门洞所在侧绘制门檐下沉台阶或上凸门槛高亮轮廓
     for (const d of cutDoorsOnSide) {
@@ -306,30 +319,60 @@ export function drawSection(
 
   // 内尺寸在上、左。蓝色净距从真正限制通道的两个端点引出。
   const inset = 34;
-  const wUnc = isParamUncertain(scheme, axis === 'x' ? 'box.inner.width' : 'box.inner.length');
-  const hUnc = isParamUncertain(scheme, axis === 'z' ? 'box.inner.width' : 'box.inner.height');
-  dimension(x, top, w * scale, false, format(w) + (wUnc ? '?' : ''), -inset, wUnc ? pal.warnStroke : pal.dimLine, size);
-  dimension(x, y, h * scale, true, format(h) + (hUnc ? '?' : ''), -inset, hUnc ? pal.warnStroke : pal.dimLine, size);
+  const wKey = axis === 'x' ? 'box.inner.width' : 'box.inner.length';
+  const hKey = axis === 'z' ? 'box.inner.width' : 'box.inner.height';
+  const owKey = axis === 'x' ? 'box.outer.width' : 'box.outer.length';
+  const ohKey = axis === 'z' ? 'box.outer.width' : 'box.outer.height';
+  const wUnc = isParamUncertain(scheme, wKey);
+  const wLocked = isParamLocked(scheme, wKey);
+  const hUnc = isParamUncertain(scheme, hKey);
+  const hLocked = isParamLocked(scheme, hKey);
+  dimension(
+    x,
+    top,
+    w * scale,
+    false,
+    format(w) + (wUnc ? '?' : wLocked ? ' [锁]' : ''),
+    -inset,
+    wUnc ? pal.warnStroke : wLocked ? pal.doorSelected : pal.dimLine,
+    size,
+  );
+  dimension(
+    x,
+    y,
+    h * scale,
+    true,
+    format(h) + (hUnc ? '?' : hLocked ? ' [锁]' : ''),
+    -inset,
+    hUnc ? pal.warnStroke : hLocked ? pal.doorSelected : pal.dimLine,
+    size,
+  );
   if (detail) {
     const outerWidth = w + before + after;
     const outerHeight = h + below + above;
+    const owLocked = isParamLocked(scheme, owKey);
+    const ohLocked = isParamLocked(scheme, ohKey);
     const owUnc =
-      wUnc ||
-      isFaceUncertain(scheme, axis === 'x' ? 'left' : 'front') ||
-      isFaceUncertain(scheme, axis === 'x' ? 'right' : 'rear');
+      !owLocked &&
+      (isParamUncertain(scheme, owKey) ||
+        wUnc ||
+        isFaceUncertain(scheme, axis === 'x' ? 'left' : 'front') ||
+        isFaceUncertain(scheme, axis === 'x' ? 'right' : 'rear'));
     const ohUnc =
-      hUnc ||
-      isFaceUncertain(scheme, axis === 'z' ? 'left' : 'floor') ||
-      isFaceUncertain(scheme, axis === 'z' ? 'right' : 'roof');
+      !ohLocked &&
+      (isParamUncertain(scheme, ohKey) ||
+        hUnc ||
+        isFaceUncertain(scheme, axis === 'z' ? 'left' : 'floor') ||
+        isFaceUncertain(scheme, axis === 'z' ? 'right' : 'roof'));
     if (before && after)
       dimension(
         X(-before),
         Y(h + above),
         outerWidth * scale,
         false,
-        format(outerWidth) + (owUnc ? '?' : ''),
+        format(outerWidth) + (owUnc ? '?' : owLocked ? ' [锁]' : ''),
         -70 + above * scale,
-        owUnc ? pal.warnStroke : pal.dimLine,
+        owUnc ? pal.warnStroke : owLocked ? pal.doorSelected : pal.dimLine,
         17,
       );
     dimension(
@@ -337,9 +380,9 @@ export function drawSection(
       Y(-below),
       outerHeight * scale,
       true,
-      format(outerHeight) + (ohUnc ? '?' : ''),
+      format(outerHeight) + (ohUnc ? '?' : ohLocked ? ' [锁]' : ''),
       -70 + before * scale,
-      ohUnc ? pal.warnStroke : pal.dimLine,
+      ohUnc ? pal.warnStroke : ohLocked ? pal.doorSelected : pal.dimLine,
       17,
     );
     // 短尺寸从构件边界引出，竖向链沿实际安装侧排布。
@@ -438,8 +481,12 @@ export function drawSection(
       const isDrop = sillMm < 0;
       const isRaise = sillMm > 0;
       const platUnc = isParamUncertain(scheme, 'box.floorHeightMm');
+      const platLocked = isParamLocked(scheme, 'box.floorHeightMm');
       const sillUnc = isDoorFrameUncertain(scheme, d.id, 'sill');
-      const diffColor = sillUnc || platUnc ? pal.warnStroke : pal.measureHighlight;
+      const sillLocked = isDoorFrameLocked(scheme, d.id, 'sill');
+      const platTag = platUnc ? '?' : platLocked ? ' [锁]' : '';
+      const sillTag = sillUnc ? '?' : sillLocked ? ' [锁]' : '';
+      const diffColor = sillUnc || platUnc ? pal.warnStroke : sillLocked || platLocked ? pal.doorSelected : pal.measureHighlight;
       const edgeThick = Math.max((atRight ? after : before) * scale, 10);
       const lipY = isDrop
         ? y + Math.max(Math.abs(sillMm) * scale, 14)
@@ -454,7 +501,7 @@ export function drawSection(
       const anchor = atRight ? 'start' : 'end';
 
       // 货台面与门檐面两条水平延伸虚线 + 竖向差值双端标尺
-      path(`M${atRight ? right : x} ${y}H${markerX + (atRight ? 4 : -4)}`, platUnc ? pal.warnStroke : pal.dimLine, '4 3', 1);
+      path(`M${atRight ? right : x} ${y}H${markerX + (atRight ? 4 : -4)}`, platUnc ? pal.warnStroke : platLocked ? pal.doorSelected : pal.dimLine, '4 3', 1);
       if (isDrop || isRaise) {
         path(`M${extFromX} ${lipY}H${markerX + (atRight ? 4 : -4)}`, diffColor, '4 3', 1);
         path(
@@ -464,13 +511,13 @@ export function drawSection(
           1.6,
         );
         const topLabelY = Math.min(y, lipY);
-        text(textX, topLabelY + 4, `货台 ${platMm}${platUnc ? '?' : ''}`, 13.5, platUnc ? pal.warnStroke : pal.dimLine, anchor, 600);
+        text(textX, topLabelY + 4, `货台 ${platMm}${platTag}`, 13.5, platUnc ? pal.warnStroke : platLocked ? pal.doorSelected : pal.dimLine, anchor, 600);
         text(
           textX,
           topLabelY + 21,
-          (isDrop ? `门檐 ${lipElevMm}` : `门檐 +${sillRounded}`) + (sillUnc ? '?' : ''),
+          (isDrop ? `门檐 ${lipElevMm}` : `门檐 +${sillRounded}`) + sillTag,
           13.5,
-          sillUnc ? pal.warnStroke : pal.textPrimary,
+          sillUnc ? pal.warnStroke : sillLocked ? pal.doorSelected : pal.textPrimary,
           anchor,
           600,
         );
@@ -484,17 +531,18 @@ export function drawSection(
           700,
         );
       } else {
-        text(textX, y + 4, `货台 ${platMm}${platUnc ? '?' : ''}`, 13.5, platUnc ? pal.warnStroke : pal.dimLine, anchor, 600);
-        text(textX, y + 21, `门檐齐平 (差 0${sillUnc ? '?' : ''})`, 13, sillUnc ? pal.warnStroke : pal.textSecondary, anchor, 500);
+        text(textX, y + 4, `货台 ${platMm}${platTag}`, 13.5, platUnc ? pal.warnStroke : platLocked ? pal.doorSelected : pal.dimLine, anchor, 600);
+        text(textX, y + 21, `门檐齐平 (差 0${sillTag})`, 13, sillUnc ? pal.warnStroke : sillLocked ? pal.doorSelected : pal.textSecondary, anchor, 500);
       }
     }
 
     // 未切到任何门洞时，在货台下方右侧/居中放简洁货台标高基准（避免与 detail 中心净空文本重合）
     if (labeledSides.size === 0 && axis === 'x') {
       const platUnc = isParamUncertain(scheme, 'box.floorHeightMm');
+      const platLocked = isParamLocked(scheme, 'box.floorHeightMm');
       const datumX = x + Math.min(36, (w * scale) / 4);
-      path(`M${datumX} ${y}l-5 -9h10Z`, platUnc ? pal.warnStroke : pal.dimLine, '', 1.1);
-      text(datumX + 10, y - 4, `货台 ${platMm}${platUnc ? '?' : ''}`, 13.5, platUnc ? pal.warnStroke : pal.dimLine, 'start', 600);
+      path(`M${datumX} ${y}l-5 -9h10Z`, platUnc ? pal.warnStroke : platLocked ? pal.doorSelected : pal.dimLine, '', 1.1);
+      text(datumX + 10, y - 4, `货台 ${platMm}${platUnc ? '?' : platLocked ? ' [锁]' : ''}`, 13.5, platUnc ? pal.warnStroke : platLocked ? pal.doorSelected : pal.dimLine, 'start', 600);
     }
   }
 

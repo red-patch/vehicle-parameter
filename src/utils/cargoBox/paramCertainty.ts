@@ -40,6 +40,7 @@ export interface ParamInferenceItem {
 
 export interface ParamInferenceReport {
   uncertainCount: number;
+  lockedCount: number;
   items: ParamInferenceItem[];
 }
 
@@ -54,7 +55,9 @@ export type DerivedMetricKind =
   | 'innerHeight';
 
 function rawStatus(scheme: CargoScheme, key: string): CargoParamCertainty {
-  return scheme.paramCertainty?.[key]?.status === 'uncertain' ? 'uncertain' : 'confirmed';
+  const s = scheme.paramCertainty?.[key]?.status;
+  if (s === 'locked' || s === 'uncertain') return s;
+  return 'confirmed';
 }
 
 function linkedDoorId(scheme: CargoScheme): string | null {
@@ -68,29 +71,37 @@ function roundMm(val: number): number {
   return Math.round(val);
 }
 
-/** 读取参数确定度，自动处理顶板（顶横梁/瓦楞）与关联门洞（上梁/门沿）互通 */
+/** 读取参数三态（confirmed 常规需求 / locked 锁死 / uncertain 待定），自动处理顶板与关联门洞互通 */
 export function getParamCertainty(scheme: CargoScheme, key: string): CargoParamCertainty {
-  if (rawStatus(scheme, key) === 'uncertain') return 'uncertain';
+  const direct = rawStatus(scheme, key);
+  if (direct !== 'confirmed') return direct;
   if (key === 'box.thickness.roof') {
-    if (rawStatus(scheme, 'volume.roofBeamMm') === 'uncertain') return 'uncertain';
-    if (rawStatus(scheme, 'volume.roofCorrugationMm') === 'uncertain') return 'uncertain';
+    const beam = rawStatus(scheme, 'volume.roofBeamMm');
+    const corr = rawStatus(scheme, 'volume.roofCorrugationMm');
+    if (beam === 'uncertain' || corr === 'uncertain') return 'uncertain';
+    if (beam === 'locked' && corr === 'locked') return 'locked';
   }
   if (key === 'volume.roofBeamMm' || key === 'volume.roofCorrugationMm') {
-    if (rawStatus(scheme, 'box.thickness.roof') === 'uncertain') return 'uncertain';
+    const roof = rawStatus(scheme, 'box.thickness.roof');
+    if (roof !== 'confirmed') return roof;
   }
   const lid = linkedDoorId(scheme);
   if (lid) {
-    if (key === 'volume.doorFrameHeaderMm' && rawStatus(scheme, `door:${lid}.frame.topMm`) === 'uncertain') {
-      return 'uncertain';
+    if (key === 'volume.doorFrameHeaderMm') {
+      const ds = rawStatus(scheme, `door:${lid}.frame.topMm`);
+      if (ds !== 'confirmed') return ds;
     }
-    if (key === `door:${lid}.frame.topMm` && rawStatus(scheme, 'volume.doorFrameHeaderMm') === 'uncertain') {
-      return 'uncertain';
+    if (key === `door:${lid}.frame.topMm`) {
+      const vs = rawStatus(scheme, 'volume.doorFrameHeaderMm');
+      if (vs !== 'confirmed') return vs;
     }
-    if (key === 'volume.doorSillMm' && rawStatus(scheme, `door:${lid}.frame.sillHeightMm`) === 'uncertain') {
-      return 'uncertain';
+    if (key === 'volume.doorSillMm') {
+      const ds = rawStatus(scheme, `door:${lid}.frame.sillHeightMm`);
+      if (ds !== 'confirmed') return ds;
     }
-    if (key === `door:${lid}.frame.sillHeightMm` && rawStatus(scheme, 'volume.doorSillMm') === 'uncertain') {
-      return 'uncertain';
+    if (key === `door:${lid}.frame.sillHeightMm`) {
+      const vs = rawStatus(scheme, 'volume.doorSillMm');
+      if (vs !== 'confirmed') return vs;
     }
   }
   return 'confirmed';
@@ -98,6 +109,10 @@ export function getParamCertainty(scheme: CargoScheme, key: string): CargoParamC
 
 export function isParamUncertain(scheme: CargoScheme | undefined, key: string): boolean {
   return scheme ? getParamCertainty(scheme, key) === 'uncertain' : false;
+}
+
+export function isParamLocked(scheme: CargoScheme | undefined, key: string): boolean {
+  return scheme ? getParamCertainty(scheme, key) === 'locked' : false;
 }
 
 function applySingleEntry(
@@ -125,9 +140,9 @@ export function setParamCertainty(
   const nextMap: Record<string, ParamCertaintyEntry> = { ...(scheme.paramCertainty ?? {}) };
   applySingleEntry(nextMap, key, status, note);
 
-  if (key === 'box.thickness.roof' && status === 'confirmed') {
-    applySingleEntry(nextMap, 'volume.roofBeamMm', 'confirmed');
-    applySingleEntry(nextMap, 'volume.roofCorrugationMm', 'confirmed');
+  if (key === 'box.thickness.roof') {
+    applySingleEntry(nextMap, 'volume.roofBeamMm', status);
+    applySingleEntry(nextMap, 'volume.roofCorrugationMm', status);
   }
   const lid = linkedDoorId(scheme);
   if (lid) {
@@ -143,9 +158,16 @@ export function setParamCertainty(
   };
 }
 
-export function toggleParamCertainty(scheme: CargoScheme, key: string): CargoScheme {
-  const next: CargoParamCertainty = getParamCertainty(scheme, key) === 'uncertain' ? 'confirmed' : 'uncertain';
+/** 三态循环切换：常规需求 (confirmed) → 锁死 (locked) → 待定 (uncertain) → 常规需求 */
+export function cycleParamCertainty(scheme: CargoScheme, key: string): CargoScheme {
+  const cur = getParamCertainty(scheme, key);
+  const next: CargoParamCertainty =
+    cur === 'confirmed' ? 'locked' : cur === 'locked' ? 'uncertain' : 'confirmed';
   return setParamCertainty(scheme, key, next);
+}
+
+export function toggleParamCertainty(scheme: CargoScheme, key: string): CargoScheme {
+  return cycleParamCertainty(scheme, key);
 }
 
 export function setParamCertaintyBatch(
@@ -160,7 +182,18 @@ export function setParamCertaintyBatch(
   return next;
 }
 
+/** 清除全部待定项（保留已锁死项） */
 export function clearAllUncertainParams(scheme: CargoScheme): CargoScheme {
+  if (!scheme.paramCertainty) return scheme;
+  const nextMap: Record<string, ParamCertaintyEntry> = {};
+  for (const [k, v] of Object.entries(scheme.paramCertainty)) {
+    if (v?.status === 'locked') nextMap[k] = v;
+  }
+  return { ...scheme, paramCertainty: Object.keys(nextMap).length > 0 ? nextMap : undefined };
+}
+
+/** 清除全部锁死与待定标注，全部恢复为常规需求 */
+export function clearAllParamCertainty(scheme: CargoScheme): CargoScheme {
   return { ...scheme, paramCertainty: undefined };
 }
 
@@ -192,6 +225,15 @@ export function getQuickThicknessAndFrameKeys(scheme: CargoScheme): string[] {
 export function hasAnyUncertainParam(scheme: CargoScheme | undefined): boolean {
   if (!scheme?.paramCertainty) return false;
   return Object.values(scheme.paramCertainty).some((e) => e?.status === 'uncertain');
+}
+
+export function hasAnyLockedParam(scheme: CargoScheme | undefined): boolean {
+  if (!scheme?.paramCertainty) return false;
+  return Object.values(scheme.paramCertainty).some((e) => e?.status === 'locked');
+}
+
+export function hasAnyAnnotatedParam(scheme: CargoScheme | undefined): boolean {
+  return hasAnyUncertainParam(scheme) || hasAnyLockedParam(scheme);
 }
 
 export function getParamValueText(scheme: CargoScheme, key: string, boxGeo?: ResolvedBoxGeometry): string {
@@ -270,9 +312,9 @@ export function getParamLabel(scheme: CargoScheme, key: string): string {
   return key;
 }
 
-/** 列出当前方案所有已标为「待定」的参数（按去重后的工程语义汇总） */
-export function listUncertainParams(
+function listParamsByStatus(
   scheme: CargoScheme,
+  status: 'locked' | 'uncertain',
   boxGeo?: ResolvedBoxGeometry,
 ): UncertainParamSummary[] {
   const entries = scheme.paramCertainty ?? {};
@@ -282,12 +324,12 @@ export function listUncertainParams(
   const seen = new Set<string>();
 
   for (const [key, entry] of Object.entries(entries)) {
-    if (entry?.status !== 'uncertain') continue;
+    if (entry?.status !== status) continue;
     // 关联门洞的 top/sill 与 volume.* 合并计数避免重复展示
-    if (lid && key === `door:${lid}.frame.topMm` && entries['volume.doorFrameHeaderMm']?.status === 'uncertain') {
+    if (lid && key === `door:${lid}.frame.topMm` && entries['volume.doorFrameHeaderMm']?.status === status) {
       continue;
     }
-    if (lid && key === `door:${lid}.frame.sillHeightMm` && entries['volume.doorSillMm']?.status === 'uncertain') {
+    if (lid && key === `door:${lid}.frame.sillHeightMm` && entries['volume.doorSillMm']?.status === status) {
       continue;
     }
     if (seen.has(key)) continue;
@@ -304,11 +346,34 @@ export function listUncertainParams(
   return result;
 }
 
+/** 列出当前方案所有已标为「待定」的参数（按去重后的工程语义汇总） */
+export function listUncertainParams(
+  scheme: CargoScheme,
+  boxGeo?: ResolvedBoxGeometry,
+): UncertainParamSummary[] {
+  return listParamsByStatus(scheme, 'uncertain', boxGeo);
+}
+
+/** 列出当前方案所有已标为「锁死」的参数（按去重后的工程语义汇总） */
+export function listLockedParams(
+  scheme: CargoScheme,
+  boxGeo?: ResolvedBoxGeometry,
+): UncertainParamSummary[] {
+  return listParamsByStatus(scheme, 'locked', boxGeo);
+}
+
 export function isFaceUncertain(scheme: CargoScheme | undefined, face: WallFace | 'floor'): boolean {
   if (!scheme) return false;
   if (face === 'floor') return isParamUncertain(scheme, 'box.thickness.floor');
   if (face === 'roof') return isParamUncertain(scheme, 'box.thickness.roof');
   return isParamUncertain(scheme, `box.thickness.${face}`);
+}
+
+export function isFaceLocked(scheme: CargoScheme | undefined, face: WallFace | 'floor'): boolean {
+  if (!scheme) return false;
+  if (face === 'floor') return isParamLocked(scheme, 'box.thickness.floor');
+  if (face === 'roof') return isParamLocked(scheme, 'box.thickness.roof');
+  return isParamLocked(scheme, `box.thickness.${face}`);
 }
 
 export function isDoorFrameUncertain(
@@ -328,6 +393,26 @@ export function isDoorFrameUncertain(
     isParamUncertain(scheme, `door:${doorId}.frame.topMm`) ||
     isParamUncertain(scheme, `door:${doorId}.frame.bottomMm`) ||
     isParamUncertain(scheme, `door:${doorId}.frame.sillHeightMm`)
+  );
+}
+
+export function isDoorFrameLocked(
+  scheme: CargoScheme | undefined,
+  doorId: string,
+  part?: 'left' | 'right' | 'top' | 'bottom' | 'sill',
+): boolean {
+  if (!scheme) return false;
+  if (part === 'left') return isParamLocked(scheme, `door:${doorId}.frame.leftMm`);
+  if (part === 'right') return isParamLocked(scheme, `door:${doorId}.frame.rightMm`);
+  if (part === 'top') return isParamLocked(scheme, `door:${doorId}.frame.topMm`);
+  if (part === 'bottom') return isParamLocked(scheme, `door:${doorId}.frame.bottomMm`);
+  if (part === 'sill') return isParamLocked(scheme, `door:${doorId}.frame.sillHeightMm`);
+  return (
+    isParamLocked(scheme, `door:${doorId}.frame.leftMm`) ||
+    isParamLocked(scheme, `door:${doorId}.frame.rightMm`) ||
+    isParamLocked(scheme, `door:${doorId}.frame.topMm`) ||
+    isParamLocked(scheme, `door:${doorId}.frame.bottomMm`) ||
+    isParamLocked(scheme, `door:${doorId}.frame.sillHeightMm`)
   );
 }
 
@@ -426,21 +511,25 @@ function analyzeLengthOrWidthChain(
   }
 
   if (targetOuter === null) {
-    // 设计联动模式无外廓红线时，若内/外均已定且存在待定板厚，主动展示板厚预算与自动吸收说明
+    // 设计联动模式无外廓红线时，若内/外均已定或锁死且存在待定板厚，主动展示板厚预算与自动吸收说明
+    const outerIsLocked = isParamLocked(scheme, outerKey);
+    const innerIsLocked = isParamLocked(scheme, innerKey);
     if (!useMeasured && !innerUnc && !isParamUncertain(scheme, outerKey) && thickUncKeys.length > 0) {
       const budget = Math.max(0, outerVal - innerVal);
       const uncLabels = thickUncKeys
         .map((k) => (k === s1Key ? s1Label : s2Label))
         .join(' + ');
+      const outerTag = outerIsLocked ? '锁死' : '已定';
+      const innerTag = innerIsLocked ? '锁死' : '已定';
       items.push({
         id: `${axis}-linked-budget`,
         chain: isX ? 'length' : 'width',
         kind: 'budget',
         severity: 'info',
         targetKeys: thickUncKeys,
-        title: `${axisLabel}链：外 ${outerVal}（已定）− 内 ${innerVal}（已定）→ ${uncLabels}合计 ${budget} mm`,
+        title: `${axisLabel}链：外 ${outerVal}（${outerTag}）− 内 ${innerVal}（${innerTag}）→ ${uncLabels}合计 ${budget} mm`,
         formula: `${s1Label} ${s1Val} + ${s2Label} ${s2Val} = ${s1Val + s2Val} mm`,
-        detail: `修改内${axisLabel}或外${axisLabel}时，已定端将保持锁死并自动调节待定板厚。`,
+        detail: `修改内${axisLabel}或外${axisLabel}时，锁死/已定端将保持不动并自动调节待定板厚。`,
         canApply: false,
       });
     }
@@ -803,18 +892,25 @@ export function inferUncertainParams(
     }
   }
 
+  const lockedList = listLockedParams(scheme, geo);
   return {
     uncertainCount: uncertainList.length,
+    lockedCount: lockedList.length,
     items,
   };
 }
 
-/** 一键采纳自动推算结果，安全回写箱体/容积拆解/门洞 */
+/** 一键采纳自动推算结果，安全回写箱体/容积拆解/门洞（绝不修改已锁死参数） */
 export function applyInferredValues(
   scheme: CargoScheme,
   suggestedValues: Record<string, number>,
   options?: { markConfirmed?: boolean },
 ): CargoScheme {
+  const filteredSuggested: Record<string, number> = {};
+  for (const [k, v] of Object.entries(suggestedValues)) {
+    if (!isParamLocked(scheme, k)) filteredSuggested[k] = v;
+  }
+  if (Object.keys(filteredSuggested).length === 0) return scheme;
   let next = scheme;
   const oldGeo = resolveBoxGeometry(next.box);
   const bd = resolveVolumeBreakdown(next, oldGeo);
@@ -826,7 +922,7 @@ export function applyInferredValues(
   let thicknessChanged = false;
   const doorPatches: Array<{ doorId: string; field: string; value: number }> = [];
 
-  for (const [key, raw] of Object.entries(suggestedValues)) {
+  for (const [key, raw] of Object.entries(filteredSuggested)) {
     if (!Number.isFinite(raw)) continue;
     const val = key.includes('sill') ? Math.max(-200, Math.min(200, roundMm(raw))) : Math.max(0, roundMm(raw));
     if (key === 'box.inner.length') {
@@ -910,7 +1006,7 @@ export function applyInferredValues(
   }
 
   if (options?.markConfirmed) {
-    next = setParamCertaintyBatch(next, Object.keys(suggestedValues), 'confirmed');
+    next = setParamCertaintyBatch(next, Object.keys(filteredSuggested), 'confirmed');
   }
 
   return next;
@@ -1051,7 +1147,7 @@ function finalizeBoxEdit(
   };
 }
 
-/** 确定度感知的轴向尺寸/板厚编辑：当对端已定且存在待定板厚时，自动调节待定板厚吸收差值 */
+/** 确定度感知的轴向尺寸/板厚编辑：锁死端严禁破坏，优先自动调节待定板厚吸收差值 */
 export function applyCertaintyAwareAxisEdit(
   scheme: CargoScheme,
   edit: CertaintyAwareAxisEdit,
@@ -1063,17 +1159,34 @@ export function applyCertaintyAwareAxisEdit(
   if (edit.kind === 'inner') {
     const { axis } = edit;
     const meta = AXIS_META[axis];
+    if (isParamLocked(scheme, `box.inner.${axis}`)) {
+      return {
+        scheme,
+        autoAdjustedNote: null,
+        warning: `内${meta.label}已锁死（强制要求），请先解锁后再修改`,
+      };
+    }
     const value = Math.max(200, roundMm(edit.value));
-    const outerLocked = !isMeasured && !isParamUncertain(scheme, `box.outer.${axis}`);
+    const outerStatus = getParamCertainty(scheme, `box.outer.${axis}`);
+    const outerHardLocked = !isMeasured && outerStatus === 'locked';
+    const outerStable = !isMeasured && outerStatus !== 'uncertain';
     const uncA = isParamUncertain(scheme, `box.thickness.${meta.sideA}`);
     const uncB = isParamUncertain(scheme, `box.thickness.${meta.sideB}`);
+    const lockA = isParamLocked(scheme, `box.thickness.${meta.sideA}`);
+    const lockB = isParamLocked(scheme, `box.thickness.${meta.sideB}`);
 
-    if (outerLocked && (uncA || uncB)) {
+    // 优先吸收：1）外尺寸锁死（任何未锁板厚均可吸收，优先待定板厚）；2）外尺寸常规已定且有待定板厚
+    const canAbsorbUnc = outerStable && (uncA || uncB);
+    const canAbsorbUnlocked = outerHardLocked && (!lockA || !lockB);
+
+    if (canAbsorbUnc || canAbsorbUnlocked) {
       const lockedOuter = roundMm(oldGeo.outer[axis]);
       const budget = lockedOuter - value;
       const oldA = roundMm(oldGeo.thickness[meta.sideA]);
       const oldB = roundMm(oldGeo.thickness[meta.sideB]);
-      const distributed = distributeThicknessBudget(budget, oldA, oldB, uncA, uncB);
+      const flexA = canAbsorbUnc ? uncA : !lockA;
+      const flexB = canAbsorbUnc ? uncB : !lockB;
+      const distributed = distributeThicknessBudget(budget, oldA, oldB, flexA, flexB);
       if (distributed) {
         const [nextA, nextB] = distributed;
         const nextThickness = {
@@ -1083,12 +1196,14 @@ export function applyCertaintyAwareAxisEdit(
         };
         const nextInner = { ...oldGeo.inner, [axis]: value };
         const nextOuter = { ...oldGeo.outer, [axis]: lockedOuter };
+        const outerTag = outerHardLocked ? '已锁死' : '已定';
+        const prefix = canAbsorbUnc ? '待定' : '';
         const note =
-          uncA && uncB
-            ? `外${meta.label} ${lockedOuter} 已定 → 已自动将待定${meta.labelA}/${meta.labelB}板厚调为 ${nextA} / ${nextB} mm`
-            : uncA
-              ? `外${meta.label} ${lockedOuter} 已定 → 已自动将待定${meta.labelA}板厚调为 ${nextA} mm`
-              : `外${meta.label} ${lockedOuter} 已定 → 已自动将待定${meta.labelB}板厚调为 ${nextB} mm`;
+          flexA && flexB
+            ? `外${meta.label} ${lockedOuter} ${outerTag} → 已自动将${prefix}${meta.labelA}/${meta.labelB}板厚调为 ${nextA} / ${nextB} mm`
+            : flexA
+              ? `外${meta.label} ${lockedOuter} ${outerTag} → 已自动将${prefix}${meta.labelA}板厚调为 ${nextA} mm`
+              : `外${meta.label} ${lockedOuter} ${outerTag} → 已自动将${prefix}${meta.labelB}板厚调为 ${nextB} mm`;
         return {
           scheme: finalizeBoxEdit(
             scheme,
@@ -1107,7 +1222,15 @@ export function applyCertaintyAwareAxisEdit(
         };
       }
 
-      // 不可吸收（内尺寸 + 已定板厚 > 原外尺寸）：回退普通顺延并给警告
+      if (outerHardLocked) {
+        return {
+          scheme,
+          autoAdjustedNote: null,
+          warning: `外${meta.label} ${lockedOuter} 已锁死，内${meta.label} ${value} 超出可用板厚空间，请先解锁外${meta.label}或板厚`,
+        };
+      }
+
+      // 外尺寸仅常规已定时允许顺延并提示
       const nextInner = { ...oldGeo.inner, [axis]: value };
       const nextOuter = {
         length: nextInner.length + oldGeo.thickness.front + oldGeo.thickness.rear,
@@ -1123,6 +1246,14 @@ export function applyCertaintyAwareAxisEdit(
         ),
         autoAdjustedNote: null,
         warning: `内${meta.label} ${value} 加上已定板厚超出原外${meta.label} ${lockedOuter} mm，外${meta.label}已顺延为 ${nextOuter[axis]} mm`,
+      };
+    }
+
+    if (outerHardLocked) {
+      return {
+        scheme,
+        autoAdjustedNote: null,
+        warning: `外${meta.label}与两侧板厚均已锁死，无法调整内${meta.label}（请先解锁外${meta.label}或至少一侧板厚）`,
       };
     }
 
@@ -1148,17 +1279,33 @@ export function applyCertaintyAwareAxisEdit(
   if (edit.kind === 'outer') {
     const { axis } = edit;
     const meta = AXIS_META[axis];
+    if (isParamLocked(scheme, `box.outer.${axis}`)) {
+      return {
+        scheme,
+        autoAdjustedNote: null,
+        warning: `外${meta.label}已锁死（强制要求），请先解锁后再修改`,
+      };
+    }
     const value = roundMm(edit.value);
-    const innerLocked = !isMeasured && !isParamUncertain(scheme, `box.inner.${axis}`);
+    const innerStatus = getParamCertainty(scheme, `box.inner.${axis}`);
+    const innerHardLocked = !isMeasured && innerStatus === 'locked';
+    const innerStable = !isMeasured && innerStatus !== 'uncertain';
     const uncA = isParamUncertain(scheme, `box.thickness.${meta.sideA}`);
     const uncB = isParamUncertain(scheme, `box.thickness.${meta.sideB}`);
+    const lockA = isParamLocked(scheme, `box.thickness.${meta.sideA}`);
+    const lockB = isParamLocked(scheme, `box.thickness.${meta.sideB}`);
 
-    if (innerLocked && (uncA || uncB)) {
+    const canAbsorbUnc = innerStable && (uncA || uncB);
+    const canAbsorbUnlocked = innerHardLocked && (!lockA || !lockB);
+
+    if (canAbsorbUnc || canAbsorbUnlocked) {
       const lockedInner = roundMm(oldGeo.inner[axis]);
       const budget = value - lockedInner;
       const oldA = roundMm(oldGeo.thickness[meta.sideA]);
       const oldB = roundMm(oldGeo.thickness[meta.sideB]);
-      const distributed = distributeThicknessBudget(budget, oldA, oldB, uncA, uncB);
+      const flexA = canAbsorbUnc ? uncA : !lockA;
+      const flexB = canAbsorbUnc ? uncB : !lockB;
+      const distributed = distributeThicknessBudget(budget, oldA, oldB, flexA, flexB);
       if (distributed) {
         const [nextA, nextB] = distributed;
         const nextThickness = {
@@ -1168,12 +1315,14 @@ export function applyCertaintyAwareAxisEdit(
         };
         const nextInner = { ...oldGeo.inner, [axis]: lockedInner };
         const nextOuter = { ...oldGeo.outer, [axis]: value };
+        const innerTag = innerHardLocked ? '已锁死' : '已定';
+        const prefix = canAbsorbUnc ? '待定' : '';
         const note =
-          uncA && uncB
-            ? `内${meta.label} ${lockedInner} 已定 → 已自动将待定${meta.labelA}/${meta.labelB}板厚调为 ${nextA} / ${nextB} mm`
-            : uncA
-              ? `内${meta.label} ${lockedInner} 已定 → 已自动将待定${meta.labelA}板厚调为 ${nextA} mm`
-              : `内${meta.label} ${lockedInner} 已定 → 已自动将待定${meta.labelB}板厚调为 ${nextB} mm`;
+          flexA && flexB
+            ? `内${meta.label} ${lockedInner} ${innerTag} → 已自动将${prefix}${meta.labelA}/${meta.labelB}板厚调为 ${nextA} / ${nextB} mm`
+            : flexA
+              ? `内${meta.label} ${lockedInner} ${innerTag} → 已自动将${prefix}${meta.labelA}板厚调为 ${nextA} mm`
+              : `内${meta.label} ${lockedInner} ${innerTag} → 已自动将${prefix}${meta.labelB}板厚调为 ${nextB} mm`;
         return {
           scheme: finalizeBoxEdit(
             scheme,
@@ -1192,7 +1341,14 @@ export function applyCertaintyAwareAxisEdit(
         };
       }
 
-      // 不可吸收：回退外尺寸驱动内尺寸收缩
+      if (innerHardLocked) {
+        return {
+          scheme,
+          autoAdjustedNote: null,
+          warning: `内${meta.label} ${lockedInner} 已锁死，外${meta.label} ${value} 无法满足最小板厚，请先解锁内${meta.label}或板厚`,
+        };
+      }
+
       const axisThick = oldA + oldB;
       if (value <= axisThick) {
         return { scheme, autoAdjustedNote: null, warning: null };
@@ -1208,6 +1364,14 @@ export function applyCertaintyAwareAxisEdit(
         ),
         autoAdjustedNote: null,
         warning: `外${meta.label} ${value} 小于已定内${meta.label}与板厚之和，内${meta.label}已调为 ${nextInner[axis]} mm`,
+      };
+    }
+
+    if (innerHardLocked) {
+      return {
+        scheme,
+        autoAdjustedNote: null,
+        warning: `内${meta.label}与两侧板厚均已锁死，无法调整外${meta.label}（请先解锁内${meta.label}或至少一侧板厚）`,
       };
     }
 
@@ -1233,8 +1397,17 @@ export function applyCertaintyAwareAxisEdit(
   const value = Math.max(0, roundMm(edit.value));
   const axis = SIDE_TO_AXIS[side];
   const meta = AXIS_META[axis];
+  const sideLabel = side === meta.sideA ? meta.labelA : meta.labelB;
   const otherSide = side === meta.sideA ? meta.sideB : meta.sideA;
   const otherLabel = side === meta.sideA ? meta.labelB : meta.labelA;
+
+  if (isParamLocked(scheme, `box.thickness.${side}`)) {
+    return {
+      scheme,
+      autoAdjustedNote: null,
+      warning: `${sideLabel}板厚已锁死（强制要求），请先解锁后再修改`,
+    };
+  }
 
   if (isMeasured) {
     return {
@@ -1249,11 +1422,17 @@ export function applyCertaintyAwareAxisEdit(
     };
   }
 
-  const innerLocked = !isParamUncertain(scheme, `box.inner.${axis}`);
-  const outerLocked = !isParamUncertain(scheme, `box.outer.${axis}`);
+  const innerStatus = getParamCertainty(scheme, `box.inner.${axis}`);
+  const outerStatus = getParamCertainty(scheme, `box.outer.${axis}`);
+  const innerHardLocked = innerStatus === 'locked';
+  const outerHardLocked = outerStatus === 'locked';
+  const innerStable = innerStatus !== 'uncertain';
+  const outerStable = outerStatus !== 'uncertain';
   const otherUnc = isParamUncertain(scheme, `box.thickness.${otherSide}`);
+  const otherLocked = isParamLocked(scheme, `box.thickness.${otherSide}`);
 
-  if (innerLocked && outerLocked && otherUnc) {
+  // 内/外均锁死，或内/外均稳定且对侧板厚待定 → 优先由对侧板厚吸收
+  if ((innerHardLocked && outerHardLocked && !otherLocked) || (innerStable && outerStable && otherUnc)) {
     const lockedInner = roundMm(oldGeo.inner[axis]);
     const lockedOuter = roundMm(oldGeo.outer[axis]);
     const nextOther = lockedOuter - lockedInner - value;
@@ -1275,18 +1454,36 @@ export function applyCertaintyAwareAxisEdit(
           linkDoors,
           axis === 'height',
         ),
-        autoAdjustedNote: `内${meta.label}/外${meta.label}均已定 → 已自动将待定${otherLabel}板厚调为 ${nextOther} mm`,
+        autoAdjustedNote: `内${meta.label}/外${meta.label}均${innerHardLocked || outerHardLocked ? '已锁死' : '已定'} → 已自动将${otherUnc ? '待定' : ''}${otherLabel}板厚调为 ${nextOther} mm`,
         warning: null,
+      };
+    }
+    if (innerHardLocked && outerHardLocked) {
+      return {
+        scheme,
+        autoAdjustedNote: null,
+        warning: `内${meta.label}与外${meta.label}均已锁死，板厚预算仅 ${lockedOuter - lockedInner} mm，无法设为 ${value} mm`,
       };
     }
   }
 
-  const useOuterAnchor =
-    outerLocked && !innerLocked
-      ? true
-      : innerLocked && !outerLocked
-        ? false
-        : edit.fallbackAnchor === 'outer';
+  if (innerHardLocked && outerHardLocked) {
+    return {
+      scheme,
+      autoAdjustedNote: null,
+      warning: `内${meta.label}、外${meta.label}及${otherLabel}板厚均已锁死，无法修改${sideLabel}板厚`,
+    };
+  }
+
+  const useOuterAnchor = outerHardLocked
+    ? true
+    : innerHardLocked
+      ? false
+      : outerStable && !innerStable
+        ? true
+        : innerStable && !outerStable
+          ? false
+          : edit.fallbackAnchor === 'outer';
 
   const nextThickness = { ...scheme.box.thickness, [side]: value };
   const tx = nextThickness.front + nextThickness.rear;

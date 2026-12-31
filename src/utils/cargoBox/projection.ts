@@ -2,7 +2,7 @@ import { getCargoPalette } from '../../design-tokens';
 import { computeChassisPreview, resolveBoxGeometry } from './boxModel';
 import { draftingTools, mm, pair, type Draft } from './dimensionLines';
 import { getFaceDimensions, getStaticClearUv, evaluateOpeningMetrics } from './doorKinematics';
-import { isDoorFrameUncertain, isFaceUncertain } from './paramCertainty';
+import { isDoorFrameLocked, isDoorFrameUncertain, isFaceLocked, isFaceUncertain } from './paramCertainty';
 import type {
   AnnotationPreset,
   CargoScheme,
@@ -66,8 +66,17 @@ export function drawFace(
   const X = (u: number, span: number) =>
     x + (reverse ? w - (f.innerOffsetStartMm + u + span) * k : (f.innerOffsetStartMm + u) * k);
   const faceUnc = isFaceUncertain(scheme, face);
+  const faceLocked = !faceUnc && isFaceLocked(scheme, face);
   if (faceUnc) parts.push('<g stroke-dasharray="7 4">');
-  rect(x, y, w, h, real ? 'url(#alloy)' : paper, faceUnc ? pal.warnStroke : pal.dimLine, faceUnc ? 2.4 : 2);
+  rect(
+    x,
+    y,
+    w,
+    h,
+    real ? 'url(#alloy)' : paper,
+    faceUnc ? pal.warnStroke : faceLocked ? pal.doorSelected : pal.dimLine,
+    faceUnc || faceLocked ? 2.4 : 2,
+  );
   if (faceUnc) parts.push('</g>');
   const ix = X(0, f.innerSpanMm),
     iy = y + h - (f.innerFloorOffsetMm + f.innerHeightMm) * k;
@@ -83,15 +92,16 @@ export function drawFace(
       dh = door.structHeightMm * k;
     targets.push({ door, x: dx, y: dy, w: dw, h: dh, scale: k, reverse });
     const doorFrameUnc = isDoorFrameUncertain(scheme, door.id);
+    const doorFrameLocked = !doorFrameUnc && isDoorFrameLocked(scheme, door.id);
     if (doorFrameUnc) parts.push('<g stroke-dasharray="5 3">');
     rect(
       dx,
       dy,
       dw,
       dh,
-      doorFrameUnc ? pal.obstacleFill : real ? pal.frame : pal.panelCut,
-      doorFrameUnc ? pal.warnStroke : pal.dimLine,
-      doorFrameUnc ? 2 : 1.6,
+      doorFrameUnc ? pal.obstacleFill : doorFrameLocked ? pal.doorSelectedFill : real ? pal.frame : pal.panelCut,
+      doorFrameUnc ? pal.warnStroke : doorFrameLocked ? pal.doorSelected : pal.dimLine,
+      doorFrameUnc || doorFrameLocked ? 2 : 1.6,
     );
     if (doorFrameUnc) parts.push('</g>');
     const top = y + h - (f.innerFloorOffsetMm + uv.clear.vMax) * k;

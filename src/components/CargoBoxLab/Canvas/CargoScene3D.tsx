@@ -19,8 +19,10 @@ import { getCargoPalette } from '../../../design-tokens';
 import { useThemeStore } from '../../../store/themeStore';
 import {
   expandInternalSolids,
-  hasAnyUncertainParam,
+  hasAnyAnnotatedParam,
+  isDoorFrameLocked,
   isDoorFrameUncertain,
+  isFaceLocked,
   isFaceUncertain,
   type CargoScheme,
   type CargoStyle,
@@ -180,8 +182,9 @@ function CargoModel({
   const panels = useMemo(() => buildPanels(scheme, boxGeo), [scheme, boxGeo]);
   const panelOpacity = vis.frameOnly ? 0.06 : vis.semiTransparent ? 0.16 : 1;
   const finish = getCargoPalette(false);
-  const showUncertain3D = vis.highlightUncertain !== false && hasAnyUncertainParam(scheme);
-  const floorUncertain = showUncertain3D && isFaceUncertain(scheme, 'floor');
+  const showState3D = vis.highlightUncertain !== false && hasAnyAnnotatedParam(scheme);
+  const floorUncertain = showState3D && isFaceUncertain(scheme, 'floor');
+  const floorLocked = showState3D && !floorUncertain && isFaceLocked(scheme, 'floor');
   const hideFace = (f: 'left' | 'right' | 'rear' | 'front' | 'roof') =>
     vis.hideFaces.includes(f) || (f === 'roof' && vis.hideRoof);
 
@@ -237,9 +240,9 @@ function CargoModel({
           maxY={W + t.right}
           minZ={-t.floor}
           maxZ={0}
-          color={floorUncertain ? pal.warnStroke : finish.sill}
-          edgeColor={floorUncertain ? pal.warnStroke : pal.panelEdge}
-          opacity={vis.semiTransparent ? 0.5 : floorUncertain ? 0.85 : 1}
+          color={floorUncertain ? pal.warnStroke : floorLocked ? pal.doorSelected : finish.sill}
+          edgeColor={floorUncertain ? pal.warnStroke : floorLocked ? pal.doorSelected : pal.panelEdge}
+          opacity={vis.semiTransparent ? 0.5 : floorUncertain || floorLocked ? 0.85 : 1}
           onClick={() => onSelect({ kind: 'box' })}
         />
         {/* 立柱包角与底梁收口，隐藏面和透视模式下不挡内部构件。 */}
@@ -266,10 +269,16 @@ function CargoModel({
         {panels.map(({ face, frame, ...bounds }, index) => {
           if (hideFace(face)) return null;
           const isUncPanel =
-            showUncertain3D &&
+            showState3D &&
             (frame
               ? scheme.doors.some((d) => d.face === face && isDoorFrameUncertain(scheme, d.id))
               : isFaceUncertain(scheme, face));
+          const isLockedPanel =
+            showState3D &&
+            !isUncPanel &&
+            (frame
+              ? scheme.doors.some((d) => d.face === face && isDoorFrameLocked(scheme, d.id))
+              : isFaceLocked(scheme, face));
           return (
             <AabbBoxMesh
               key={index}
@@ -277,21 +286,33 @@ function CargoModel({
               color={
                 isUncPanel
                   ? pal.warnStroke
-                  : frame
-                    ? finish.frame
-                    : face === 'roof'
-                      ? finish.floor
-                      : finish.panelCut
+                  : isLockedPanel
+                    ? pal.doorSelected
+                    : frame
+                      ? finish.frame
+                      : face === 'roof'
+                        ? finish.floor
+                        : finish.panelCut
               }
-              edgeColor={isUncPanel ? pal.warnStroke : panelOpacity < 1 ? pal.panelEdge : undefined}
+              edgeColor={
+                isUncPanel
+                  ? pal.warnStroke
+                  : isLockedPanel
+                    ? pal.doorSelected
+                    : panelOpacity < 1
+                      ? pal.panelEdge
+                      : undefined
+              }
               opacity={
                 frame && !vis.frameOnly
-                  ? isUncPanel
+                  ? isUncPanel || isLockedPanel
                     ? 0.85
                     : 1
                   : isUncPanel
                     ? Math.min(panelOpacity, 0.72)
-                    : panelOpacity
+                    : isLockedPanel
+                      ? Math.min(panelOpacity, 0.82)
+                      : panelOpacity
               }
             />
           );
