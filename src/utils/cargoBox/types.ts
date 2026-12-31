@@ -97,7 +97,7 @@ export interface DoorFrameSpec {
   rightMm: number;
   topMm: number;
   bottomMm: number;
-  /** 门槛相对地板的高度（mm）；与下框重叠部分只扣一次 */
+  /** 门沿/门槛相对货台（内地板上表面）的高度（mm）；负值=门沿下沉（不扣门洞净高），0=齐平，正值=上凸门槛（扣减净高，与下框重叠只扣一次） */
   sillHeightMm: number;
   /** 门框向内腔凸出深度（mm） */
   innerProtrusionMm: number;
@@ -523,9 +523,9 @@ export interface VolumeBreakdownItemNote {
 }
 
 export interface VolumeBreakdownConfig {
-  /** 货台高度（空载，地面 → 货箱底板底面，mm） */
+  /** 货台高度（空载，地面 → 花纹地板上表面 / 内地板标高，mm） */
   platformHeightMm: number;
-  /** 货箱地板料厚（底板结构厚，mm） */
+  /** 货箱地板料厚（位于货台面下方，底盘承载面 = platformHeightMm - floorSheetMm，mm） */
   floorSheetMm: number;
   /** 顶部横梁高（mm） */
   roofBeamMm: number;
@@ -537,7 +537,7 @@ export interface VolumeBreakdownConfig {
   linkedDoorId?: string | null;
   /** 门框上梁总厚度（mm） */
   doorFrameHeaderMm: number;
-  /** 门框下门槛高（相对内地板，mm） */
+  /** 门沿/门槛相对货台高度（mm）；负值=下沉门沿（不扣净高），0=齐平，正值=上凸门槛（扣减净高） */
   doorSillMm: number;
   /** 门框与顶横梁搭接方式：覆盖顶横梁 / 位于顶横梁下方 */
   doorFrameOverlapMode: DoorFrameOverlapMode;

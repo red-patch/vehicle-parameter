@@ -47,7 +47,9 @@ export function sectionChains(s: SectionResult, doors: Opening[], geo: ResolvedB
         continue;
       if (d.face === 'rear' && s.uOrigin + s.widthMm < geo.inner.length) continue;
       if (d.face === 'front' && s.uOrigin > 0) continue;
-      rows.push({ label: d.code + '   槛 / 净高 / 顶', length: s.heightMm, spans: [[d.clear.vMin, d.clear.vMax]] });
+      const sill = d.frame.sillHeightMm;
+      const sillTag = sill < 0 ? `门檐 -${mm(Math.abs(sill))}` : sill > 0 ? `门槛 +${mm(sill)}` : '槛';
+      rows.push({ label: `${d.code}   ${sillTag} / 净高 / 顶`, length: s.heightMm, spans: [[d.clear.vMin, d.clear.vMax]] });
     }
   return rows;
 }
@@ -67,7 +69,7 @@ export function drawChains(
       : [s.uOrigin === 0 ? '前 ' + t.front : '', s.uOrigin + s.widthMm === geo.inner.length ? '后 ' + t.rear : ''].join(
           '   ',
         );
-  const levels = s.axis === 'z' ? `左 ${t.left}   右 ${t.right}` : `底 ${t.floor}   顶 ${t.roof}`;
+  const levels = s.axis === 'z' ? `左 ${t.left}   右 ${t.right}` : `底 ${t.floor}   顶 ${t.roof}   货台 ${mm(geo.floorHeightMm)}`;
   d.path(`M42 ${y - 28}H${wide ? 1218 : 922}`, d.pal.gridMajor);
   d.text(42, y, '板厚    ' + edges + '   ' + levels, 16, d.pal.dimLine);
   d.text(wide ? 1218 : 922, y, '截面   ' + mm(s.widthMm) + ' × ' + mm(s.heightMm), 16, d.pal.dimLine, 'end');

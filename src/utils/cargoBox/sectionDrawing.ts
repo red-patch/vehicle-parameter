@@ -89,7 +89,50 @@ export function drawSection(
   const after = axis === 'x' ? t.right : sec.uOrigin + w < geo.inner.length ? 0 : t.rear;
   const below = axis === 'z' ? t.left : t.floor;
   const above = axis === 'z' ? t.right : t.roof;
-  if (axis !== 'z') rect(X(-before), y, (w + before + after) * scale, t.floor * scale, steel, pal.panelEdge, 1.4);
+
+  // 计算当前剖切面切到的门沿/门槛偏移（相对货台面 Z = 0，负=门檐下沉，0=齐平，正=上凸门槛）
+  const sillOffsetOf = (d: (typeof doors)[number]) =>
+    d.frame.sillHeightMm < 0 && d.frame.bottomMm <= 0
+      ? d.frame.sillHeightMm
+      : Math.max(d.frame.sillHeightMm, d.frame.bottomMm);
+  const cutDoorsOnSide =
+    axis === 'z'
+      ? []
+      : doors.filter((d) => {
+          if (d.hidden || d.face === 'roof') return false;
+          const side = d.face === 'left' || d.face === 'right';
+          if (side !== (axis === 'x')) return false;
+          if (!side && (d.face === 'rear' ? after === 0 : before === 0)) return false;
+          return positionMm >= d.struct.uMin && positionMm <= d.struct.uMax;
+        });
+
+  if (axis !== 'z') {
+    rect(X(-before), y, (w + before + after) * scale, t.floor * scale, steel, pal.panelEdge, 1.4);
+    // 凸显货台面（花纹地板上表面 Z = 0）
+    path(`M${x} ${y}H${right}`, pal.panelEdge, '', 2.4);
+    // 在剖切门洞所在侧绘制门檐下沉台阶或上凸门槛高亮轮廓
+    for (const d of cutDoorsOnSide) {
+      const sillMm = sillOffsetOf(d);
+      const atRight = d.face === 'right' || d.face === 'rear';
+      const edgeThick = Math.max((atRight ? after : before) * scale, 10);
+      const edgeX = atRight ? right : x - edgeThick;
+      if (sillMm < 0) {
+        const dropPx = Math.max(Math.abs(sillMm) * scale, 14);
+        const lipY = y + dropPx;
+        const slabBottom = y + t.floor * scale;
+        // 门檐下沉槽口与包边台阶（先挖出货台面以下至门檐面的台阶缺口，再画下沉门檐实心边梁）
+        rect(edgeX, y - 0.5, edgeThick, Math.min(dropPx + 0.5, Math.max(0, slabBottom - y + 0.5)), paper, 'none', 0);
+        rect(edgeX, lipY, edgeThick, Math.max(slabBottom - lipY, 6), pal.sill, pal.frame, 1.5);
+        // 清晰折线：货台面 → 垂直落差 → 下沉门檐面
+        const stepX = atRight ? right : x;
+        const lipOutX = atRight ? right + edgeThick : x - edgeThick;
+        path(`M${stepX} ${y}V${lipY}H${lipOutX}`, pal.frame, '', 2.2);
+      } else if (sillMm > 0) {
+        const risePx = Math.max(sillMm * scale, 8);
+        rect(edgeX, y - risePx, edgeThick, risePx, pal.sill, pal.frame, 1.4);
+      }
+    }
+  }
   for (const p of panels) {
     if (axis === 'x') cut(p.minX, p.maxX, p.minY, p.maxY, p.minZ, p.maxZ, p.frame);
     if (axis === 'y') cut(p.minY, p.maxY, p.minX, p.maxX, p.minZ, p.maxZ, p.frame);
@@ -304,6 +347,78 @@ export function drawSection(
       );
     }
   }
+  // 货台、门檐与两者差值标注（横剖及纵剖切到门洞时显示）
+  if (axis !== 'z' && geo.floorHeightMm >= 0) {
+    const platMm = mm(geo.floorHeightMm);
+    const labeledSides = new Set<'left' | 'right'>();
+    for (const d of cutDoorsOnSide) {
+      const atRight = d.face === 'right' || d.face === 'rear';
+      const sideKey: 'left' | 'right' = atRight ? 'right' : 'left';
+      if (labeledSides.has(sideKey)) continue;
+      labeledSides.add(sideKey);
+
+      const sillMm = sillOffsetOf(d);
+      const sillRounded = mm(sillMm);
+      const lipElevMm = Math.max(0, mm(geo.floorHeightMm + sillMm));
+      const isDrop = sillMm < 0;
+      const isRaise = sillMm > 0;
+      const edgeThick = Math.max((atRight ? after : before) * scale, 10);
+      const lipY = isDrop
+        ? y + Math.max(Math.abs(sillMm) * scale, 14)
+        : isRaise
+          ? y - Math.max(sillMm * scale, 8)
+          : y;
+      const markerX = atRight
+        ? right + Math.max(after * scale + 18, 66)
+        : x - Math.max(before * scale + 18, detail ? 94 : 66);
+      const extFromX = atRight ? right + edgeThick : x - edgeThick;
+      const textX = atRight ? markerX + 8 : markerX - 8;
+      const anchor = atRight ? 'start' : 'end';
+
+      // 货台面与门檐面两条水平延伸虚线 + 竖向差值双端标尺
+      path(`M${atRight ? right : x} ${y}H${markerX + (atRight ? 4 : -4)}`, pal.dimLine, '4 3', 1);
+      if (isDrop || isRaise) {
+        path(`M${extFromX} ${lipY}H${markerX + (atRight ? 4 : -4)}`, pal.measureHighlight, '4 3', 1);
+        path(
+          `M${markerX} ${y}V${lipY} M${markerX - 4} ${y}h8 M${markerX - 4} ${lipY}h8`,
+          pal.measureHighlight,
+          '',
+          1.6,
+        );
+        const topLabelY = Math.min(y, lipY);
+        text(textX, topLabelY + 4, `货台 ${platMm}`, 13.5, pal.dimLine, anchor, 600);
+        text(
+          textX,
+          topLabelY + 21,
+          isDrop ? `门檐 ${lipElevMm}` : `门檐 +${sillRounded}`,
+          13.5,
+          pal.textPrimary,
+          anchor,
+          600,
+        );
+        text(
+          textX,
+          topLabelY + 38,
+          isDrop ? `差值 -${Math.abs(sillRounded)}` : `差值 +${sillRounded}`,
+          13.5,
+          pal.measureHighlight,
+          anchor,
+          700,
+        );
+      } else {
+        text(textX, y + 4, `货台 ${platMm}`, 13.5, pal.dimLine, anchor, 600);
+        text(textX, y + 21, '门檐齐平 (差 0)', 13, pal.textSecondary, anchor, 500);
+      }
+    }
+
+    // 未切到任何门洞时，在货台下方右侧/居中放简洁货台标高基准（避免与 detail 中心净空文本重合）
+    if (labeledSides.size === 0 && axis === 'x') {
+      const datumX = x + Math.min(36, (w * scale) / 4);
+      path(`M${datumX} ${y}l-5 -9h10Z`, pal.dimLine, '', 1.1);
+      text(datumX + 10, y - 4, `货台 ${platMm}`, 13.5, pal.dimLine, 'start', 600);
+    }
+  }
+
   // 只有剖切平面穿过静态净口才标注该门。水平剖标门宽，竖剖标门高。
   for (const door of doors) {
     const side = door.face === 'left' || door.face === 'right';

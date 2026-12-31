@@ -385,21 +385,28 @@ export function CargoVolumeEstimator({
               onChange={(v) => v !== null && commitBreakdown({ ...b, doorFrameHeaderMm: v })}
             />
             <FieldRow
-              label="门框下门槛"
-              hint="相对内地板上表面"
+              label="门沿 / 门槛（相对货台）"
+              hint={
+                b.doorSillMm < 0
+                  ? `门沿下沉 ${Math.abs(b.doorSillMm)} mm（低于货台，不扣净高，标高 ${estimate.sillElevationMm} mm）`
+                  : b.doorSillMm > 0
+                    ? `门槛上凸 +${b.doorSillMm} mm（扣减净高，标高 ${estimate.sillElevationMm} mm）`
+                    : `与货台面齐平（标高 ${estimate.platformHeightMm} mm）`
+              }
               value={b.doorSillMm}
+              min={-200}
               onChange={(v) => v !== null && commitBreakdown({ ...b, doorSillMm: v })}
             />
             <div className="border-t border-line/60 pt-2 space-y-2">
               <FieldRow
                 label="货台高度（空载）"
-                hint="地面 → 货箱底板底面"
+                hint="地面 → 花纹地板上表面（内地板标高）"
                 value={b.platformHeightMm}
                 onChange={(v) => v !== null && commitBreakdown({ ...b, platformHeightMm: v })}
               />
               <FieldRow
                 label="货箱地板料厚"
-                hint={`内地板离地 ${estimate.innerFloorElevationMm} mm`}
+                hint={`位于货台下方 · 底盘/副车架 ${estimate.subframeElevationMm} mm`}
                 value={b.floorSheetMm}
                 onChange={(v) => v !== null && commitBreakdown({ ...b, floorSheetMm: v })}
               />

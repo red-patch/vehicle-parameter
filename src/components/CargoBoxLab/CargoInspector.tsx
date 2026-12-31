@@ -839,7 +839,14 @@ export function CargoInspector({
                   <NumRow label="右框宽" value={selDoor.frame.rightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, rightMm: v } }))} />
                   <NumRow label="上框高" value={selDoor.frame.topMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, topMm: v } }))} />
                   <NumRow label="下框高" value={selDoor.frame.bottomMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, bottomMm: v } }))} />
-                  <NumRow label="门槛高" value={selDoor.frame.sillHeightMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                  <NumRow label="门沿/门槛高" value={selDoor.frame.sillHeightMm} min={-200} max={200} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, sillHeightMm: v } }))} />
+                  <div className="text-caption text-3">
+                    {selDoor.frame.sillHeightMm < 0
+                      ? `门沿下沉 ${Math.abs(selDoor.frame.sillHeightMm)} mm（低于货台，不扣净高）`
+                      : selDoor.frame.sillHeightMm > 0
+                        ? `门槛上凸 +${selDoor.frame.sillHeightMm} mm（高出货台，扣减净高）`
+                        : '与货台面齐平'}
+                  </div>
                   <NumRow label="门框内凸" value={selDoor.frame.innerProtrusionMm} min={0} step={5} onChange={(v) => updateDoor(selDoor.id, (d) => ({ ...d, frame: { ...d.frame, innerProtrusionMm: v } }))} />
                   {selDoor.leaves.map((l, idx) => (
                     <div key={l.id} className="space-y-1.5 pt-2 border-t border-line/60">

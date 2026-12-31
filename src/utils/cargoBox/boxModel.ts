@@ -355,7 +355,7 @@ export function validateScheme(
       });
     }
     const f = door.frame;
-    const bottomDeduct = Math.max(f.bottomMm, f.sillHeightMm);
+    const bottomDeduct = Math.max(0, f.bottomMm, f.sillHeightMm);
     const clearW = door.structWidthMm - f.leftMm - f.rightMm;
     const clearH = door.structHeightMm - f.topMm - bottomDeduct;
     if (clearW <= 0 || clearH <= 0) {

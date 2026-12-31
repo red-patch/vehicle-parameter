@@ -52,11 +52,23 @@ export function buildDrawingSvg(
   const { parts, rect, path, text } = draft;
   const panels = buildPanels(scheme, geo);
   const width = summary ? 2520 : 1260;
-  const doors = scheme.doors.map((d) => ({
-    ...d,
-    ...getStaticClearUv(d, geo),
-    metrics: evaluateOpeningMetrics(d, geo),
-  }));
+  const doors = scheme.doors.map((d) => {
+    const vb = scheme.volumeBreakdown;
+    const useFallbackSill =
+      vb &&
+      vb.linkedDoorId === d.id &&
+      d.frame.sillHeightMm === 0 &&
+      d.frame.bottomMm === 0 &&
+      vb.doorSillMm !== 0;
+    const resolvedDoor = useFallbackSill
+      ? { ...d, frame: { ...d.frame, sillHeightMm: vb.doorSillMm } }
+      : d;
+    return {
+      ...resolvedDoor,
+      ...getStaticClearUv(resolvedDoor, geo),
+      metrics: evaluateOpeningMetrics(resolvedDoor, geo),
+    };
+  });
   const solids = expandInternalSolids(scheme, geo).filter(
     (s) => !scheme.members.some((m) => m.id === s.memberId && m.hidden),
   );

@@ -99,7 +99,7 @@ const DoorSpecZodSchema = z.object({
         rightMm: z.number().min(0).optional(),
         topMm: z.number().min(0).optional(),
         bottomMm: z.number().min(0).optional(),
-        sillHeightMm: z.number().min(0).optional(),
+        sillHeightMm: z.number().min(-200).max(200).optional().describe('门沿/门槛相对货台高度（mm）；负值为门沿下沉（不扣净高），正值为上凸门槛'),
         innerProtrusionMm: z.number().min(0).optional(),
     }).optional(),
     leafThicknessMm: z.number().positive().optional(),

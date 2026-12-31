@@ -696,7 +696,7 @@ export function applySchemePatch(base: CargoScheme, patch: SchemePatchPayload): 
     if (patch.volumeBreakdown) {
         next.volumeBreakdown = {
             ...(next.volumeBreakdown ?? {
-                platformHeightMm: next.box.floorHeightMm - next.box.thickness.floor,
+                platformHeightMm: next.box.floorHeightMm,
                 floorSheetMm: next.box.thickness.floor,
                 roofBeamMm: 60,
                 roofCorrugationMm: 20,

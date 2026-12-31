@@ -190,3 +190,40 @@ it('十六个构件采用紧凑引线及编号明细，保留每个构件的安�
   expect(Number(doc.documentElement.getAttribute('height'))).toBeLessThan(1300);
   for (const side of ['左', '右']) for (let n = 1; n <= 8; n++) expect(svg).toContain('管货槽' + side + '#' + n);
 });
+
+it('横剖体现货台、门檐与中间差值（下沉与上凸两种情况）', () => {
+  const s = sample();
+  s.box.floorHeightMm = 870;
+  const sideDoor = s.doors.find((d) => d.face === 'right')!;
+  sideDoor.frame.bottomMm = 0;
+  sideDoor.frame.sillHeightMm = -20;
+
+  const dropSvg = buildCargoOrthoSvg(s, 'section_x', {
+    preset: 'basic',
+    slice: { axis: 'x', positionMm: 600 },
+  });
+  expect(dropSvg).not.toMatch(/NaN|Infinity|undefined/);
+  expect(new DOMParser().parseFromString(dropSvg, 'image/svg+xml').querySelector('parsererror')).toBeNull();
+  expect(dropSvg).toContain('货台 870');
+  expect(dropSvg).toContain('门檐 850');
+  expect(dropSvg).toContain('差值 -20');
+
+  // 汇总图 A-A 横剖同样体现
+  const summarySvg = buildCargoOrthoSvg(s, 'summary', {
+    preset: 'detailed',
+    slice: { axis: 'x', positionMm: 600 },
+  });
+  expect(summarySvg).toContain('货台 870');
+  expect(summarySvg).toContain('门檐 850');
+  expect(summarySvg).toContain('差值 -20');
+
+  // 上凸门槛 +20
+  sideDoor.frame.sillHeightMm = 20;
+  const raiseSvg = buildCargoOrthoSvg(s, 'section_x', {
+    preset: 'basic',
+    slice: { axis: 'x', positionMm: 600 },
+  });
+  expect(raiseSvg).toContain('货台 870');
+  expect(raiseSvg).toContain('门檐 +20');
+  expect(raiseSvg).toContain('差值 +20');
+});
