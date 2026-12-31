@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { DatabaseOutlined, DiffOutlined, FormOutlined, SafetyCertificateOutlined, GlobalOutlined, BookOutlined, CameraOutlined, CarOutlined, InboxOutlined, LineChartOutlined, ThunderboltOutlined, CompassOutlined, BorderBottomOutlined, NodeIndexOutlined, AccountBookOutlined, ToolOutlined, ControlOutlined } from '@ant-design/icons';
+import { DatabaseOutlined, DiffOutlined, FormOutlined, SafetyCertificateOutlined, GlobalOutlined, BookOutlined, CameraOutlined, CarOutlined, InboxOutlined, LineChartOutlined, ThunderboltOutlined, CompassOutlined, BorderBottomOutlined, NodeIndexOutlined, ApartmentOutlined, AccountBookOutlined, ToolOutlined, ControlOutlined } from '@ant-design/icons';
 import { ENABLE_PROCESS_GUIDE } from '../../constants/featureFlags';
 
 interface NavItem {
@@ -47,6 +47,7 @@ export const NAV_GROUPS: NavGroup[] = [
             { key: 'turning', keywords: '转向', icon: <CompassOutlined />, label: '转弯半径', description: '转向运动学画板、掉头转弯场景与法规校核' },
             { key: 'dock-fit', keywords: '尾板 装卸 搭板', icon: <BorderBottomOutlined />, label: '月台适配', description: '液压尾板与月台搭接、动态干涉与通行仿真' },
             { key: 'adas-scenario', keywords: 'ADAS 辅助驾驶', icon: <NodeIndexOutlined />, label: '智驾场景', description: '参数化智驾场景图谱、多变体对比与方案导出' },
+            { key: 'urban-delivery', keywords: '城配 物流 运输链路 运力 场景库 配送 无人车切入', icon: <ApartmentOutlined />, label: '城配场景', description: '城配运输链路、现用运力构型、运营对比与无人车切入评估' },
         ],
     },
     {

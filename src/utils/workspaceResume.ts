@@ -19,6 +19,7 @@ export const RESTORABLE_TOP_TABS = [
   'turning',
   'dock-fit',
   'adas-scenario',
+  'urban-delivery',
   'bom',
   'process',
 ] as const;

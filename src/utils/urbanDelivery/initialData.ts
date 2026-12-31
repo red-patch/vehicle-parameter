@@ -1,0 +1,815 @@
+import { fromLegacyV5 } from './migration';
+import type { LegacyScenarioLibrary, UrbanDeliveryDataset } from './types';
+
+export const INITIAL_LEGACY_LIBRARY: LegacyScenarioLibrary = {
+  version: '2.0',
+  updatedAt: '2026-12-21',
+  scenarios: [
+    {
+      id: 'express',
+      num: '01',
+      code: 'EXPRESS HUB ↔ STATION',
+      name: '快递分拨驳运',
+      essence: '干支高频双向钟摆 · 极致泡货方量',
+      confidence: {
+        level: 'L3',
+        basis: '已结合多地分拨-网点实地跟车计时与车队调度数据校准',
+      },
+      tier: { from: 2, to: 3, mode: 'bi', label: 'L2 分拨 ↔ L3 网点' },
+      topology: {
+        kind: 'pendulum',
+        stopsLabel: '1 点直达',
+        returnKind: 'loaded',
+        returnText: '双向满载（去派回揽）',
+        originDock: '高标月台 1.2m',
+        destDock: '网点平地 0.2m',
+        dropType: 'step',
+      },
+      timeline: {
+        drive: [[4.5, 6.5], [12.5, 14], [18.5, 20.5]],
+        dwell: [[3.5, 4.5], [6.5, 7.5], [11.5, 12.5], [17.5, 18.5], [20.5, 21.5]],
+        windowLabel: '03:30–21:30（三波次）',
+        chargeNote: '午间/早晚波次间隙碎片快补',
+        days: [1, 1, 1, 1, 1, 1, 1],
+        trips: '3–4 趟/日',
+        pattern: '固定班次',
+      },
+      mileage: { daily: 185, trip: 45, radius: 28 },
+      split: { stops: '×1–2 点', dwellAvg: '35 min/点', drivePct: 58, dwellPct: 42 },
+      cargo: {
+        icon: 'bag',
+        pack: '编织袋 / 纸箱 / 笼车',
+        unitSpec: '0.5–15 kg · 极轻泡货',
+        tempKind: 'ambient',
+        tempLabel: '常温标货',
+      },
+      utilization: { vol: 96, payload: 42, tons: '1.8 t', diag: '泡货满容' },
+      relay: {
+        stages: [
+          { phase: '仓端装车', tool: '伸缩皮带机', mechLevel: 5 },
+          { phase: '离车过渡', tool: '月台对接/笼车', mechLevel: 4 },
+          { phase: '末端交接', tool: '网点皮带机/笼车', mechLevel: 4 },
+        ],
+        cliffAfter: null,
+        cliffNote: '全链路机械化连贯，无明显人因断层',
+        role: '场站/网点专人装卸（司不搬）',
+        friction: 'low',
+      },
+      constraints: [
+        { text: '双向高频快装卸', chain: 'c4' },
+        { text: '极轻泡货大容积', chain: 'c3' },
+        { text: '波次间隙2C快补', chain: 'c2' },
+        { text: '高标→平地装卸差', chain: 'c1' },
+      ],
+      fleet: {
+        blueprint: 'express_cube',
+        title: '4.2m / 7.6m 高容厢货',
+        spec: '20–22 m³ · 车高 2.95m',
+        mix: [
+          { label: '4.2m 高容', pct: 55 },
+          { label: '7.6m/9.6m', pct: 30 },
+          { label: '大面/无人车', pct: 15 },
+        ],
+        switchRule: '主干大网点切 7.6m；小驿站直发/错峰补货切大面或专用无人车',
+        ownership: {
+          type: '自营+外包混合',
+          note: '分拨干支以加盟网点自购或三方承包车队为主，头部直营体系自营占比高',
+        },
+      },
+      box: {
+        module: '内宽 2.10m · 双排标准笼车',
+        doors: '后双开 270° + 尾门防撞块',
+        thermal: '轻量化复合干货厢 · 平齐内壁防挂袋',
+      },
+      powertrain: {
+        battery: '100–120 kWh 纯电',
+        rhythm: '波次间隙 30min 2C 快充 / 快换电优先',
+        tuning: '中高速经济性 + 轻载低滚阻调校',
+      },
+      robovan: {
+        readiness: '直接可切',
+        formFactor: '专用中大型无人车（5–10m³）或轻卡线控化',
+        breakthroughs: ['直接可切', '需路权突破'],
+        hardConstraints: [
+          '货箱容积优先（≥6–8m³ 高方量轻载，无需高吨位底盘）',
+          '支持波次间隙 30min 快充/换电，日均覆盖 ≥180km',
+          '双侧大开度门或后门对接伸缩机，支持扫码自动解锁',
+        ],
+        verdict: '固定点对点钟摆、无司机搬运耦合，是城配 L4 无人车商业化最先跑通的主航道。',
+      },
+      flow: {
+        nodes: [
+          { name: 'L2 分拨中心', sub: '高标自动分拣', dock: '1.2m 高标月台', isTarget: true },
+          { name: 'L3 区域网点', sub: '二次分拣集散', dock: '0.2m 平地/伸缩机', isTarget: true },
+          { name: 'L4 社区驿站', sub: '末端暂存自提', dock: '临街平地 0m', isTarget: false },
+          { name: 'L5 收件客户', sub: '自提/上门', dock: '终端', isTarget: false },
+        ],
+        edges: ['15–40km 钟摆', '3–12km 短驳', '<1km'],
+        arcs: [{ fromIdx: 0, toIdx: 2, label: '错峰越级直发（去网点化趋势）' }],
+        humanLanes: [
+          [
+            { fromIdx: 0, toIdx: 1, label: '4.2m / 7.6m 高容厢货（本列主研究段）', ownershipTag: '网点自购 / 三方承包', isFocus: true },
+            { fromIdx: 1, toIdx: 2, label: '微面 / 电动三轮', ownershipTag: '快递员自带车', isFocus: false },
+            { fromIdx: 2, toIdx: 3, label: '客户自提 / 上门', ownershipTag: '驿站运营', isFocus: false },
+          ],
+        ],
+        robovanLanes: [
+          {
+            fromIdx: 0,
+            toIdx: 1,
+            title: '成熟轻卡线控化 / 大型无人厢货',
+            breakthrough: '需路权突破',
+            detail: '干支大流量路段直接替代 4.2m，需开放主干道与夜间高架/快速路路权',
+          },
+          {
+            fromIdx: 1,
+            toIdx: 2,
+            title: '专用 5–8m³ 无人配送车',
+            breakthrough: '直接可切',
+            detail: '网点到驿站已大规模跑通，全天错峰高频直发，反向压缩网点面积',
+          },
+        ],
+        reverseShift:
+          '蓝牌 4.5t 总重法规倒逼传统厢货减重卷容积；而新一代 L4 无人配送车正通过“拆大改小 + 全天错峰高频直发”，反向跳过网点、重构分拨直达驿站的短链。',
+      },
+      cases: [
+        {
+          caseId: 'CASE-EXP-01（华东某市级分拨调研）',
+          region: '华东二线城市',
+          scale: '1 个市级分拨 → 24 个加盟网点 + 180 个末端驿站',
+          fleetConfig: '干支段 4.2m 纯电厢货 32 台（三方外包为主）；网点至驿站已试点投运 14 台 6m³ 无人车',
+          insight: '网点到驿站段无人车单票成本下降约 35%；但分拨到网点段因单波次方量 >18m³ 且需走城市快速路，目前仍卡在 4.2m 线控轻卡路权。',
+          confidence: 'L3',
+        },
+      ],
+    },
+    {
+      id: 'supermarket',
+      num: '02',
+      code: 'HYPERMARKET RDC',
+      name: '商超区域统配',
+      essence: '越级直配大店 · 托盘/笼车均衡满载',
+      confidence: {
+        level: 'L2',
+        basis: '基于多家区域连锁商超 RDC 运力负责人访谈校准',
+      },
+      tier: { from: 2, to: 4, mode: 'arc', label: 'L2 总仓 ➔ L4 大型商超' },
+      topology: {
+        kind: 'few_stops',
+        stopsLabel: '×3–5 店',
+        returnKind: 'cage',
+        returnText: '带空托盘/笼车返仓',
+        originDock: '高标月台 1.2m',
+        destDock: '门店后仓/卸货区',
+        dropType: 'step',
+      },
+      timeline: {
+        drive: [[6, 8], [9.5, 11], [12.5, 13.5]],
+        dwell: [[5, 6], [8, 9.5], [11, 12.5], [13.5, 14.5]],
+        windowLabel: '05:00–14:30（日班统配）',
+        chargeNote: '18:00–05:00 充裕夜间谷电慢充',
+        days: [1, 1, 1, 1, 1, 1, 1],
+        trips: '1–2 趟/日',
+        pattern: '固定班次',
+      },
+      mileage: { daily: 155, trip: 95, radius: 55 },
+      split: { stops: '×3–5 点', dwellAvg: '30 min/点', drivePct: 48, dwellPct: 52 },
+      cargo: {
+        icon: 'pallet',
+        pack: '标准托盘 / 笼车 + 整箱',
+        unitSpec: '8–20 kg · 标品',
+        tempKind: 'ambient',
+        tempLabel: '常温标品',
+      },
+      utilization: { vol: 84, payload: 80, tons: '3.9 t', diag: '均衡满载' },
+      relay: {
+        stages: [
+          { phase: '仓端装车', tool: '电动叉车/电牛', mechLevel: 5 },
+          { phase: '离车过渡', tool: '1.5t 液压尾板', mechLevel: 4 },
+          { phase: '末端交接', tool: '手动地牛+店验', mechLevel: 3 },
+        ],
+        cliffAfter: 1,
+        cliffNote: '社区店无高台月台，依赖司机操作尾板与地牛并现场核单退笼',
+        role: '仓装 ➔ 司卸+店验核单',
+        friction: 'medium',
+      },
+      constraints: [
+        { text: '双排托盘/笼车模数', chain: 'c3' },
+        { text: '无月台门店需1.5t尾板', chain: 'c1' },
+        { text: '夜间谷电低成本慢充', chain: 'c2' },
+        { text: '入店扫码核单+退笼', chain: 'c4' },
+      ],
+      fleet: {
+        blueprint: 'pallet_taillift',
+        title: '4.2m / 6.8m 尾板标厢',
+        spec: '18–20 m³ · 标配 1.5t 尾板',
+        mix: [
+          { label: '4.2m 尾板厢货', pct: 60 },
+          { label: '6.8m/7.6m 中卡', pct: 30 },
+          { label: '中面加补', pct: 10 },
+        ],
+        switchRule: '大卖场整托满车切 6.8m；社区标超及限行区用 4.2m 尾板车；缺货急补切中面',
+        ownership: {
+          type: '三方承运主导',
+          note: '区域 RDC 普遍外包给 3PL 城配车队，头部自建物流体系保留部分自营车',
+        },
+      },
+      box: {
+        module: '内宽 2.15–2.30m · 双排 1200mm 托盘',
+        doors: '后对开门 + 右侧检修门',
+        thermal: '高强瓦楞/复合干货厢 · 耐磨防滑底板',
+      },
+      powertrain: {
+        battery: '100–130 kWh 纯电',
+        rhythm: '夜间场站 8h 谷电慢充（单日一充覆盖）',
+        tuning: '加强型后桥承载 + 经济巡航标定',
+      },
+      robovan: {
+        readiness: '需改模式',
+        formFactor: '成熟轻卡（一类底盘）线控化',
+        breakthroughs: ['需路权突破', '需装卸接驳突破'],
+        hardConstraints: [
+          '货箱内宽严格匹配双排托盘/笼车模数（≥2.15m），承载 ≥3.5t',
+          '需解决“无月台门店尾板自动下地”或改为门店收货员自助接笼',
+          '单日续航 ≥180km（满载），支持夜间场站低成本慢充',
+        ],
+        verdict:
+          '干线与总仓高度标准，核心卡在无月台门店的尾板操作与现场扫码核单；推行“带笼夜间无人暂存”后可释放大批量轻卡无人化空间。',
+      },
+      flow: {
+        nodes: [
+          { name: 'L2 区域总仓 RDC', sub: '整托/笼车集货', dock: '1.2m 高标月台', isTarget: true },
+          { name: 'L4 大型商超/大店', sub: '有后仓卸货区', dock: '月台或平地 0m', isTarget: true },
+          { name: 'L4 社区小店/自提', sub: '无月台临街', dock: '临街 0m', isTarget: false },
+          { name: 'L5 终端消费者', sub: '到店/小时达', dock: '终端', isTarget: false },
+        ],
+        edges: ['>30km 干支', '<20km 二次分拨', '3–10km 即时配'],
+        arcs: [
+          { fromIdx: 0, toIdx: 2, label: '统配直发（串点覆盖）' },
+          { fromIdx: 1, toIdx: 3, label: '即时派送 3–10km' },
+        ],
+        humanLanes: [
+          [
+            { fromIdx: 0, toIdx: 1, label: '4.2m / 6.8m 尾板车（本列主研究段）', ownershipTag: '3PL 承运 / 个体带车', isFocus: true },
+            { fromIdx: 1, toIdx: 3, label: '外卖两轮车即时派送', ownershipTag: '众包骑手', isFocus: false },
+          ],
+          [
+            { fromIdx: 0, toIdx: 2, label: '4.2m 串点统配', ownershipTag: '个体带车为主 + 少量自营', isFocus: true },
+            { fromIdx: 2, toIdx: 3, label: '客户到店自提', ownershipTag: '终端自提', isFocus: false },
+          ],
+        ],
+        robovanLanes: [
+          {
+            fromIdx: 0,
+            toIdx: 2,
+            title: '基于成熟轻卡（一类底盘）线控化，推动轻卡无人化运输',
+            breakthrough: '需路权突破',
+            detail: '替代 4.2m 主力统配段；同时需门店配合“笼车自助接驳”解耦司机核单',
+          },
+          {
+            fromIdx: 2,
+            toIdx: 3,
+            title: '末端外卖配送重构，打造社区团点',
+            breakthrough: '需模式突破',
+            detail: '将零散即时订单归集为团点定时达，才能适配中小型无人车经济性',
+          },
+        ],
+        reverseShift:
+          '头部商超正推行“带笼运输 + 夜间无人暂存笼”交接标准，将单店 30 分钟的核单等卸压缩至 10 分钟，反向打通线控轻卡无人化接驳的最后一环。',
+      },
+      cases: [
+        {
+          caseId: 'CASE-SUP-01（某连锁零售区域集散调研）',
+          region: '一线/新一线城市群',
+          scale: '1 个大型集散点 → 70 个大门店 + 400 个迷你自提店（18:00–02:00 作业）',
+          fleetConfig: '4.2m 轻卡以个体司机自带车为主，搭配自营 50 台；大门店至客户采用外卖摩托车 3–10km 即时派送',
+          insight: '自营 50 台车队是无人轻卡（一类底盘线控化）最直接的试点切口，核心前置条件为城市道路路权突破；末端需通过打造团点实现模式突破。',
+          confidence: 'L2',
+        },
+      ],
+    },
+    {
+      id: 'cvs',
+      num: '03',
+      code: 'CVS NIGHT MULTI-TEMP',
+      name: '便利店夜配',
+      essence: '凌晨极窄时窗 · 双温区长串点',
+      confidence: {
+        level: 'L2',
+        basis: '基于头部便利店 DC 夜配调度访谈与路线单统计',
+      },
+      tier: { from: 3, to: 4, mode: 'single', label: 'L3 温控仓 ➔ L4 临街便利店' },
+      topology: {
+        kind: 'long_chain',
+        stopsLabel: '×12–16 店',
+        returnKind: 'cage',
+        returnText: '带空周转筐返仓',
+        originDock: '高标冷库月台 1.2m',
+        destDock: '临街无月台 0m',
+        dropType: 'drop',
+      },
+      timeline: {
+        drive: [[0, 1.5], [2.5, 4], [4.8, 5.8]],
+        dwell: [[23, 24], [1.5, 2.5], [4, 4.8], [5.8, 6.5]],
+        windowLabel: '23:00–06:30（夜间极窄窗）',
+        chargeNote: '08:00–22:00 白昼 14h 充裕慢充+插电预冷',
+        days: [1, 1, 1, 1, 1, 1, 1],
+        trips: '1 趟/日',
+        pattern: '固定夜班',
+      },
+      mileage: { daily: 118, trip: 118, radius: 38 },
+      split: { stops: '×12–16 点', dwellAvg: '14 min/点', drivePct: 35, dwellPct: 65 },
+      cargo: {
+        icon: 'tote',
+        pack: '标准周转筐（鲜食+常温）',
+        unitSpec: '8–15 kg · 鲜食日配',
+        tempKind: 'multi',
+        tempLabel: '双温 0–4℃ + 常温',
+      },
+      utilization: { vol: 78, payload: 64, tons: '2.5 t', diag: '双温均衡' },
+      relay: {
+        stages: [
+          { phase: '仓端装车', tool: '冷库月台+笼车', mechLevel: 4 },
+          { phase: '离车过渡', tool: '临街手搬/尾板', mechLevel: 2 },
+          { phase: '末端交接', tool: '推车入店+退筐', mechLevel: 2 },
+        ],
+        cliffAfter: 0,
+        cliffNote: '离冷库月台后进入临街 0m 路面，15 次开关门+人工推筐入店',
+        role: '仓装 ➔ 司卸入店+退空筐',
+        friction: 'high',
+      },
+      constraints: [
+        { text: '凌晨静默+双温区锁冷', chain: 'c3' },
+        { text: '临街无月台+15次开关门', chain: 'c1' },
+        { text: '冷机25%额外电量冗余', chain: 'c2' },
+        { text: '单趟15点高频启停搬运', chain: 'c4' },
+      ],
+      fleet: {
+        blueprint: 'cvs_reefer',
+        title: '4.2m 多温区冷藏车',
+        spec: '16.5 m³ · 双温隔板 + 侧双门',
+        mix: [
+          { label: '4.2m 双温冷藏', pct: 75 },
+          { label: '冷藏中面/大面', pct: 20 },
+          { label: '6.8m 冷藏', pct: 5 },
+        ],
+        switchRule: '核心老城区窄巷或低密度新拓区切冷藏中面；主力密集网点用 4.2m',
+        ownership: {
+          type: '三方承运主导',
+          note: '高度标准化的专业冷链 3PL 车队托管，绑定品牌专属排线与门店钥匙交接',
+        },
+      },
+      box: {
+        module: '可移动保温隔板（0–4℃ + 常温）',
+        doors: '右侧双侧门 + 防跑冷门帘',
+        thermal: '静音双温冷机 · 通风铝槽地板',
+      },
+      powertrain: {
+        battery: '120–140 kWh 纯电',
+        rhythm: '白昼场站 8h 慢充 + 发车前插电预冷',
+        tuning: '低速高频启停能量回收标定',
+      },
+      robovan: {
+        readiness: '需改模式',
+        formFactor: '专用中大型双温无人车 / 4.2m 冷藏线控化',
+        breakthroughs: ['需装卸接驳突破', '需模式突破'],
+        hardConstraints: [
+          '双温独立控温（0–4℃+常温）且支持频繁开关门快速复温，冷机电耗预留 ≥25%',
+          '夜间低噪运行（符合社区静默要求）+ 侧向低货台便于店员路边自取筐',
+          '必须解耦“司机持钥匙入店搬筐”——改为店员路边接驳或拆单高频小车',
+        ],
+        verdict:
+          '凌晨空旷道路对 L4 自动驾驶极其友好，但 65% 工时耗在司机搬筐入店；只有店员就近接驳或引入无人交接柜，才能释放替换价值。',
+      },
+      flow: {
+        nodes: [
+          { name: 'L3 鲜食/双温 DC', sub: '按店播种装筐', dock: '1.2m 封闭冷库月台', isTarget: true },
+          { name: 'L4 临街便利店', sub: '单趟串 12–16 店', dock: '临街路面 0m', isTarget: true },
+          { name: 'L5 到店顾客', sub: '早高峰鲜食消费', dock: '门店货架', isTarget: false },
+        ],
+        edges: ['100–130km 凌晨长串', '到店自取'],
+        arcs: [],
+        humanLanes: [
+          [
+            { fromIdx: 0, toIdx: 1, label: '4.2m 多温区冷藏车（本列主研究段）', ownershipTag: '专业冷链 3PL 托管', isFocus: true },
+            { fromIdx: 1, toIdx: 2, label: '店员夜间理货上架', ownershipTag: '门店员工', isFocus: false },
+          ],
+        ],
+        robovanLanes: [
+          {
+            fromIdx: 0,
+            toIdx: 1,
+            title: '夜间双温无人车（拆分长串为 3–4 店短波次）',
+            breakthrough: '需装卸接驳突破',
+            detail: '利用凌晨极佳路况，通过“车到店外提醒 + 夜班店员路边取筐退筐”替代司机搬运',
+          },
+        ],
+        reverseShift:
+          '白天货车限行与客流拥堵倒逼便利店统配压进凌晨 6 小时；若未来通过无人车拆小车体，反而可能打破“每店仅配 1 次”的限制，增加午间鲜食热补班次。',
+      },
+      cases: [
+        {
+          caseId: 'CASE-CVS-01（华北某连锁便利店夜配调研）',
+          region: '华北一线城市',
+          scale: '1 个鲜食+常温双温 DC → 覆盖约 320 家临街门店',
+          fleetConfig: '3PL 托管 4.2m 双温纯电冷藏车约 24 台，每车每夜串 13–15 店，配 1 名司机兼搬运',
+          insight: '约 40% 门店夜间无人值守（司机持钥匙进店放货），这部分门店无法直接用无人车替换；60% 有夜班店员的 24h 门店具备“路边取筐”试点条件。',
+          confidence: 'L2',
+        },
+      ],
+    },
+    {
+      id: 'darkstore',
+      num: '04',
+      code: 'DARK STORE REPLENISH',
+      name: '前置仓极速补货',
+      essence: '城区高频短驳 · 社区地库限高突围',
+      confidence: {
+        level: 'L2',
+        basis: '基于即时零售平台前置仓补货调度访谈与车型统计',
+      },
+      tier: { from: 2, to: 3, mode: 'single', label: 'L2/L3 共享仓 ➔ L3 前置仓' },
+      topology: {
+        kind: 'short_wh',
+        stopsLabel: '×2–4 仓',
+        returnKind: 'cage',
+        returnText: '带空保温筐返仓',
+        originDock: '城配仓月台 1.1m',
+        destDock: '社区窄巷/地库 2.2m',
+        dropType: 'drop',
+      },
+      timeline: {
+        drive: [[3.5, 5], [6, 7], [11.5, 13], [14, 15]],
+        dwell: [[3, 3.5], [5, 6], [11, 11.5], [13, 14]],
+        windowLabel: '03:00–15:00（早主补+午加补）',
+        chargeNote: '午间波次间 1.5C 快充 + 晚间慢充',
+        days: [1, 1, 1, 1, 1, 1, 1],
+        trips: '2–4 趟/日',
+        pattern: '固定+动态加补',
+      },
+      mileage: { daily: 132, trip: 42, radius: 22 },
+      split: { stops: '×2–4 点', dwellAvg: '24 min/点', drivePct: 48, dwellPct: 52 },
+      cargo: {
+        icon: 'tote',
+        pack: '生鲜周转筐 + 保温箱',
+        unitSpec: '10–18 kg · 高频急补',
+        tempKind: 'cold',
+        tempLabel: '冷藏/冷冻生鲜',
+      },
+      utilization: { vol: 86, payload: 62, tons: '1.4 t', diag: '紧凑满容' },
+      relay: {
+        stages: [
+          { phase: '仓端装车', tool: '月台+笼车/地牛', mechLevel: 4 },
+          { phase: '离车过渡', tool: '580mm 低地台直搬', mechLevel: 3 },
+          { phase: '末端交接', tool: '仓员推车接货', mechLevel: 3 },
+        ],
+        cliffAfter: 0,
+        cliffNote: '受社区 2.2m 限高约束无法上大车尾板，靠低地台+仓员协同接筐',
+        role: '仓装 ➔ 司卸+前置仓员接货',
+        friction: 'medium',
+      },
+      constraints: [
+        { text: '2.2m地库限高+窄转弯', chain: 'c1' },
+        { text: '日内多趟波次快补能', chain: 'c2' },
+        { text: '中小型紧凑高效保温', chain: 'c3' },
+        { text: '低地台免尾板直搬', chain: 'c4' },
+      ],
+      fleet: {
+        blueprint: 'ev_van_low',
+        title: '低顶纯电 VAN / 依维柯',
+        spec: '7–10 m³ · 车高 ≤2.15m',
+        mix: [
+          { label: '低顶纯电 VAN', pct: 65 },
+          { label: '4.2m 冷藏轻卡', pct: 25 },
+          { label: '微面急补', pct: 10 },
+        ],
+        switchRule: '主干道大前置仓（无 2.2m 限高）用 4.2m；进地库/老旧社区窄巷强制切低顶 VAN',
+        ownership: {
+          type: '三方承运主导',
+          note: '即时零售平台与区域冷链 3PL 签约包线，客车路权 VAN 可全天进城',
+        },
+      },
+      box: {
+        module: '平地板低货台（580mm）· 紧凑冷藏厢',
+        doors: '大开度侧滑门 + 180° 后对开门',
+        thermal: '车顶嵌入式超薄冷机（严格控车高）',
+      },
+      powertrain: {
+        battery: '55–75 kWh 纯电 VAN',
+        rhythm: '波次间 1.5C 快充（40min 补至 80%）',
+        tuning: '短轴距小转弯半径（≤5.8m）· 客车路权',
+      },
+      robovan: {
+        readiness: '直接可切',
+        formFactor: '专用中型冷藏无人车（6–10m³ · 控高 ≤2.15m）',
+        breakthroughs: ['直接可切', '需路权突破'],
+        hardConstraints: [
+          '整车含顶部激光雷达/冷机总高严格 ≤2.15m（过 2.2m 限高杆）',
+          '转弯半径 ≤5.8m，货台高度 ≤600mm 方便前置仓员免尾板直接搬筐',
+          '单趟承载 ≥1.5t、方量 7–10m³，支持午间 40min 快充',
+        ],
+        verdict:
+          '仓到仓固定路线且两端均有专职仓员装卸，天然契合 6–10m³ 专用无人车；唯一硬工程门槛是传感器与冷机集成后的 2.15m 控高。',
+      },
+      flow: {
+        nodes: [
+          { name: 'L2 城市共享大仓', sub: '生鲜标品分拣', dock: '1.1m 城配月台', isTarget: true },
+          { name: 'L3 社区前置仓', sub: '2–4 仓高频短驳', dock: '窄巷/地库 ≤2.2m', isTarget: true },
+          { name: 'L5 即时零售用户', sub: '30 分钟履约', dock: '住宅/写字楼', isTarget: false },
+        ],
+        edges: ['15–35km 城区短驳', '1–3km 即时配'],
+        arcs: [],
+        humanLanes: [
+          [
+            { fromIdx: 0, toIdx: 1, label: '低顶纯电冷藏 VAN / 4.2m（本列主研究段）', ownershipTag: '3PL 签约包线', isFocus: true },
+            { fromIdx: 1, toIdx: 2, label: '两轮电动车骑手', ownershipTag: '驻站/众包骑手', isFocus: false },
+          ],
+        ],
+        robovanLanes: [
+          {
+            fromIdx: 0,
+            toIdx: 1,
+            title: '低顶 6–10m³ 冷藏专用无人车（直切早晚补货）',
+            breakthrough: '直接可切',
+            detail: '两端皆有仓员装卸无末端人因卡点；需保证整车含传感器控高 ≤2.15m',
+          },
+        ],
+        reverseShift:
+          '社区商业地库 2.2m 限高与城区白天货车限行，把即时零售补货强行锁死在中型 VAN 规格，也恰好与 6–10m³ 专用无人车的黄金尺寸重合。',
+      },
+      cases: [
+        {
+          caseId: 'CASE-DS-01（华南即时零售仓群补货调研）',
+          region: '华南一线城市',
+          scale: '1 个城配生鲜大仓 → 38 个社区前置仓（早 03:30 主补 + 午 11:30 加补）',
+          fleetConfig: '签约 3PL 低顶纯电冷藏 VAN 22 台 + 4.2m 冷藏轻卡 6 台',
+          insight: '38 个前置仓中有 19 个入口限高 2.2m 或位于城中村窄巷，常规顶部加装高耸传感器塔的无人车无法直接驶入卸货口。',
+          confidence: 'L2',
+        },
+      ],
+    },
+    {
+      id: 'fmcg',
+      num: '05',
+      code: 'FMCG URBAN B2B',
+      name: '快消城配 B2B',
+      essence: '夫妻店重货长串点 · 高承载抗偏载',
+      confidence: {
+        level: 'L2',
+        basis: '基于快消经销商车队及城配 B2B 平台访谈汇总',
+      },
+      tier: { from: 2, to: 4, mode: 'arc', label: 'L2 经销商仓 ➔ L4 烟酒店/小超' },
+      topology: {
+        kind: 'long_chain',
+        stopsLabel: '×12–18 店',
+        returnKind: 'empty',
+        returnText: '多为空返（偶带退货）',
+        originDock: '平地库/简易月台',
+        destDock: '临街路边 0m',
+        dropType: 'drop',
+      },
+      timeline: {
+        drive: [[8, 10], [11.5, 13.5], [15, 17]],
+        dwell: [[7, 8], [10, 11.5], [13.5, 15], [17, 18]],
+        windowLabel: '07:00–18:00（白天动态排线）',
+        chargeNote: '晚间 19:00–07:00 慢充 · 白天连续跑',
+        days: [1, 1, 1, 1, 1, 1, 0],
+        trips: '1 趟/日',
+        pattern: '动态排线',
+      },
+      mileage: { daily: 138, trip: 138, radius: 42 },
+      split: { stops: '×12–18 点', dwellAvg: '18 min/点', drivePct: 40, dwellPct: 60 },
+      cargo: {
+        icon: 'heavy',
+        pack: '整箱酒水 / 粮油 / 饮料',
+        unitSpec: '12–25 kg · 典型重货',
+        tempKind: 'ambient',
+        tempLabel: '常温耐压重货',
+      },
+      utilization: { vol: 62, payload: 95, tons: '4.1 t', diag: '重货满载' },
+      relay: {
+        stages: [
+          { phase: '仓端装车', tool: '叉车/人工码箱', mechLevel: 3 },
+          { phase: '离车过渡', tool: '路边纯人工扛箱', mechLevel: 1 },
+          { phase: '末端交接', tool: '折叠推车搬入码货', mechLevel: 1 },
+        ],
+        cliffAfter: 0,
+        cliffNote: '出仓即跌至纯人工扛箱，且需司机进店码货与对账收款',
+        role: '仓/司装 ➔ 司搬入店码货对账',
+        friction: 'high',
+      },
+      constraints: [
+        { text: '酒水粮油极端重货承载', chain: 'c3' },
+        { text: '路边手搬+多点找货', chain: 'c1' },
+        { text: '重货高电耗+全天续航', chain: 'c2' },
+        { text: '强体力搬运+码货对账', chain: 'c4' },
+      ],
+      fleet: {
+        blueprint: 'heavy_42',
+        title: '重载 4.2m 厢货 / 栏板',
+        spec: '16–18 m³ · 加强大梁多片簧',
+        mix: [
+          { label: '重载 4.2m', pct: 65 },
+          { label: '小卡/栏板', pct: 25 },
+          { label: '大面', pct: 10 },
+        ],
+        switchRule: '单趟 <1.5t 或零散急单切小卡/大面；主力酒水粮油重货配重载 4.2m',
+        ownership: {
+          type: '个体带车为主',
+          note: '高度依赖个体带车司机（含搬运劳务打包计价），经销商仅保留极少数自营车',
+        },
+      },
+      box: {
+        module: '高强钢底板 · 侧双开门便于分类取货',
+        doors: '后双开 + 双侧对开门',
+        thermal: '耐磨干货厢 · 内部防滑压筋',
+      },
+      powertrain: {
+        battery: '100–120 kWh 纯电 / 增程',
+        rhythm: '夜间慢充为主（重载爬坡掉电需冗余）',
+        tuning: '高承载加强大梁 + 多片钢板弹簧',
+      },
+      robovan: {
+        readiness: '短期难替',
+        formFactor: '仅能切入“仓→前置中转站”段（重载线控轻卡）',
+        breakthroughs: ['需装卸接驳突破', '需模式突破'],
+        hardConstraints: [
+          '极端重载与偏载能力（有效载重 ≥3.5–4t，底盘抗侧倾）',
+          '多侧门分单找货能力（15+ 门店 SKU 混装）',
+          '末端搬运与码货对账高度绑定人力，无人车无法单独替代司机劳务',
+        ],
+        verdict:
+          '个体带车司机实质上在卖“重体力搬运+路边违停博弈+对账服务”，短期极难直接替代；只能先把大仓到片区中转点的干支段剥离出来。',
+      },
+      flow: {
+        nodes: [
+          { name: 'L2 经销商/B2B仓', sub: '按线路人工/叉车码箱', dock: '平地库/简易月台', isTarget: true },
+          { name: 'L4 夫妻烟酒店/小超', sub: '单趟串 12–18 店', dock: '临街路边 0m', isTarget: true },
+          { name: 'L5 社区居民', sub: '随机零售购买', dock: '店内', isTarget: false },
+        ],
+        edges: ['100–160km 白天动态长串', '到店购买'],
+        arcs: [],
+        humanLanes: [
+          [
+            { fromIdx: 0, toIdx: 1, label: '重载 4.2m / 小卡（本列主研究段）', ownershipTag: '个体带车为主（含搬运）', isFocus: true },
+            { fromIdx: 1, toIdx: 2, label: '店主零售', ownershipTag: '门店自营', isFocus: false },
+          ],
+        ],
+        robovanLanes: [
+          {
+            fromIdx: 0,
+            toIdx: 1,
+            title: '短期难直替：需先拆出“大仓→片区微仓”重载线控轻卡段',
+            breakthrough: '需模式突破',
+            detail: '夫妻店店主不愿自行路边扛 25kg 整箱酒水，无人车切入前必须重构末端交接与运费分摊机制',
+          },
+        ],
+        reverseShift:
+          '蓝牌轻卡治超趋严正在倒逼快消重货拆单分流至黄牌中卡或高频大面；但只要终端夫妻店仍要求“搬进店、码好货”，人因壁垒就会长期稳固。',
+      },
+      cases: [
+        {
+          caseId: 'CASE-FMCG-01（华中快消 B2B 平台城配调研）',
+          region: '华中省会城市',
+          scale: '1 个区域快消统仓 → 日均覆盖 420 家社区烟酒店/小超',
+          fleetConfig: '平台签约个体带车司机约 28 台（4.2m 占 20 台、小卡 8 台），按单件/里程打包结算搬运费',
+          insight: '司机收入中约 45% 本质是搬运与理货劳务费；若换成无人车仅省驾驶成本，反而会因无人搬箱导致夫妻店拒收。',
+          confidence: 'L2',
+        },
+      ],
+    },
+    {
+      id: 'fresh',
+      num: '06',
+      code: 'FRESH PRODUCE HORECA',
+      name: '餐饮生鲜 B2B',
+      essence: '凌晨非标湿重极长串 · 强人因壁垒',
+      confidence: {
+        level: 'L1',
+        basis: '基于行业研报与部分农批生鲜车队案头估算，待实地跟车校准',
+      },
+      tier: { from: 1, to: 4, mode: 'arc', label: 'L1/L2 农批/分拣 ➔ L4 餐饮后厨' },
+      topology: {
+        kind: 'fragmented',
+        stopsLabel: '×18–24 店',
+        returnKind: 'empty',
+        returnText: '纯空返（带少量退换）',
+        originDock: '批市平地 0m',
+        destDock: '后厨窄巷/菜场 0m',
+        dropType: 'drop',
+      },
+      timeline: {
+        drive: [[2.5, 4], [5, 6.2], [7.2, 8.2]],
+        dwell: [[1.5, 2.5], [4, 5], [6.2, 7.2], [8.2, 9.2]],
+        windowLabel: '01:30–09:15（凌晨早市）',
+        chargeNote: '10:00–01:00 全天闲置慢充',
+        days: [1, 1, 1, 1, 1, 1, 1],
+        trips: '1 趟/日',
+        pattern: '动态长串点',
+      },
+      mileage: { daily: 98, trip: 98, radius: 30 },
+      split: { stops: '×18–24 点', dwellAvg: '16 min/点', drivePct: 30, dwellPct: 70 },
+      cargo: {
+        icon: 'wet',
+        pack: '泡沫箱 / 散装菜筐 / 肉禽袋',
+        unitSpec: '15–35 kg · 湿重非标',
+        tempKind: 'cold',
+        tempLabel: '冷藏/微冷湿货',
+      },
+      utilization: { vol: 70, payload: 88, tons: '2.1 t', diag: '湿重非标' },
+      relay: {
+        stages: [
+          { phase: '仓端装车', tool: '批市人工分拣装车', mechLevel: 1 },
+          { phase: '离车过渡', tool: '翻找菜品+手提肩扛', mechLevel: 1 },
+          { phase: '末端交接', tool: '搬入后厨+现场过秤', mechLevel: 1 },
+        ],
+        cliffAfter: 1,
+        cliffNote: '全链路几乎零机械化，70% 耗时耗在翻找非标散货、后厨搬运与现场过秤',
+        role: '司装 ➔ 司卸+后厨过秤议价',
+        friction: 'high',
+      },
+      constraints: [
+        { text: '血水冰水防腐蚀排水', chain: 'c3' },
+        { text: '菜场/后厨极窄通道', chain: 'c1' },
+        { text: '凌晨单趟+冷机保鲜', chain: 'c2' },
+        { text: '70%耗时在找货过秤', chain: 'c4' },
+      ],
+      fleet: {
+        blueprint: 'micro_reefer',
+        title: '紧凑轻型冷藏车 / 高顶微面',
+        spec: '8–11 m³ · 不锈钢防腐蚀底',
+        mix: [
+          { label: '高顶微面/中面', pct: 50 },
+          { label: '轻型冷藏小卡', pct: 35 },
+          { label: '4.2m 冷藏', pct: 15 },
+        ],
+        switchRule: '大型连锁餐饮中央厨房直配切 4.2m；中小社会餐饮窄巷全靠微面/中面',
+        ownership: {
+          type: '个体带车为主',
+          note: '绝大多数为个体带车司机或生鲜配送商自有小车队，强依赖司机熟悉菜品与后厨关系',
+        },
+      },
+      box: {
+        module: '全不锈钢防腐蚀底板 + 排水导流槽',
+        doors: '大侧门 + 后双开（按单分区找货）',
+        thermal: '强除湿耐高压水枪冲洗内胆',
+      },
+      powertrain: {
+        battery: '60–85 kWh 纯电 / 增程',
+        rhythm: '日间 10:00 后长时段谷电慢充',
+        tuning: '高承载钢板弹簧（防湿货塌尾）',
+      },
+      robovan: {
+        readiness: '短期难替',
+        formFactor: '暂不建议切入社会餐饮；仅连锁央厨标品净菜段可评估',
+        breakthroughs: ['需模式突破', '需装卸接驳突破'],
+        hardConstraints: [
+          '全不锈钢防腐排水厢体 + 耐高压水枪冲洗线束密封等级（IP67+）',
+          '极窄商业街/菜场通道通过性（车宽 ≤1.75m）',
+          '前置条件：上游净菜标准化包装，取消现场过秤与议价',
+        ],
+        verdict: '司机同时扮演“仓管+质检+搬运+客服”，属于城配里人因壁垒最厚的堡垒，现阶段应明确列为无人车低优先级避坑场景。',
+      },
+      flow: {
+        nodes: [
+          { name: 'L1/L2 农批/分拣仓', sub: '凌晨非标散货分拣', dock: '批市平地 0m', isTarget: true },
+          { name: 'L4 社会餐饮后厨', sub: '单趟串 18–24 店', dock: '后厨窄巷 0m', isTarget: true },
+          { name: 'L5 堂食/外卖食客', sub: '午晚市消费', dock: '餐厅', isTarget: false },
+        ],
+        edges: ['80–110km 凌晨极长串', '堂食消费'],
+        arcs: [],
+        humanLanes: [
+          [
+            { fromIdx: 0, toIdx: 1, label: '微面 / 轻型冷藏车（本列主研究段）', ownershipTag: '个体带车为主', isFocus: true },
+            { fromIdx: 1, toIdx: 2, label: '后厨加工出餐', ownershipTag: '餐饮门店', isFocus: false },
+          ],
+        ],
+        robovanLanes: [
+          {
+            fromIdx: 0,
+            toIdx: 1,
+            title: '短期避坑：仅上游净菜标品化后的连锁餐饮央厨可切',
+            breakthrough: '需模式突破',
+            detail: '非标散货与现场过秤议价导致自动化 ROI 极差，不作为早期无人车定义目标场景',
+          },
+        ],
+        reverseShift:
+          '餐饮客户要求早市前送达且包装高度非标，唯有上游连锁央厨推进“标准周转筐净菜化”，才能把该场景转化为类似便利店夜配的可切模式。',
+      },
+      cases: [
+        {
+          caseId: 'CASE-FR-01（区域农批生鲜配菜商案头案例）',
+          region: '西南二线城市',
+          scale: '1 个农批分拣档口 → 约 140 家中小餐饮门店',
+          fleetConfig: '个体自带微面/轻型冷藏车 7 台，凌晨 02:00 装车、08:30 前送完',
+          insight: '箱体血水腐蚀导致普通底盘线束 1 年内故障频发；现场验菜退换率约 5%–8%，强依赖司机当场沟通。',
+          confidence: 'L1',
+        },
+      ],
+    },
+  ],
+};
+
+export function createInitialDataset(): UrbanDeliveryDataset {
+  return fromLegacyV5(INITIAL_LEGACY_LIBRARY);
+}
