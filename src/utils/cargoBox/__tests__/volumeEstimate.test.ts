@@ -105,18 +105,29 @@ describe('容积测算引擎（结构拆解、门框落差、红线与对齐表�
     expect(s3.box.thickness.floor).toBe(2);
     expect(s3.box.thickness.roof).toBe(50);
 
-    // 验证对齐表基准差值 (+20 / +60) 与导出格式
-    const table = buildAlignmentTable([s1, s2, s3], 's1');
+    // 验证对齐表基准差值 (+20 / +60)、序号列与双排列逻辑（按物理堆叠 / 按对象分类）
+    const table = buildAlignmentTable([s1, s2, s3], 's1', 'physical_stack');
     const doorRow = table.rows.find((r) => r.key === 'doorClearHeight')!;
     expect(doorRow.cells[2].valueText).toBe('1780 (+60)');
     const platformRow = table.rows.find((r) => r.key === 'platformHeight')!;
     expect(platformRow.cells[1].valueText).toBe('870 (+20)');
+    expect(table.rows[0].key).toBe('platformHeight');
+    expect(table.rows[0].orderIndex).toBe(1);
     const md = formatAlignmentMarkdown(table);
-    expect(md).toContain('| 优先级 | 产品优先级说明 | 尺寸项 |');
+    expect(md).toContain('| 序号 | 尺寸项 |');
+    expect(md).not.toContain('优先级');
     expect(md).toContain('1780 (+60)');
     expect(md).toContain('4.2×1.73×1.83');
     const tsv = formatAlignmentTsv(table);
-    expect(tsv.split('\n')[0]).toContain('\t方案一（基准）\t方案二\t方案三\t');
+    expect(tsv.split('\n')[0]).toContain('序号\t尺寸项\t方案一（基准）\t方案二\t方案三\t');
+
+    const objTable = buildAlignmentTable([s1, s2, s3], 's1', 'by_object');
+    expect(objTable.rows[0].key).toBe('vehicleHeight');
+    expect(objTable.rows[0].objectGroupLabel).toBe('整车与高度红线');
+    const objMd = formatAlignmentMarkdown(objTable);
+    expect(objMd).toContain('| 序号 | 对象分类 | 尺寸项 |');
+    expect(objTable.rows.some((r) => r.key === 'railDepth')).toBe(true);
+    expect(objTable.rows.some((r) => r.key === 'minChannelVolume')).toBe(true);
   });
 
   it('口径 A：改动底板料厚不改变内地板标高与空载整车高，仅下移底盘承载面', () => {

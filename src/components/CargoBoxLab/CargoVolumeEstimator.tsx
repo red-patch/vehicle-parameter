@@ -1,6 +1,6 @@
 // 货箱「容积测算」工作台：把货箱内部与门框结构拆明白、卡住法规红线、精准推导可行区间与容积范围
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, Input, InputNumber, Segmented, Select, Space, Tooltip, message } from 'antd';
 import {
   BorderBottomOutlined,
@@ -11,23 +11,27 @@ import StatusDot from '../common/StatusDot';
 import {
   applyCertaintyAwareAxisEdit,
   applyVolumeBreakdownToScheme,
+  computeMeasurementReport,
   cycleParamCertainty,
   evaluateVolumeEstimate,
   getParamCertainty,
   getQuickThicknessAndFrameKeys,
+  listGoalSeekVariables,
   listLockedParams,
   listUncertainParams,
+  pickDefaultGoalSeekVarIds,
   setParamCertaintyBatch,
   solveLengthForTargetVolume,
   solveMaxHeightFromVehicleCap,
   solveMinHeightFromDoorCap,
+  solveVolumeGoalSeek,
   solveWidthForTargetVolume,
   VOLUME_ESTIMATE_PRESETS,
   type BreakdownItemKey,
-  type BreakdownPriority,
   type CargoParamCertainty,
   type CargoScheme,
   type DoorFrameOverlapMode,
+  type GoalSeekMetric,
   type MaxCuboidResult,
   type MeasurementReport,
   type ResolvedBoxGeometry,
@@ -52,14 +56,6 @@ interface CargoVolumeEstimatorProps {
   onSendToDockFit: () => void;
 }
 
-const PRIORITY_OPTIONS: Array<{ label: string; value: BreakdownPriority }> = [
-  { label: 'P0-1', value: 'P0-1' },
-  { label: 'P0', value: 'P0' },
-  { label: 'P1', value: 'P1' },
-  { label: 'P2', value: 'P2' },
-  { label: '无', value: 'none' },
-];
-
 const NOTE_KEYS: Array<{ key: BreakdownItemKey; label: string }> = [
   { key: 'doorClearHeight', label: '门框净高' },
   { key: 'platformHeight', label: '货台高度' },
@@ -67,6 +63,14 @@ const NOTE_KEYS: Array<{ key: BreakdownItemKey; label: string }> = [
   { key: 'innerHeight', label: '货厢内高' },
   { key: 'volume', label: '货厢容积' },
 ];
+
+const SIDE_LABELS: Record<string, string> = {
+  both: '双侧',
+  left: '左侧',
+  right: '右侧',
+  center: '居中',
+  free: '自由位置',
+};
 
 function FieldRow({
   label,
@@ -156,12 +160,50 @@ export function CargoVolumeEstimator({
   onCompareSchemeIdsChange,
   onSendToDockFit,
 }: CargoVolumeEstimatorProps) {
+  const resolvedReport = useMemo(
+    () => report ?? computeMeasurementReport(scheme, boxGeo),
+    [report, scheme, boxGeo],
+  );
+  const minChannelRow = useMemo(
+    () => resolvedReport.rows.find((r) => r.key === 'min') ?? null,
+    [resolvedReport],
+  );
   const estimate = useMemo(
-    () => evaluateVolumeEstimate(scheme, boxGeo, report, cuboid),
-    [scheme, boxGeo, report, cuboid],
+    () => evaluateVolumeEstimate(scheme, boxGeo, resolvedReport, cuboid),
+    [scheme, boxGeo, resolvedReport, cuboid],
   );
   const b = estimate.breakdown;
   const c = b.constraints;
+
+  // 目标容积反求（Goal Seek）本地状态
+  const [goalMetric, setGoalMetric] = useState<GoalSeekMetric>('min_channel');
+  const [goalTargetInput, setGoalTargetInput] = useState<number>(() => {
+    const raw = c.minVolumeM3 ?? c.maxVolumeM3 ?? scheme.measurement.targetVolumeM3;
+    return raw !== null && raw !== undefined && raw > 0 ? raw : 12.99;
+  });
+  const goalVars = useMemo(
+    () => listGoalSeekVariables(scheme, goalMetric),
+    [scheme, goalMetric],
+  );
+  const [selectedGoalVarIds, setSelectedGoalVarIds] = useState<string[]>(() =>
+    pickDefaultGoalSeekVarIds(listGoalSeekVariables(scheme, 'min_channel'), 'min_channel'),
+  );
+  const effectiveGoalVarIds = useMemo(() => {
+    const valid = selectedGoalVarIds.filter((id) =>
+      goalVars.some((v) => v.id === id && !v.locked),
+    );
+    return valid.length > 0 ? valid : pickDefaultGoalSeekVarIds(goalVars, goalMetric);
+  }, [selectedGoalVarIds, goalVars, goalMetric]);
+
+  const goalResult = useMemo(
+    () =>
+      solveVolumeGoalSeek(scheme, {
+        targetVolumeM3: goalTargetInput,
+        metric: goalMetric,
+        selectedVarIds: effectiveGoalVarIds,
+      }),
+    [scheme, goalTargetInput, goalMetric, effectiveGoalVarIds],
+  );
 
   const commitBreakdown = (
     nextB: VolumeBreakdownConfig,
@@ -181,7 +223,7 @@ export function CargoVolumeEstimator({
 
   const updateItemNote = (
     key: BreakdownItemKey,
-    patch: { priority?: BreakdownPriority; note?: string },
+    patch: { note?: string },
   ) => {
     commitBreakdown({
       ...b,
@@ -615,6 +657,46 @@ export function CargoVolumeEstimator({
             </div>
           </div>
 
+          {/* 卡片 2.5：内部构件 / 管货槽厚度（直接影响主通道最小容积） */}
+          {scheme.members.length > 0 && (
+            <div className="rounded-lg border border-line bg-surface-2 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption font-semibold text-1">内部构件 / 管货槽厚度</span>
+                <span className="text-caption text-3 tabular-nums">
+                  {minChannelRow ? `最小容积 ${minChannelRow.volumeM3.toFixed(2)} m³` : ''}
+                </span>
+              </div>
+              {scheme.members.map((m) => {
+                const key = `member:${m.id}.depthMm`;
+                return (
+                  <FieldRow
+                    key={m.id}
+                    label={`${m.label}（${SIDE_LABELS[m.side] ?? m.side}）`}
+                    hint={`高 ${Math.round(m.heightMm)} mm · 底标高 ${Math.round(m.zBottomMm)} mm`}
+                    value={Math.round(m.depthMm)}
+                    min={0}
+                    step={5}
+                    certainty={getParamCertainty(scheme, key)}
+                    onToggleCertainty={() => onUpdateScheme((p) => cycleParamCertainty(p, key))}
+                    onChange={(v) => {
+                      if (v === null) return;
+                      onUpdateScheme((p) => ({
+                        ...p,
+                        members: p.members.map((item) =>
+                          item.id === m.id
+                            ? item.side === 'free'
+                              ? { ...item, depthMm: v, yEndMm: item.yStartMm + v }
+                              : { ...item, depthMm: v }
+                            : item,
+                        ),
+                      }));
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
           {/* 卡片 3：法规与工程约束红线 */}
           <div className="rounded-lg border border-line bg-surface-2 p-3 space-y-2">
             <div className="text-caption font-semibold text-1">法规与工程约束红线（留空不限）</div>
@@ -681,7 +763,7 @@ export function CargoVolumeEstimator({
 
             <details className="pt-1 border-t border-line/60">
               <summary className="cursor-pointer text-caption text-2 select-none">
-                编辑优先级与研发对齐备注
+                编辑研发对齐备注
               </summary>
               <div className="flex flex-col gap-1.5 pt-2">
                 {NOTE_KEYS.map(({ key, label }) => {
@@ -689,13 +771,6 @@ export function CargoVolumeEstimator({
                   return (
                     <div key={key} className="flex items-center gap-1.5">
                       <span className="text-caption text-2 w-[56px] shrink-0">{label}</span>
-                      <Select
-                        size="small"
-                        className="w-[72px] shrink-0"
-                        value={meta?.priority ?? 'none'}
-                        options={PRIORITY_OPTIONS}
-                        onChange={(p) => updateItemNote(key, { priority: p })}
-                      />
                       <Input
                         size="small"
                         placeholder="对齐说明"
@@ -715,14 +790,23 @@ export function CargoVolumeEstimator({
           <ParamInferenceBanner scheme={scheme} boxGeo={boxGeo} onUpdateScheme={onUpdateScheme} />
           <VolumeSectionDiagram estimate={estimate} schemeName={scheme.name} scheme={scheme} />
 
-          {/* 多口径容积摘要 */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          {/* 多口径容积摘要（新增主通道最小容积，直接联动管货槽厚度） */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
             <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
               <div className="text-caption text-3">理论容积（内长×内宽×内高）</div>
               <div className="text-section font-semibold text-1 tabular-nums">
                 {estimate.nominalVolumeM3.toFixed(2)} m³
               </div>
               <div className="text-caption text-3 tabular-nums">{estimate.nominalFormulaText}</div>
+            </div>
+            <div className="rounded-lg border border-brand/40 bg-brand-weak/30 px-3 py-2">
+              <div className="text-caption text-brand font-medium">主通道最小容积（扣管货槽）</div>
+              <div className="text-section font-semibold text-1 tabular-nums">
+                {minChannelRow ? `${minChannelRow.volumeM3.toFixed(3)} m³` : '—'}
+              </div>
+              <div className="text-caption text-3 tabular-nums">
+                {minChannelRow?.formulaText ?? '按最小净距乘积'}
+              </div>
             </div>
             <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
               <div className="text-caption text-3">实际几何容积（扣内部构件）</div>
@@ -750,6 +834,145 @@ export function CargoVolumeEstimator({
                   ? `达 ${estimate.suggestions.targetVolumeM3.toFixed(2)} m³ 建议内宽 ${estimate.suggestions.widthForTargetMm} mm`
                   : '填目标容积后给出反算建议'}
               </div>
+            </div>
+          </div>
+
+          {/* 目标容积反求（Goal Seek） */}
+          <div
+            className="rounded-lg border border-line bg-surface-2 p-3 space-y-2.5"
+            aria-label="目标容积反求"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Space size={8} wrap>
+                <span className="text-caption font-semibold text-1">目标容积反求（Goal Seek）</span>
+                <InputNumber
+                  size="small"
+                  className="w-[122px]"
+                  min={0.5}
+                  max={100}
+                  step={0.01}
+                  precision={2}
+                  addonAfter="m³"
+                  aria-label="目标容积值"
+                  value={goalTargetInput}
+                  onChange={(v) => {
+                    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+                      setGoalTargetInput(v);
+                    }
+                  }}
+                />
+                <Segmented
+                  size="small"
+                  aria-label="反求容积口径"
+                  value={goalMetric}
+                  onChange={(v) => setGoalMetric(v as GoalSeekMetric)}
+                  options={[
+                    { label: '主通道最小容积', value: 'min_channel' },
+                    { label: '实际几何容积', value: 'geometric' },
+                    { label: '理论毛容积', value: 'nominal' },
+                  ]}
+                />
+              </Space>
+
+              <Button
+                size="small"
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                disabled={
+                  !goalResult.solvedScheme ||
+                  (goalResult.status !== 'solved' && goalResult.status !== 'unreachable')
+                }
+                onClick={() => {
+                  if (!goalResult.solvedScheme) return;
+                  onUpdateScheme(() => goalResult.solvedScheme!);
+                  message.success(
+                    goalResult.status === 'solved'
+                      ? `已应用反求结果：${goalResult.detail}`
+                      : `已调整至最接近极限：${goalResult.achievedVolumeM3.toFixed(3)} m³`,
+                  );
+                }}
+              >
+                一键应用反求结果
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-caption text-3 mr-1">允许调整的参数（自动跳过锁死项）：</span>
+              {goalVars.map((v) => {
+                const selected = effectiveGoalVarIds.includes(v.id);
+                const sens =
+                  Math.abs(v.deltaM3Per10Mm) > 1e-4
+                    ? ` ${v.deltaM3Per10Mm > 0 ? '+' : '−'}${Math.abs(v.deltaM3Per10Mm).toFixed(3)}/10mm`
+                    : '';
+                return (
+                  <Tooltip
+                    key={v.id}
+                    title={
+                      v.locked
+                        ? `已锁死：${v.lockReason ?? '不可修改'}`
+                        : `当前 ${v.currentMm} mm（可调 ${v.minMm}~${v.maxMm} mm）${sens}`
+                    }
+                  >
+                    <button
+                      type="button"
+                      disabled={v.locked}
+                      aria-pressed={selected}
+                      className={`cargo-compare-metric-chip${selected ? ' is-active' : ''}${v.locked ? ' opacity-50 cursor-not-allowed' : ''}`}
+                      onClick={() => {
+                        if (v.locked) return;
+                        setSelectedGoalVarIds((prev) =>
+                          prev.includes(v.id)
+                            ? prev.filter((id) => id !== v.id)
+                            : [...prev, v.id],
+                        );
+                      }}
+                    >
+                      {v.locked ? '锁 ' : ''}
+                      {v.label} ({v.currentMm})
+                    </button>
+                  </Tooltip>
+                );
+              })}
+            </div>
+
+            <div className="rounded-md border border-line/70 bg-surface-1 px-2.5 py-2 text-caption space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <StatusDot
+                  tone={
+                    goalResult.status === 'solved' || goalResult.status === 'already_met'
+                      ? 'success'
+                      : goalResult.status === 'unreachable'
+                        ? 'danger'
+                        : 'warning'
+                  }
+                >
+                  <span className="font-medium text-1">{goalResult.summary}</span>
+                </StatusDot>
+                <span className="text-3 tabular-nums">
+                  当前 {goalResult.currentVolumeM3.toFixed(3)} m³ → 目标 {goalResult.targetVolumeM3.toFixed(2)} m³
+                </span>
+              </div>
+              {goalResult.detail && <div className="text-3">{goalResult.detail}</div>}
+              {goalResult.adjustments.length > 0 && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5 tabular-nums text-2">
+                  {goalResult.adjustments.map((adj) => (
+                    <span key={adj.id}>
+                      {adj.label}：{adj.currentMm} →{' '}
+                      <strong className="text-brand">{adj.suggestedMm} mm</strong>
+                      {adj.deltaMm !== 0 && (
+                        <span className="text-3">
+                          （{adj.deltaMm > 0 ? '+' : '−'}
+                          {Math.abs(adj.deltaMm)} mm
+                          {Math.abs(adj.deltaM3Per10Mm) > 1e-4
+                            ? ` · 灵敏度 ${adj.deltaM3Per10Mm > 0 ? '+' : '−'}${Math.abs(adj.deltaM3Per10Mm).toFixed(3)} m³/10mm`
+                            : ''}
+                          ）
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

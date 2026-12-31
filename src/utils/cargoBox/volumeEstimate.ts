@@ -149,8 +149,21 @@ export interface AlignmentTableCell {
   isAffectedByUncertain?: boolean;
 }
 
+export type AlignmentOrderMode = 'physical_stack' | 'by_object';
+export type AlignmentObjectGroup = 'vehicle' | 'box' | 'door' | 'member_volume' | 'summary';
+
+export type AlignmentRowKey =
+  | BreakdownItemKey
+  | 'doorSill'
+  | 'railDepth'
+  | 'minChannelVolume'
+  | 'overallStatus';
+
 export interface AlignmentTableRow {
-  key: BreakdownItemKey | 'overallStatus';
+  key: AlignmentRowKey;
+  orderIndex: number | null;
+  objectGroup: AlignmentObjectGroup;
+  objectGroupLabel: string;
   priority: BreakdownPriority;
   priorityNote: string;
   label: string;
@@ -161,6 +174,7 @@ export interface AlignmentTableRow {
 
 export interface AlignmentTableData {
   referenceSchemeId: string;
+  orderMode: AlignmentOrderMode;
   columns: Array<{
     schemeId: string;
     name: string;
@@ -886,11 +900,98 @@ function fmtSigned(delta: number, digits = 0): string {
   return ` (${sign}${Math.abs(delta).toFixed(digits)})`;
 }
 
+const OBJECT_GROUP_LABELS: Record<AlignmentObjectGroup, string> = {
+  vehicle: '整车与高度红线',
+  box: '货箱箱体与壁板',
+  door: '门框与门沿',
+  member_volume: '内部构件与容积',
+  summary: '校验结论',
+};
+
+const PHYSICAL_STACK_ORDER: AlignmentRowKey[] = [
+  'platformHeight',
+  'floorSheet',
+  'doorSill',
+  'doorClearHeight',
+  'doorFrameHeader',
+  'innerHeight',
+  'roofBeam',
+  'roofCorrugation',
+  'vehicleHeight',
+  'innerLength',
+  'innerWidth',
+  'railDepth',
+  'minChannelVolume',
+  'volume',
+  'overallStatus',
+];
+
+const BY_OBJECT_ORDER: AlignmentRowKey[] = [
+  // 整车与高度红线
+  'vehicleHeight',
+  'platformHeight',
+  // 货箱箱体与壁板
+  'innerLength',
+  'innerWidth',
+  'innerHeight',
+  'floorSheet',
+  'roofBeam',
+  'roofCorrugation',
+  // 门框与门沿
+  'doorClearHeight',
+  'doorFrameHeader',
+  'doorSill',
+  // 内部构件与容积
+  'railDepth',
+  'minChannelVolume',
+  'volume',
+  // 结论
+  'overallStatus',
+];
+
+const ROW_OBJECT_GROUP: Record<AlignmentRowKey, AlignmentObjectGroup> = {
+  vehicleHeight: 'vehicle',
+  platformHeight: 'vehicle',
+  innerLength: 'box',
+  innerWidth: 'box',
+  innerHeight: 'box',
+  floorSheet: 'box',
+  roofBeam: 'box',
+  roofCorrugation: 'box',
+  doorClearHeight: 'door',
+  doorFrameHeader: 'door',
+  doorSill: 'door',
+  railDepth: 'member_volume',
+  minChannelVolume: 'member_volume',
+  volume: 'member_volume',
+  overallStatus: 'summary',
+};
+
+function getMaxRailDepthMm(scheme: CargoScheme): number {
+  const railMembers = scheme.members.filter((m) => m.kind === 'cargo_rail');
+  const pool = railMembers.length > 0 ? railMembers : scheme.members;
+  if (pool.length === 0) return 0;
+  return Math.max(...pool.map((m) => Math.round(m.depthMm)));
+}
+
 export function buildAlignmentTable(
   schemes: CargoScheme[],
   referenceSchemeId?: string,
+  orderMode: AlignmentOrderMode = 'physical_stack',
 ): AlignmentTableData {
-  const estimates = schemes.map((s) => ({ scheme: s, est: evaluateVolumeEstimate(s) }));
+  const estimates = schemes.map((s) => {
+    const geo = resolveBoxGeometry(s.box);
+    const report = computeMeasurementReport(s, geo);
+    const est = evaluateVolumeEstimate(s, geo, report);
+    const minRow = report.rows.find((r) => r.key === 'min');
+    return {
+      scheme: s,
+      est,
+      minChannelVolM3: minRow?.volumeM3 ?? est.nominalVolumeM3,
+      minChannelFormula: minRow?.formulaText ?? est.nominalFormulaText,
+      maxRailDepthMm: getMaxRailDepthMm(s),
+    };
+  });
   const refEntry =
     estimates.find((e) => e.scheme.id === referenceSchemeId) ?? estimates[0];
 
@@ -903,7 +1004,7 @@ export function buildAlignmentTable(
   }));
 
   if (!refEntry) {
-    return { referenceSchemeId: '', columns: [], rows: [] };
+    return { referenceSchemeId: '', orderMode, columns: [], rows: [] };
   }
 
   const refEst = refEntry.est;
@@ -915,62 +1016,81 @@ export function buildAlignmentTable(
     };
   };
 
-  const rowCertaintyMap: Partial<Record<BreakdownItemKey, { direct?: string[]; derived?: string[] }>> = {
+  const rowCertaintyMap: Partial<Record<AlignmentRowKey, { direct?: string[]; derived?: string[] }>> = {
     doorClearHeight: { derived: ['box.inner.height', 'volume.roofBeamMm', 'volume.doorFrameHeaderMm', 'volume.doorSillMm'] },
     platformHeight: { direct: ['box.floorHeightMm'] },
     doorFrameHeader: { direct: ['volume.doorFrameHeaderMm'] },
+    doorSill: { direct: ['volume.doorSillMm'] },
     innerHeight: { direct: ['box.inner.height'] },
     roofCorrugation: { direct: ['volume.roofCorrugationMm', 'box.thickness.roof'] },
     roofBeam: { direct: ['volume.roofBeamMm', 'box.thickness.roof'] },
     floorSheet: { direct: ['box.thickness.floor'] },
     innerLength: { direct: ['box.inner.length'] },
     innerWidth: { direct: ['box.inner.width'] },
+    minChannelVolume: { derived: ['box.inner.length', 'box.inner.width', 'box.inner.height'] },
     volume: { derived: ['box.inner.length', 'box.inner.width', 'box.inner.height'] },
     vehicleHeight: { derived: ['box.floorHeightMm', 'box.inner.height', 'volume.roofBeamMm', 'volume.roofCorrugationMm', 'box.thickness.roof'] },
   };
   const isUnc = (s: CargoScheme, k: string) => s.paramCertainty?.[k]?.status === 'uncertain';
   const isLocked = (s: CargoScheme, k: string) => s.paramCertainty?.[k]?.status === 'locked';
 
+  type Entry = (typeof estimates)[number];
+
   const makeRow = (
-    key: BreakdownItemKey,
+    key: Exclude<AlignmentRowKey, 'overallStatus'>,
     label: string,
     unit: string,
-    getter: (e: VolumeEstimateResult) => number,
-    fallbackPriority: BreakdownPriority,
-    fallbackNote: string,
+    getter: (e: Entry) => number,
     options?: {
       digits?: number;
       remark?: string;
-      formula?: (e: VolumeEstimateResult) => string | undefined;
+      formula?: (e: Entry) => string | undefined;
       checkKey?: BreakdownItemKey;
+      fallbackPriority?: BreakdownPriority;
+      fallbackNote?: string;
     },
   ): AlignmentTableRow => {
-    const meta = pickMeta(key, fallbackPriority, fallbackNote);
-    const refVal = getter(refEst);
+    const meta =
+      key === 'doorSill' || key === 'railDepth' || key === 'minChannelVolume'
+        ? { priority: 'none' as BreakdownPriority, priorityNote: '' }
+        : pickMeta(key, options?.fallbackPriority ?? 'none', options?.fallbackNote ?? '');
+    const refVal = getter(refEntry);
     const digits = options?.digits ?? 0;
     const cm = rowCertaintyMap[key];
+    const objectGroup = ROW_OBJECT_GROUP[key];
     return {
       key,
+      orderIndex: null,
+      objectGroup,
+      objectGroupLabel: OBJECT_GROUP_LABELS[objectGroup],
       priority: meta.priority,
       priorityNote: meta.priorityNote,
       label,
       unit,
       remark: options?.remark ?? '',
-      cells: estimates.map(({ scheme, est }) => {
-        const val = getter(est);
+      cells: estimates.map((entry) => {
+        const { scheme, est } = entry;
+        const val = getter(entry);
         const delta = scheme.id === refEntry.scheme.id ? null : val - refVal;
         const ck = options?.checkKey
           ? est.checks.find((c) => c.key === options.checkKey && c.status !== 'unset')
           : undefined;
-        const isUncertain = cm?.direct?.some((k) => isUnc(scheme, k)) ?? false;
-        const cellLocked = !isUncertain && (cm?.direct?.some((k) => isLocked(scheme, k)) ?? false);
+        const isUncertain =
+          key === 'railDepth'
+            ? scheme.members.some((m) => isUnc(scheme, `member:${m.id}.depthMm`))
+            : (cm?.direct?.some((k) => isUnc(scheme, k)) ?? false);
+        const cellLocked =
+          !isUncertain &&
+          (key === 'railDepth'
+            ? scheme.members.length > 0 && scheme.members.every((m) => isLocked(scheme, `member:${m.id}.depthMm`))
+            : (cm?.direct?.some((k) => isLocked(scheme, k)) ?? false));
         const isAffectedByUncertain = cm?.derived?.some((k) => isUnc(scheme, k)) ?? false;
         return {
           schemeId: scheme.id,
           numericValue: val,
           deltaFromRef: delta,
           valueText: `${val.toFixed(digits)}${delta !== null ? fmtSigned(delta, digits) : ''}`,
-          formulaNote: options?.formula?.(est),
+          formulaNote: options?.formula?.(entry),
           status: ck?.status,
           ...(cellLocked ? { isLocked: true } : {}),
           ...(isUncertain ? { isUncertain: true } : {}),
@@ -980,60 +1100,132 @@ export function buildAlignmentTable(
     };
   };
 
-  const rows: AlignmentTableRow[] = [
-    makeRow('doorClearHeight', '货厢门框高度（门洞净高）', 'mm', (e) => e.doorClearHeightMm, 'P0-1', '限制托盘货物进入高度', { checkKey: 'doorClearHeight' }),
-    makeRow('platformHeight', '货台高度（空载）', 'mm', (e) => e.platformHeightMm, 'P0-1', '影响月台与尾板搭接', {
-      remark: '地面 → 花纹地板面（内地板标高）',
-      checkKey: 'platformHeight',
-    }),
-    makeRow('doorFrameHeader', '门框上梁厚度', 'mm', (e) => e.doorFrameHeaderMm, 'P0-1', '关联门框净高尺寸', {
-      remark: refEst.overlapMode === 'cover_roof_beam' ? '覆盖顶横梁' : '位于顶横梁下',
-    }),
-    makeRow('innerHeight', '货厢内高', 'mm', (e) => e.innerHeightMm, 'P1', '人员操作便利性', {
-      remark: `较门框高 ${refEst.doorVsInnerHeightDeltaMm} mm`,
-      checkKey: 'innerHeight',
-    }),
-    makeRow('roofCorrugation', '瓦楞高', 'mm', (e) => e.roofCorrugationMm, 'P2', '/', {
-      remark: refEst.breakdown.roofCorrugationNote ?? '',
-    }),
-    makeRow('roofBeam', '顶部横梁高', 'mm', (e) => e.roofBeamMm, 'P2', '/'),
-    makeRow('floorSheet', '货箱地板料厚', 'mm', (e) => e.floorSheetMm, 'P2', '/', {
-      remark: `位于货台面下方，底盘承载面 ${refEst.subframeElevationMm} mm`,
-    }),
-    makeRow('innerLength', '货厢内长', 'mm', (e) => e.innerLengthMm, 'P2', '/'),
-    makeRow('innerWidth', '货厢内宽', 'mm', (e) => e.innerWidthMm, 'P2', '/'),
-    makeRow('volume', '货厢容积（理论）', 'm³', (e) => e.nominalVolumeM3, 'P2', '/', {
-      digits: 2,
-      formula: (e) => e.nominalFormulaText,
-      checkKey: 'volume',
-    }),
-    makeRow('vehicleHeight', '空载整车高度', 'mm', (e) => e.unloadedVehicleHeightMm, 'none', '/', {
-      checkKey: 'vehicleHeight',
-    }),
-    {
-      key: 'overallStatus',
-      priority: 'none',
-      priorityNote: '',
-      label: '红线校验结论',
-      unit: '',
-      remark: '',
-      cells: estimates.map(({ scheme, est }) => ({
-        schemeId: scheme.id,
-        numericValue: null,
-        deltaFromRef: null,
-        valueText:
-          est.overallStatus === 'pass'
-            ? '符合红线'
-            : est.overallStatus === 'fail'
-              ? `超限（${est.bottlenecks.slice(0, 1).join('；')}）`
-              : '未设红线',
-        status: est.overallStatus,
-      })),
-    },
-  ];
+  const rowMap = new Map<AlignmentRowKey, AlignmentTableRow>([
+    [
+      'doorClearHeight',
+      makeRow('doorClearHeight', '货厢门框高度（门洞净高）', 'mm', (e) => e.est.doorClearHeightMm, {
+        checkKey: 'doorClearHeight',
+      }),
+    ],
+    [
+      'platformHeight',
+      makeRow('platformHeight', '货台高度（空载）', 'mm', (e) => e.est.platformHeightMm, {
+        remark: '地面 → 花纹地板面（内地板标高）',
+        checkKey: 'platformHeight',
+      }),
+    ],
+    [
+      'doorFrameHeader',
+      makeRow('doorFrameHeader', '门框上梁厚度', 'mm', (e) => e.est.doorFrameHeaderMm, {
+        remark: refEst.overlapMode === 'cover_roof_beam' ? '覆盖顶横梁' : '位于顶横梁下',
+      }),
+    ],
+    [
+      'doorSill',
+      makeRow('doorSill', '门沿 / 门槛（相对货台）', 'mm', (e) => e.est.doorSillMm, {
+        remark: '负值=下沉不扣净高，正值=上凸扣减净高',
+      }),
+    ],
+    [
+      'innerHeight',
+      makeRow('innerHeight', '货厢内高', 'mm', (e) => e.est.innerHeightMm, {
+        remark: `较门框高 ${refEst.doorVsInnerHeightDeltaMm} mm`,
+        checkKey: 'innerHeight',
+      }),
+    ],
+    [
+      'roofCorrugation',
+      makeRow('roofCorrugation', '瓦楞高', 'mm', (e) => e.est.roofCorrugationMm, {
+        remark: refEst.breakdown.roofCorrugationNote ?? '',
+      }),
+    ],
+    [
+      'roofBeam',
+      makeRow('roofBeam', '顶部横梁高', 'mm', (e) => e.est.roofBeamMm),
+    ],
+    [
+      'floorSheet',
+      makeRow('floorSheet', '货箱地板料厚', 'mm', (e) => e.est.floorSheetMm, {
+        remark: `位于货台面下方，底盘承载面 ${refEst.subframeElevationMm} mm`,
+      }),
+    ],
+    [
+      'innerLength',
+      makeRow('innerLength', '货厢内长', 'mm', (e) => e.est.innerLengthMm),
+    ],
+    [
+      'innerWidth',
+      makeRow('innerWidth', '货厢内宽', 'mm', (e) => e.est.innerWidthMm),
+    ],
+    [
+      'railDepth',
+      makeRow('railDepth', '管货槽厚度（最大）', 'mm', (e) => e.maxRailDepthMm, {
+        remark: '影响主通道最小净宽与最小容积',
+      }),
+    ],
+    [
+      'minChannelVolume',
+      makeRow('minChannelVolume', '主通道最小容积', 'm³', (e) => e.minChannelVolM3, {
+        digits: 2,
+        remark: '扣除管货槽等瓶颈最小净距乘积',
+        formula: (e) => e.minChannelFormula,
+      }),
+    ],
+    [
+      'volume',
+      makeRow('volume', '货厢容积（理论）', 'm³', (e) => e.est.nominalVolumeM3, {
+        digits: 2,
+        formula: (e) => e.est.nominalFormulaText,
+        checkKey: 'volume',
+      }),
+    ],
+    [
+      'vehicleHeight',
+      makeRow('vehicleHeight', '空载整车高度', 'mm', (e) => e.est.unloadedVehicleHeightMm, {
+        checkKey: 'vehicleHeight',
+      }),
+    ],
+    [
+      'overallStatus',
+      {
+        key: 'overallStatus',
+        orderIndex: null,
+        objectGroup: 'summary',
+        objectGroupLabel: OBJECT_GROUP_LABELS.summary,
+        priority: 'none',
+        priorityNote: '',
+        label: '红线校验结论',
+        unit: '',
+        remark: '',
+        cells: estimates.map(({ scheme, est }) => ({
+          schemeId: scheme.id,
+          numericValue: null,
+          deltaFromRef: null,
+          valueText:
+            est.overallStatus === 'pass'
+              ? '符合红线'
+              : est.overallStatus === 'fail'
+                ? `超限（${est.bottlenecks.slice(0, 1).join('；')}）`
+                : '未设红线',
+          status: est.overallStatus,
+        })),
+      },
+    ],
+  ]);
+
+  const sequence = orderMode === 'by_object' ? BY_OBJECT_ORDER : PHYSICAL_STACK_ORDER;
+  let seqNum = 1;
+  const rows: AlignmentTableRow[] = sequence
+    .map((k) => rowMap.get(k))
+    .filter((r): r is AlignmentTableRow => Boolean(r))
+    .map((r) => ({
+      ...r,
+      orderIndex: r.key === 'overallStatus' ? null : seqNum++,
+    }));
 
   return {
     referenceSchemeId: refEntry.scheme.id,
+    orderMode,
     columns,
     rows,
   };
@@ -1045,9 +1237,10 @@ function escapeMd(text: string): string {
 
 export function formatAlignmentMarkdown(table: AlignmentTableData): string {
   if (table.columns.length === 0) return '';
+  const showGroup = table.orderMode === 'by_object';
   const headers = [
-    '优先级',
-    '产品优先级说明',
+    '序号',
+    ...(showGroup ? ['对象分类'] : []),
     '尺寸项',
     ...table.columns.map((c) => `${c.name}${c.isReference ? '（基准）' : ''}`),
     '说明',
@@ -1059,7 +1252,7 @@ export function formatAlignmentMarkdown(table: AlignmentTableData): string {
   ];
   for (const row of table.rows) {
     const label = row.unit ? `${row.label} (${row.unit})` : row.label;
-    const priority = row.priority === 'none' ? '/' : row.priority;
+    const seq = row.orderIndex !== null ? String(row.orderIndex) : '—';
     const cells = row.cells.map((cell) => {
       const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
       const suffix = cell.isUncertain ? ' [待定]' : cell.isLocked ? ' [锁死]' : '';
@@ -1067,7 +1260,7 @@ export function formatAlignmentMarkdown(table: AlignmentTableData): string {
       return `${prefix}${base}${suffix}`;
     });
     lines.push(
-      `| ${[priority, row.priorityNote || '/', label, ...cells, row.remark || ''].map(escapeMd).join(' | ')} |`,
+      `| ${[seq, ...(showGroup ? [row.objectGroupLabel] : []), label, ...cells, row.remark || ''].map(escapeMd).join(' | ')} |`,
     );
   }
   return lines.join('\n');
@@ -1075,9 +1268,10 @@ export function formatAlignmentMarkdown(table: AlignmentTableData): string {
 
 export function formatAlignmentTsv(table: AlignmentTableData): string {
   if (table.columns.length === 0) return '';
+  const showGroup = table.orderMode === 'by_object';
   const headers = [
-    '优先级',
-    '产品优先级说明',
+    '序号',
+    ...(showGroup ? ['对象分类'] : []),
     '尺寸项',
     ...table.columns.map((c) => `${c.name}${c.isReference ? '（基准）' : ''}`),
     '说明',
@@ -1085,14 +1279,14 @@ export function formatAlignmentTsv(table: AlignmentTableData): string {
   const lines = [headers.join('\t')];
   for (const row of table.rows) {
     const label = row.unit ? `${row.label} (${row.unit})` : row.label;
-    const priority = row.priority === 'none' ? '/' : row.priority;
+    const seq = row.orderIndex !== null ? String(row.orderIndex) : '—';
     const cells = row.cells.map((cell) => {
       const prefix = !cell.isUncertain && cell.isAffectedByUncertain ? '~' : '';
       const suffix = cell.isUncertain ? ' [待定]' : cell.isLocked ? ' [锁死]' : '';
       const base = cell.formulaNote ? `${cell.valueText} (${cell.formulaNote})` : cell.valueText;
       return `${prefix}${base}${suffix}`;
     });
-    lines.push([priority, row.priorityNote || '/', label, ...cells, row.remark || ''].join('\t'));
+    lines.push([seq, ...(showGroup ? [row.objectGroupLabel] : []), label, ...cells, row.remark || ''].join('\t'));
   }
   return lines.join('\n');
 }

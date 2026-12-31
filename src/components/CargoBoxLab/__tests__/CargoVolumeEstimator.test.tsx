@@ -5,6 +5,7 @@ import {
   BUILTIN_CARGO_TEMPLATES,
   instantiateSchemeFromTemplate,
   resolveBoxGeometry,
+  type CargoScheme,
 } from '../../../utils/cargoBox';
 import { CargoVolumeEstimator } from '../CargoVolumeEstimator';
 
@@ -238,5 +239,69 @@ describe('CargoVolumeEstimator 容积测算工作台', () => {
     expect(colTitle).toBeTruthy();
     expect(Number(colTitle.getAttribute('y')) - Number(legendLock.getAttribute('y'))).toBeGreaterThanOrEqual(15);
     expect(Number(colTitle.getAttribute('y')) - Number(legendUnc.getAttribute('y'))).toBeGreaterThanOrEqual(15);
+  });
+
+  it('展示主通道最小容积与管货槽厚度反求，支持一键应用并切换对齐表两种排列逻辑（序号替代优先级）', () => {
+    const base = makeFixture();
+    const withRail: CargoScheme = {
+      ...base,
+      members: [
+        {
+          id: 'rail-1',
+          label: '管货槽',
+          kind: 'cargo_rail',
+          side: 'both',
+          xBinding: 'full_length',
+          xStartMm: 0,
+          xEndMm: 4200,
+          yStartMm: 0,
+          yEndMm: 80,
+          depthMm: 80,
+          zBottomMm: 800,
+          heightMm: 100,
+          count: 1,
+          verticalGapMm: 0,
+        },
+      ],
+    };
+    let updated: CargoScheme = withRail;
+    const onUpdate = vi.fn((fn: (prev: CargoScheme) => CargoScheme) => {
+      updated = fn(updated);
+    });
+
+    render(
+      <CargoVolumeEstimator
+        scheme={withRail}
+        allSchemes={[withRail]}
+        compareSchemeIds={[withRail.id]}
+        boxGeo={resolveBoxGeometry(withRail.box)}
+        report={null}
+        cuboid={null}
+        onUpdateScheme={onUpdate}
+        onSaveAsCompareScheme={vi.fn()}
+        onCompareSchemeIdsChange={vi.fn()}
+        onSendToDockFit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('主通道最小容积（扣管货槽）')).toBeTruthy();
+    expect(screen.getByText('内部构件 / 管货槽厚度')).toBeTruthy();
+    expect(screen.getByLabelText('目标容积反求')).toBeTruthy();
+    // 对齐表已去掉优先级列并改为序号
+    expect(screen.getByRole('columnheader', { name: '序号' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: '优先级' })).toBeNull();
+
+    // 切换按对象分类显示分类标题行
+    fireEvent.click(screen.getByText('按对象分类'));
+    expect(screen.getByText('整车与高度红线')).toBeTruthy();
+    expect(screen.getByText('门框与门沿')).toBeTruthy();
+
+    // 修改目标容积并点击一键应用反求结果（管货槽变薄）
+    const targetInput = screen.getByRole('spinbutton', { name: '目标容积值' });
+    fireEvent.change(targetInput, { target: { value: '12.20' } });
+    fireEvent.blur(targetInput);
+    fireEvent.click(screen.getByRole('button', { name: /一键应用反求结果/ }));
+    expect(onUpdate).toHaveBeenCalled();
+    expect(updated.members[0].depthMm).toBeLessThan(80);
   });
 });

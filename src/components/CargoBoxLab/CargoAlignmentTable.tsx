@@ -1,14 +1,15 @@
 // 多方案研发对齐表（供「容积测算」与「对比」模式共用）
-// 输出与截图一致的优先级 + 说明 + 基准差值（+20 / +58）+ 容积算式 + 合规状态，一键复制 Markdown / Excel TSV。
+// 去掉无价值优先级列，改为「序号」；支持「按物理堆叠」与「按对象分类」两种排列逻辑，一键复制 Markdown / Excel TSV。
 
-import { useMemo, useState } from 'react';
-import { Button, Checkbox, Select, Space, message } from 'antd';
+import { Fragment, useMemo, useState } from 'react';
+import { Button, Checkbox, Segmented, Select, Space, message } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import StatusDot from '../common/StatusDot';
 import {
   buildAlignmentTable,
   formatAlignmentMarkdown,
   formatAlignmentTsv,
+  type AlignmentOrderMode,
   type CargoScheme,
 } from '../../utils/cargoBox';
 
@@ -29,6 +30,7 @@ export function CargoAlignmentTable({
     schemes.slice(0, 4).map((s) => s.id),
   );
   const [refId, setRefId] = useState<string | undefined>(schemes[0]?.id);
+  const [orderMode, setOrderMode] = useState<AlignmentOrderMode>('physical_stack');
 
   const effectiveIds = selectedIds ?? localSelectedIds;
   const visibleSchemes = useMemo(() => {
@@ -41,8 +43,8 @@ export function CargoAlignmentTable({
     : visibleSchemes[0]?.id;
 
   const table = useMemo(
-    () => buildAlignmentTable(visibleSchemes, effectiveRefId),
-    [visibleSchemes, effectiveRefId],
+    () => buildAlignmentTable(visibleSchemes, effectiveRefId, orderMode),
+    [visibleSchemes, effectiveRefId, orderMode],
   );
 
   const handleToggleScheme = (id: string, checked: boolean) => {
@@ -62,11 +64,23 @@ export function CargoAlignmentTable({
     }
   };
 
+  const totalColSpan = 3 + table.columns.length;
+
   return (
     <div className="rounded-lg border border-line bg-surface-2 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Space size={8} wrap>
           <span className="text-caption font-semibold text-1">{title}</span>
+          <Segmented
+            size="small"
+            aria-label="排列逻辑"
+            value={orderMode}
+            onChange={(v) => setOrderMode(v as AlignmentOrderMode)}
+            options={[
+              { label: '按物理堆叠', value: 'physical_stack' },
+              { label: '按对象分类', value: 'by_object' },
+            ]}
+          />
           <span className="text-caption text-3">基准方案</span>
           <Select
             size="small"
@@ -114,8 +128,7 @@ export function CargoAlignmentTable({
         <table className="w-full text-caption border-collapse">
           <thead>
             <tr className="border-b border-line text-3">
-              <th className="text-left py-1.5 pr-2 font-medium whitespace-nowrap">优先级</th>
-              <th className="text-left py-1.5 pr-2 font-medium">产品优先级说明</th>
+              <th className="text-left py-1.5 pr-2 font-medium whitespace-nowrap w-[44px]">序号</th>
               <th className="text-left py-1.5 pr-2 font-medium whitespace-nowrap">尺寸项</th>
               {table.columns.map((col) => (
                 <th key={col.schemeId} className="text-right py-1.5 px-2 font-medium">
@@ -130,65 +143,77 @@ export function CargoAlignmentTable({
             </tr>
           </thead>
           <tbody>
-            {table.rows.map((row) => (
-              <tr key={row.key} className="border-b border-line/60">
-                <td className="py-1.5 pr-2 whitespace-nowrap">
-                  {row.priority !== 'none' ? (
-                    <span className="px-1.5 py-0.5 rounded bg-surface-3 text-2 font-medium">
-                      {row.priority}
-                    </span>
-                  ) : (
-                    <span className="text-3">/</span>
-                  )}
-                </td>
-                <td className="py-1.5 pr-2 text-2 max-w-[220px]">{row.priorityNote || '/'}</td>
-                <td className="py-1.5 pr-2 text-1 whitespace-nowrap font-medium">
-                  {row.label}
-                  {row.unit ? <span className="text-3 font-normal"> ({row.unit})</span> : null}
-                </td>
-                {row.cells.map((cell) => (
-                  <td
-                    key={cell.schemeId}
-                    className={`py-1.5 px-2 text-right tabular-nums align-top ${
-                      cell.status === 'fail'
-                        ? 'text-danger font-medium'
-                        : cell.isUncertain
-                          ? 'text-warning-text font-medium'
-                          : cell.isLocked
-                            ? 'text-brand font-medium'
-                            : 'text-1'
-                    }`}
-                  >
-                    {row.key === 'overallStatus' ? (
-                      <StatusDot
-                        tone={
-                          cell.status === 'pass'
-                            ? 'success'
-                            : cell.status === 'fail'
-                              ? 'danger'
-                              : 'neutral'
-                        }
+            {table.rows.map((row, rowIdx) => {
+              const prevGroup = rowIdx > 0 ? table.rows[rowIdx - 1].objectGroup : null;
+              const showGroupHeader =
+                orderMode === 'by_object' &&
+                row.objectGroup !== 'summary' &&
+                row.objectGroup !== prevGroup;
+              return (
+                <Fragment key={row.key}>
+                  {showGroupHeader && (
+                    <tr className="border-b border-line bg-surface-3/60">
+                      <td
+                        colSpan={totalColSpan}
+                        className="py-1 px-2 text-caption font-semibold text-2"
                       >
-                        {cell.valueText}
-                      </StatusDot>
-                    ) : (
-                      <>
-                        <div>
-                          {!cell.isUncertain && cell.isAffectedByUncertain ? '~' : ''}
-                          {cell.valueText}
-                          {cell.isLocked && <span className="cargo-locked-tag">锁死</span>}
-                          {cell.isUncertain && <span className="cargo-uncertain-tag">待定</span>}
-                        </div>
-                        {cell.formulaNote && (
-                          <div className="text-3 font-normal">{cell.formulaNote}</div>
+                        {row.objectGroupLabel}
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="border-b border-line/60">
+                    <td className="py-1.5 pr-2 text-3 tabular-nums whitespace-nowrap">
+                      {row.orderIndex !== null ? row.orderIndex : '—'}
+                    </td>
+                    <td className="py-1.5 pr-2 text-1 whitespace-nowrap font-medium">
+                      {row.label}
+                      {row.unit ? <span className="text-3 font-normal"> ({row.unit})</span> : null}
+                    </td>
+                    {row.cells.map((cell) => (
+                      <td
+                        key={cell.schemeId}
+                        className={`py-1.5 px-2 text-right tabular-nums align-top ${
+                          cell.status === 'fail'
+                            ? 'text-danger font-medium'
+                            : cell.isUncertain
+                              ? 'text-warning-text font-medium'
+                              : cell.isLocked
+                                ? 'text-brand font-medium'
+                                : 'text-1'
+                        }`}
+                      >
+                        {row.key === 'overallStatus' ? (
+                          <StatusDot
+                            tone={
+                              cell.status === 'pass'
+                                ? 'success'
+                                : cell.status === 'fail'
+                                  ? 'danger'
+                                  : 'neutral'
+                            }
+                          >
+                            {cell.valueText}
+                          </StatusDot>
+                        ) : (
+                          <>
+                            <div>
+                              {!cell.isUncertain && cell.isAffectedByUncertain ? '~' : ''}
+                              {cell.valueText}
+                              {cell.isLocked && <span className="cargo-locked-tag">锁死</span>}
+                              {cell.isUncertain && <span className="cargo-uncertain-tag">待定</span>}
+                            </div>
+                            {cell.formulaNote && (
+                              <div className="text-3 font-normal">{cell.formulaNote}</div>
+                            )}
+                          </>
                         )}
-                      </>
-                    )}
-                  </td>
-                ))}
-                <td className="py-1.5 pl-2 text-3 max-w-[200px]">{row.remark}</td>
-              </tr>
-            ))}
+                      </td>
+                    ))}
+                    <td className="py-1.5 pl-2 text-3 max-w-[200px]">{row.remark}</td>
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -13,3 +13,4 @@ export * from './paramCertainty';
 export * from './paramInheritance';
 export * from './doorVisualSpec';
 export * from './compareCanvas';
+export * from './volumeGoalSeek';
